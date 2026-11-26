@@ -121,8 +121,16 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // The changes not saved are kept as they are made, in the system's
+    // place for a program's data (not for a script, a screenshot or a run of
+    // so many frames: those leave nothing behind).
+    let played = script.is_none() && window.screenshot.is_none() && window.frames.is_none();
+    let autosaves = hexlords::platform::saves_dir().filter(|_| played).map(|d| d.join("mapeditor"));
     app::run(WINDOW, window, move |assets, viewport, dpi| {
         let mut editor = Editor::new(assets, viewport, dpi, map, file)?;
+        if let Some(dir) = &autosaves {
+            editor.keep_autosaves_in(dir.clone());
+        }
         if let Some(steps) = &script {
             script::run(&mut editor, steps).map_err(|e| format!("--script: {e}"))?;
         }

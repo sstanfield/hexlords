@@ -33,7 +33,8 @@ pub const CITY_KEYS: [(&str, &str); 5] =
     [("name", "Name"), ("side", "Side"), ("walls", "Walls"), ("income", "Taxes"), ("trains", "Trains")];
 pub const CITY_LISTS: [(&str, &str); 2] = [("produce", "Builds"), ("garrison", "Garrison")];
 /// A unit's.
-pub const UNIT_KEYS: [(&str, &str); 10] = [
+pub const UNIT_KEYS: [(&str, &str); 11] = [
+    ("id", "Id"),
     ("name", "Name"),
     ("image", "Picture"),
     ("strength", "Strength"),
@@ -228,7 +229,8 @@ fn form(
     let mut fields = Vec::new();
     for (key, label) in keys {
         let id = field_id(form_letter, key, 0);
-        let value = record.get(key).unwrap_or("");
+        // (A unit's id is its record's head: `unit <id>`.)
+        let value = if *key == "id" { record.head.as_str() } else { record.get(key).unwrap_or("") };
         if let Some(edit) = field(ui, parent, (label, &id, value), w) {
             fields.push((key.to_string(), vec![edit]));
         }
@@ -245,6 +247,9 @@ fn form(
                     ui.set_skin(b, TbId::new("SmallButton"));
                 }
             }
+        } else if *key == "id" {
+            let note = build::text(ui, parent, "      what the cities name it by: a-z, 0-9 and _");
+            ui.set_skin(note, TbId::new("MenuKeys"));
         } else if *key == "image" {
             let note = build::text(ui, parent, "      a path in the assets, or a picture below");
             ui.set_skin(note, TbId::new("MenuKeys"));

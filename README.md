@@ -429,7 +429,12 @@ the map does:
 | The two numbers and New | A new map of that many rows and columns, all of the chosen terrain |
 | Terrain / Cities / Units | The modes (below). Esc in the cities or the units: back to the terrain |
 
-Open, New and quitting ask a second time when the map has unsaved changes. The
+Open, New and quitting ask a second time when the map has unsaved changes,
+and none are lost if they go: every change is kept as it is made, in the
+system's place for a program's data (`mapeditor/` beside the game's saved
+games), until Save writes the map. The map opened again (at the start, or
+with Open) has its changes not saved back, and says so; Open once more
+reads the file as it was, and they are gone. The
 status line at the bottom shows the map's size, the hex under the cursor, the
 tool, the file, and what the last action had to say.
 
@@ -459,7 +464,9 @@ shows it), in columns:
   city, then a click on the map (or Enter at the cursor), and it goes there
   with all it has (its old hex is land again, the ground most of its
   neighbours are; one step, which Undo takes back; Esc, it stays).
-- **Units**: every kind of unit; the chosen one's fields (name, picture, a
+- **Units**: every kind of unit; the chosen one's fields (its id, which
+  the cities name it by: changed, it is renamed in every city too; name,
+  picture, a
   library of the pictures in the assets to choose from, strength, moves,
   upkeep, price, commander, how it travels, what it carries, siege, a line
   for what each ground costs it, its bonuses), the cities that build it,

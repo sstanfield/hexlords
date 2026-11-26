@@ -114,6 +114,7 @@ fn help_section() -> HelpSection {
             ("The buttons beside the map", "The terrain, the tool, the brush, Undo, Redo, Save, Open, New"),
             ("Enter  or  Esc, in a field", "Give the keys back to the map"),
             ("Open, New, quitting", "Ask a second time when the map has changes not saved"),
+            ("Changes not saved", "Kept as you go; the map opened again has them back (Open again: the file)"),
             ("Terrain, Cities, Units", "The modes: paint the map, or edit its cities or its kinds of unit"),
             (
                 "A city or a unit in a list",
@@ -173,6 +174,12 @@ pub struct Editor {
     /// The city being moved (its record's place): the next click on the map
     /// says where to.
     moving: Option<usize>,
+    /// Where the changes not saved are kept as they are made (`autosave`),
+    /// if anywhere; and the map whose changes were restored from there.
+    autosaves: Option<PathBuf>,
+    restored: Option<PathBuf>,
+    /// A change not kept in the autosave directory yet.
+    unkept: bool,
 }
 
 fn terrain_id(kind: TileType) -> TbId {
@@ -225,6 +232,9 @@ impl Editor {
             scope: Scope::All,
             pictures: Vec::new(),
             moving: None,
+            autosaves: None,
+            restored: None,
+            unkept: false,
         };
         if let Some(path) = editor.path.as_ref().filter(|p| !p.exists()) {
             editor.message = format!("{} is not there yet: save to make it", path.display());
@@ -374,7 +384,96 @@ impl Editor {
         }
         // The buttons and the keys may have changed the map.
         self.screen.sync_game();
+        // What changed is kept, between strokes (not at every hex of one).
+        if self.stroke.is_none() {
+            self.autosave();
+        }
         self.refresh();
+    }
+
+    /// Keep the changes not saved in `dir` as they are made (the owner's
+    /// word, 2026-11-26: "It is very easy to accidentally not save mapeditor
+    /// changes, should save as we go I think, maybe in a temp dir until the
+    /// main save button is pressed"): a directory for each map, written
+    /// after every change and gone when the map is saved. If the map has
+    /// one there now, its changes are restored.
+    pub fn keep_autosaves_in(&mut self, dir: PathBuf) {
+        self.autosaves = Some(dir);
+        self.restore_autosave();
+    }
+
+    /// Where the changes not saved of the map being edited are kept: a
+    /// directory named for its file.
+    pub fn autosave_dir(&self) -> Option<PathBuf> {
+        let root = self.autosaves.as_ref()?;
+        let path = self.path.as_ref()?;
+        let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let name: String =
+            full.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        Some(root.join(name.trim_matches('_')))
+    }
+
+    /// Keep the map as it is in its autosave directory, if it has changes
+    /// not saved and one has not been kept since (`unkept`); else there is
+    /// none to keep.
+    fn autosave(&mut self) {
+        if !std::mem::take(&mut self.unkept) {
+            return;
+        }
+        let Some(dir) = self.autosave_dir() else { return };
+        if !self.modified {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let mut files = vec![(scenario::TERRAIN_FILE, self.map().to_text())];
+        if self.has_records {
+            files.push((scenario::UNITS_FILE, self.units.to_text()));
+            files.push((scenario::CITIES_FILE, self.cities.to_text()));
+        }
+        let written = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| {
+            files.iter().try_for_each(|(name, text)| {
+                hexlords::files::write_whole(&dir.join(name), text.as_bytes()).map_err(|e| e.to_string())
+            })
+        });
+        if let Err(e) = written {
+            self.message = format!("The changes could not be kept as they are made: {e}");
+        }
+    }
+
+    /// The changes not saved that the map's autosave directory has, if it
+    /// has some that differ from its files: in place of what was read, as
+    /// changes not saved (Save keeps them; Open, the file as it was).
+    fn restore_autosave(&mut self) {
+        let Some(dir) = self.autosave_dir().filter(|d| d.join(scenario::TERRAIN_FILE).is_file()) else { return };
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+        let Some(terrain) = read(scenario::TERRAIN_FILE) else { return };
+        let (units, cities) = (read(scenario::UNITS_FILE), read(scenario::CITIES_FILE));
+        let same = terrain == self.map().to_text()
+            && units.as_deref().is_none_or(|u| u == self.units.to_text())
+            && cities.as_deref().is_none_or(|c| c == self.cities.to_text());
+        if same {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let map = match scenario::parse(&terrain, units.as_deref(), cities.as_deref()) {
+            Ok((map, _)) => map,
+            Err(e) => {
+                self.message = format!("The changes kept were not restored: {e}");
+                return;
+            }
+        };
+        let path = self.path.clone();
+        self.replace_map(map, path.clone());
+        if let (Some(u), Some(c)) = (units, cities) {
+            (self.units, self.cities, self.has_records) =
+                (Records::parse("unit", &u), Records::parse("city", &c), true);
+        }
+        self.modified = true;
+        self.unkept = true;
+        self.restored = path;
+        self.message =
+            "Restored the changes not saved last time: Save keeps them; Open reads the file as it was".into();
+        self.show_panel();
     }
 
     fn focus_map(&mut self) {
@@ -500,7 +599,9 @@ impl Editor {
 
     fn changed(&mut self, changed: bool) {
         if changed {
+            self.unkept = true;
             self.modified = true;
+            self.unkept = true;
             self.armed = None;
             self.message.clear();
         }
@@ -544,6 +645,7 @@ impl Editor {
         match self.history.undo(&mut self.screen.game.map) {
             Some(what) => {
                 self.modified = true;
+                self.unkept = true;
                 self.armed = None;
                 self.message = format!("Undid {}", self.came_back(what));
             }
@@ -555,6 +657,7 @@ impl Editor {
         match self.history.redo(&mut self.screen.game.map) {
             Some(what) => {
                 self.modified = true;
+                self.unkept = true;
                 self.armed = None;
                 self.message = format!("Redid {}", self.came_back(what));
             }
@@ -627,10 +730,20 @@ impl Editor {
                     }
                 }
                 self.path = Some(path);
-                self.modified = false;
-                self.armed = None;
+                self.saved();
             }
             Err(e) => self.message = format!("Not saved: {e}"),
+        }
+    }
+
+    /// The map is saved: nothing is changed, and its autosave directory goes.
+    fn saved(&mut self) {
+        self.modified = false;
+        self.armed = None;
+        self.unkept = false;
+        self.restored = None;
+        if let Some(dir) = self.autosave_dir() {
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 
@@ -661,8 +774,7 @@ impl Editor {
                 }
                 self.has_records = true;
                 self.path = Some(path);
-                self.modified = false;
-                self.armed = None;
+                self.saved();
             }
             Err(e) => self.message = format!("Not saved: {e}"),
         }
@@ -684,9 +796,21 @@ impl Editor {
             return;
         }
         self.message = format!("Opened {}", path.display());
+        // (The map whose changes not saved were restored, opened again: the
+        // file as it was, and the changes gone.)
+        let discard = self.restored.as_ref().is_some_and(|r| *r == path);
         self.replace_map(map, Some(path.clone()));
         if path.is_dir() {
             self.load_records(&path);
+        }
+        if discard {
+            if let Some(dir) = self.autosave_dir() {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+            self.restored = None;
+            self.message = format!("Opened {} as it was saved: the changes not saved are gone", path.display());
+        } else {
+            self.restore_autosave();
         }
         self.pictures = pictures(&self.assets, Some(&path));
         self.show_panel();
@@ -926,6 +1050,7 @@ impl Editor {
         let _ = self.rebuild();
         self.keep_choices();
         self.modified = true;
+        self.unkept = true;
         self.armed = None;
         self.message = "Changed".to_string();
         true
@@ -1202,15 +1327,34 @@ impl Editor {
             return;
         };
         let alone = (self.mode == Mode::Cities && self.scope == Scope::City).then_some(self.city).flatten();
+        let old = self.units.records[u].head.clone();
+        // A new id (the owner's word, 2026-11-26: "When adding a new unit
+        // need to be able to set the id name"): the kind is renamed, and so
+        // is it in every city that builds or keeps it.
+        let new = read_id(&read).filter(|id| *id != old);
+        if let Some(why) = new.as_deref().and_then(|id| bad_id(&self.units, id)) {
+            self.message = format!("Not changed: {why}");
+            self.show_panel();
+            return;
+        }
         match alone {
             None => {
-                self.edit_records(|units, _| {
+                self.edit_records(|units, cities| {
                     write_fields(&mut units.records[u], &read);
+                    if let Some(id) = &new {
+                        units.records[u].head = id.clone();
+                        for city in &mut cities.records {
+                            swap_unit(city, &old, id);
+                        }
+                    }
                     Ok(())
                 });
             }
             Some(c) => {
-                let (copy, id) = self.copy_for_city(u, c);
+                let (mut copy, mut id) = self.copy_for_city(u, c);
+                if let Some(named) = &new {
+                    (copy.head, id) = (named.clone(), named.clone());
+                }
                 let kept = self.edit_records(|units, cities| {
                     let mut record = copy;
                     write_fields(&mut record, &read);
@@ -1344,6 +1488,7 @@ impl Editor {
         self.history.records_with_tiles(before, after);
         let _ = self.rebuild();
         self.modified = true;
+        self.unkept = true;
         self.armed = None;
         let name = self.cities.records[i].get("name").unwrap_or("The city").to_string();
         self.message = format!("{name} moved to row {}, column {}", to.row, to.col);
@@ -1403,15 +1548,36 @@ impl Editor {
 /// True if what a form read differs from the record.
 fn differs(record: &Record, read: &[(String, Vec<String>)]) -> bool {
     read.iter().any(|(key, values)| {
-        let now: Vec<String> = record.all(key).iter().map(|v| v.to_string()).collect();
+        let now: Vec<String> = if key == "id" {
+            vec![record.head.clone()]
+        } else {
+            record.all(key).iter().map(|v| v.to_string()).collect()
+        };
         now != *values
     })
+}
+
+/// The id a unit's form says (its Id field), if it has one.
+fn read_id(read: &[(String, Vec<String>)]) -> Option<String> {
+    read.iter().find(|(k, _)| k == "id").and_then(|(_, v)| v.first().cloned())
+}
+
+/// Why `id` is no good for a new kind of unit among `units`, if it is not.
+fn bad_id(units: &Records, id: &str) -> Option<String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+        return Some(format!("\"{id}\" is not an id: lower-case letters, digits and _"));
+    }
+    units.find(id).map(|_| format!("there is a kind {id} already"))
 }
 
 /// What a form read goes into a record: a key of one line set (or taken
 /// away, empty), a key of several lines set to them.
 fn write_fields(record: &mut Record, read: &[(String, Vec<String>)]) {
     for (key, values) in read {
+        // (A unit's id is its head, renamed apart: `apply_unit`.)
+        if key == "id" {
+            continue;
+        }
         if forms::CITY_LISTS.iter().chain(&forms::UNIT_LISTS).any(|(k, _)| k == key) {
             record.set_all(key, values);
         } else {

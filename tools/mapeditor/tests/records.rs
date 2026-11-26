@@ -441,3 +441,93 @@ fn a_city_is_moved_with_all_it_has_and_the_move_undone() {
     assert_eq!(whole.map.cities().iter().find(|c| c.name == "Brindlewick").map(|c| c.pos), Some(to));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The owner's word, 2026-11-26: "When adding a new unit need to be able to
+/// set the id name." A kind's id is a field of its own: changed, the kind
+/// is renamed, and so is it in every city that builds or keeps it.
+#[test]
+fn a_kinds_id_is_set_and_renamed_everywhere() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    push(&mut e, "mode_units");
+    let militia = e.units().find("militia").unwrap();
+    push(&mut e, &forms::unit_row_id(militia));
+    assert_eq!(field(&e, 'u', "id", 0), "militia");
+    // Not an id; one there is.
+    put(&mut e, 'u', "id", 0, "Town Guard");
+    push(&mut e, forms::APPLY_UNIT_ID);
+    assert!(e.message().starts_with("Not changed: \"Town Guard\" is not an id"), "{}", e.message());
+    put(&mut e, 'u', "id", 0, "archers");
+    push(&mut e, forms::APPLY_UNIT_ID);
+    assert!(e.message().contains("there is a kind archers already"), "{}", e.message());
+    // A new one: renamed, and every city with it.
+    let users = forms::users(e.cities(), "militia");
+    put(&mut e, 'u', "id", 0, "town_guard");
+    push(&mut e, forms::APPLY_UNIT_ID);
+    assert_eq!(e.message(), "Changed");
+    assert!(e.units().find("militia").is_none());
+    assert_eq!(forms::users(e.cities(), "town_guard"), users);
+    assert_eq!(forms::users(e.cities(), "militia"), 0);
+    // A kind added is given its id the same way.
+    push(&mut e, forms::ADD_UNIT_ID);
+    put(&mut e, 'u', "id", 0, "pikes");
+    push(&mut e, forms::APPLY_UNIT_ID);
+    assert!(e.units().find("pikes").is_some() && e.units().find("newunit1").is_none());
+    // And a city's own copy may be named.
+    push(&mut e, "mode_cities");
+    push(&mut e, &forms::city_unit_id("produce", 0));
+    push(&mut e, forms::SCOPE_CITY_ID);
+    put(&mut e, 'u', "id", 0, "red_guard");
+    push(&mut e, forms::APPLY_UNIT_ID);
+    assert!(e.units().find("red_guard").is_some(), "{}", e.message());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The owner's word, 2026-11-26: "It is very easy to accidentally not save
+/// mapeditor changes, should save as we go ... in a temp dir until the main
+/// save button is pressed." Every change is kept in an autosave directory;
+/// the map opened again has them back; Open again, the file as it was;
+/// Save, and the autosave is gone.
+#[test]
+fn the_changes_not_saved_are_kept_as_they_are_made() {
+    let dir = copy("continent");
+    let keep = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("autosaves_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&keep);
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    let auto = e.autosave_dir().unwrap();
+    assert!(!auto.exists(), "nothing changed, nothing kept");
+    // A city's walls, changed, not saved: kept, the files as they were.
+    push(&mut e, "mode_cities");
+    put(&mut e, 'c', "walls", 0, "6");
+    push(&mut e, forms::APPLY_CITY_ID);
+    let kept = std::fs::read_to_string(auto.join(scenario::CITIES_FILE)).unwrap();
+    assert!(kept.contains("  walls    6"), "kept");
+    assert!(
+        !std::fs::read_to_string(dir.join(scenario::CITIES_FILE))
+            .unwrap()
+            .contains("walls    6\n  income   40\n  produce  militia")
+    );
+    let file_cities = std::fs::read_to_string(dir.join(scenario::CITIES_FILE)).unwrap();
+    // The editor closed without saving, and opened again: they are back.
+    drop(e);
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    assert!(e.modified());
+    assert!(e.message().starts_with("Restored the changes not saved"), "{}", e.message());
+    assert_eq!(city_named(&e, "Brindlewick").walls, 6);
+    // Open again: the file as it was, and the changes gone.
+    e.open();
+    e.open();
+    assert!(e.message().contains("the changes not saved are gone"), "{}", e.message());
+    assert_eq!(city_named(&e, "Brindlewick").walls, 2);
+    assert!(!auto.exists());
+    // A stroke of the brush is kept too; and Save takes the autosave away.
+    hexlords::script::run(&mut e, "press:terrain_m,cursor:20:20,enter").unwrap();
+    assert!(auto.join(scenario::TERRAIN_FILE).is_file());
+    e.save();
+    assert!(!auto.exists(), "saved: nothing to keep");
+    assert_eq!(std::fs::read_to_string(dir.join(scenario::CITIES_FILE)).unwrap(), file_cities);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&keep);
+}
