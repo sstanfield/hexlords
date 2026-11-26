@@ -88,6 +88,7 @@ pub const APPLY_CITY_ID: &str = "apply_city";
 pub const APPLY_UNIT_ID: &str = "apply_unit";
 pub const ADD_CITY_ID: &str = "add_city";
 pub const REMOVE_CITY_ID: &str = "remove_city";
+pub const MOVE_CITY_ID: &str = "move_city";
 pub const ADD_UNIT_ID: &str = "add_unit";
 pub const REMOVE_UNIT_ID: &str = "remove_unit";
 pub const SCOPE_ALL_ID: &str = "unit_for_all";
@@ -288,6 +289,7 @@ pub fn build(ui: &mut Ui, root: WidgetId, area: Rect, old: Option<Panel>, view: 
     match view.mode {
         Mode::Cities => {
             build::button(ui, header, ADD_CITY_ID, "Add a city at the cursor");
+            build::button(ui, header, MOVE_CITY_ID, "Move the city");
             build::button(ui, header, REMOVE_CITY_ID, "Remove the city");
         }
         _ => {

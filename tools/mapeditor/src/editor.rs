@@ -122,7 +122,8 @@ fn help_section() -> HelpSection {
             ("A city on the minimap, there", "Choose it (the nearest to the click), and show it in the list"),
             ("Apply,  or  Enter in a field", "What the fields say goes into the map, if the game can read it"),
             ("Unit, beside what a city builds", "That kind: for all its cities, or as a copy for this city alone"),
-            ("Esc, in the cities or units", "Back to the terrain"),
+            ("Move the city", "Then a click on the map (or Enter at the cursor): it goes there, with all it has"),
+            ("Esc, in the cities or units", "Back to the terrain (while a city moves: it stays)"),
             (&save, "Save"),
             (&undo, "Undo"),
             (&redo, "Redo"),
@@ -169,6 +170,9 @@ pub struct Editor {
     scope: Scope,
     /// The pictures a unit's `image` may name.
     pictures: Vec<String>,
+    /// The city being moved (its record's place): the next click on the map
+    /// says where to.
+    moving: Option<usize>,
 }
 
 fn terrain_id(kind: TileType) -> TbId {
@@ -220,6 +224,7 @@ impl Editor {
             unit: None,
             scope: Scope::All,
             pictures: Vec::new(),
+            moving: None,
         };
         if let Some(path) = editor.path.as_ref().filter(|p| !p.exists()) {
             editor.message = format!("{} is not there yet: save to make it", path.display());
@@ -306,6 +311,18 @@ impl Editor {
         for command in self.screen.take_map_commands() {
             self.screen.navigate(command);
             match command {
+                // Moving a city: the press says where to.
+                MapCommand::Press(p, size) if self.moving.is_some() => {
+                    if let Some(hex) = self.screen.pick(p, size) {
+                        self.move_city(hex);
+                    }
+                }
+                MapCommand::Key(MapKey::Enter) if self.moving.is_some() => self.move_city(self.map().cursor),
+                MapCommand::Key(MapKey::Esc) if self.moving.is_some() => {
+                    self.moving = None;
+                    self.message = "The city stays where it was".to_string();
+                    self.show_panel();
+                }
                 MapCommand::Press(p, size) => {
                     if let Some(hex) = self.screen.pick(p, size) {
                         self.use_tool(hex);
@@ -972,7 +989,8 @@ impl Editor {
     /// Build the panel again (or close it, in terrain mode).
     fn show_panel(&mut self) {
         let root = self.screen.root_window();
-        if self.mode == Mode::Terrain {
+        // (Not while a city is moved: the map is where it goes.)
+        if self.mode == Mode::Terrain || self.moving.is_some() {
             if let Some(panel) = self.panel.take() {
                 hexlords::gui::build::close(&mut self.screen.ui, panel.parts.window);
             }
@@ -1061,6 +1079,8 @@ impl Editor {
             self.add_city();
         } else if id == TbId::new(forms::REMOVE_CITY_ID) {
             self.remove_city();
+        } else if id == TbId::new(forms::MOVE_CITY_ID) {
+            self.start_move();
         } else if id == TbId::new(forms::ADD_UNIT_ID) {
             self.add_unit();
         } else if id == TbId::new(forms::REMOVE_UNIT_ID) {
@@ -1258,6 +1278,76 @@ impl Editor {
         if kept {
             self.city = Some(self.cities.records.len() - 1);
         }
+        self.show_panel();
+    }
+
+    /// Move the chosen city: the panel makes way, and the next click on the
+    /// map (or Enter at the cursor) says where to; Esc, nowhere.
+    pub fn start_move(&mut self) {
+        let Some(i) = self.city else { return };
+        let name = self.cities.records[i].get("name").unwrap_or("the city").to_string();
+        self.moving = Some(i);
+        self.message = format!("Click the hex {name} goes to (Esc: it stays)");
+        self.show_panel();
+        self.focus_map();
+    }
+
+    /// The city being moved goes to `to`, with all it has: its old hex is
+    /// land again (the ground most of its neighbours are), the new one a
+    /// city tile (any road on either stays). One step, which Undo takes
+    /// back. Not into the water, nor onto another city.
+    pub fn move_city(&mut self, to: Hex) {
+        let Some(i) = self.moving.take() else { return };
+        let from_head = self.cities.records[i].head.clone();
+        let pos: Vec<u16> = from_head.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+        let Some(from) = (pos.len() == 2).then(|| Hex::new(pos[0], pos[1])) else { return };
+        let refuse = |editor: &mut Editor, why: &str| {
+            editor.message = format!("Not moved: {why}");
+            editor.show_panel();
+        };
+        let Some((kind, road)) = self.map().tile(to).map(|t| (t.kind, t.road)) else {
+            return refuse(self, "that is off the map");
+        };
+        if to == from {
+            return refuse(self, "it is there already");
+        }
+        if kind == TileType::Water && !road {
+            return refuse(self, "a city is not built on the water");
+        }
+        if self.cities.find(&head_of(to)).is_some() {
+            return refuse(self, "another city is there");
+        }
+        // What its old hex is now: the ground most of its neighbours are.
+        let mut grounds: Vec<(TileType, usize)> = Vec::new();
+        for n in self.map().neighbours(from) {
+            let Some(kind) = self.map().tile(n).map(|t| t.kind).filter(|k| *k != TileType::City) else { continue };
+            match grounds.iter_mut().find(|(k, _)| *k == kind) {
+                Some((_, count)) => *count += 1,
+                None => grounds.push((kind, 1)),
+            }
+        }
+        let ground = grounds.iter().max_by_key(|(_, n)| *n).map_or(TileType::Grass, |(k, _)| *k);
+        let before = self.texts();
+        let mut cities = self.cities.clone();
+        cities.records[i].head = head_of(to);
+        let after = (self.units.to_text(), cities.to_text());
+        self.history.commit();
+        let map = &mut self.screen.game.map;
+        self.history.set(map, from, ground);
+        self.history.set(map, to, TileType::City);
+        let terrain = self.map().to_text();
+        if let Err(e) = scenario::parse(&terrain, Some(&after.0), Some(&after.1)) {
+            self.history.discard(&mut self.screen.game.map);
+            return refuse(self, &e.to_string());
+        }
+        self.cities = cities;
+        self.history.records_with_tiles(before, after);
+        let _ = self.rebuild();
+        self.modified = true;
+        self.armed = None;
+        let name = self.cities.records[i].get("name").unwrap_or("The city").to_string();
+        self.message = format!("{name} moved to row {}, column {}", to.row, to.col);
+        self.screen.game.set_cursor(to);
         self.show_panel();
     }
 

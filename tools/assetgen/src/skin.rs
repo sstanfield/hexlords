@@ -40,7 +40,7 @@ pub const BRONZE_LIGHT: Rgb = hex(0xe0_c0_78);
 /// (the game's `SELECTED_BORDER`; a test holds the two together).
 pub const SELECTED: Rgb = hex(0x40_ff_59);
 
-pub const PLATES: [Plate; 9] = [
+pub const PLATES: [Plate; 10] = [
     // A window, a menu, the box over a unit: dark, a bronze line round it.
     Plate {
         name: "hg_window",
@@ -152,7 +152,25 @@ pub const PLATES: [Plate; 9] = [
         bottom: hex(0x30_50_82),
         shadow: 0.0,
     },
+    // The caret of a field one types in (and what is selected in it: the
+    // two are one element of the skin): a bright amber, square, to be seen
+    // on the dark field (the owner's word, 2026-11-26: "the cursor on edit
+    // fields is very hard to see").
+    Plate {
+        name: "hg_caret",
+        size: 8,
+        margin: 0.0,
+        radius: 0.0,
+        border: 0.0,
+        border_color: CARET,
+        top: CARET,
+        bottom: CARET,
+        shadow: 0.0,
+    },
 ];
+
+/// The caret's amber.
+pub const CARET: Rgb = hex(0xff_b0_20);
 
 /// A window's close button: a light cross on nothing (the title bar under
 /// it), outlined dark so it shows on any title; pressed, in bronze. Its

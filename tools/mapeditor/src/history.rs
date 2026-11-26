@@ -23,7 +23,13 @@ pub type Texts = (String, String);
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Step {
     Tiles(Vec<Change>),
-    Records { before: Texts, after: Texts },
+    /// An edit of the records, and the tiles it changed with it (a city
+    /// moved: its old hex and its new one).
+    Records {
+        before: Texts,
+        after: Texts,
+        tiles: Vec<Change>,
+    },
 }
 
 /// What an undo or a redo did: so many tiles changed, or the records are
@@ -90,7 +96,24 @@ impl History {
     pub fn records(&mut self, before: Texts, after: Texts) {
         self.commit();
         if before != after {
-            self.push(Step::Records { before, after });
+            self.push(Step::Records { before, after, tiles: Vec::new() });
+        }
+    }
+
+    /// The records were edited, and the tiles changed since the last step
+    /// (`set`) with them: one step of the two.
+    pub fn records_with_tiles(&mut self, before: Texts, after: Texts) {
+        let tiles = std::mem::take(&mut self.open);
+        if before != after || !tiles.is_empty() {
+            self.push(Step::Records { before, after, tiles });
+        }
+    }
+
+    /// Take back the tiles changed since the last step, and forget them (an
+    /// edit that was not kept).
+    pub fn discard(&mut self, map: &mut Map) {
+        for change in std::mem::take(&mut self.open).iter().rev() {
+            write(map, change.hex, change.before);
         }
     }
 
@@ -116,7 +139,12 @@ impl History {
                 }
                 Undone::Tiles(changes.len())
             }
-            Step::Records { before, .. } => Undone::Records(before.clone()),
+            Step::Records { before, tiles, .. } => {
+                for change in tiles.iter().rev() {
+                    write(map, change.hex, change.before);
+                }
+                Undone::Records(before.clone())
+            }
         };
         self.undone.push(step);
         Some(undone)
@@ -135,7 +163,12 @@ impl History {
                 }
                 Undone::Tiles(changes.len())
             }
-            Step::Records { after, .. } => Undone::Records(after.clone()),
+            Step::Records { after, tiles, .. } => {
+                for change in tiles {
+                    write(map, change.hex, change.after);
+                }
+                Undone::Records(after.clone())
+            }
         };
         self.done.push(step);
         Some(redone)

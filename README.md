@@ -455,7 +455,10 @@ shows it), in columns:
   lines, that kind's fields: **for all the cities** that build or keep it,
   or **for this city only**, which makes a copy of the kind (`militia_brindlewick`)
   that this city builds and keeps from then on. Add a city at the cursor (on
-  a city tile with no entry), or remove the chosen one.
+  a city tile with no entry), remove the chosen one, or move it: Move the
+  city, then a click on the map (or Enter at the cursor), and it goes there
+  with all it has (its old hex is land again, the ground most of its
+  neighbours are; one step, which Undo takes back; Esc, it stays).
 - **Units**: every kind of unit; the chosen one's fields (name, picture, a
   library of the pictures in the assets to choose from, strength, moves,
   upkeep, price, commander, how it travels, what it carries, siege, a line

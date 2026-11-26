@@ -382,3 +382,62 @@ fn the_list_stays_where_it_was_scrolled_to() {
     assert_eq!(list_scrolled(&e), at);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The owner's word, 2026-11-26: "It needs the ability to move a city".
+/// Move the city: the panel makes way, and a click on the map (or Enter at
+/// the cursor) says where to. The old hex is land again, the new one a city
+/// with all the city had; one step, which Undo takes back.
+#[test]
+fn a_city_is_moved_with_all_it_has_and_the_move_undone() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    push(&mut e, "mode_cities");
+    let i = e.cities().records.iter().position(|r| r.get("name") == Some("Brindlewick")).unwrap();
+    push(&mut e, &forms::city_row_id(i));
+    let (from, to) = (Hex::new(13, 7), Hex::new(14, 9));
+    let was = e.map().tile(to).unwrap().kind;
+    let garrison = e.map().units_at(from).len();
+    assert!(garrison > 0);
+    push(&mut e, forms::MOVE_CITY_ID);
+    assert!(find(&e, forms::PANEL_ID).is_none(), "the panel makes way");
+    assert!(e.message().starts_with("Click the hex Brindlewick goes to"), "{}", e.message());
+    // Into the water: no.
+    hexlords::script::run(&mut e, "cursor:13:9,enter").unwrap();
+    assert!(e.message().starts_with("Not moved: "), "{}", e.message());
+    assert!(find(&e, forms::PANEL_ID).is_some(), "the panel is back");
+    // Esc: it stays.
+    push(&mut e, forms::MOVE_CITY_ID);
+    e.screen.ui.key(None, SpecialKey::Esc, Modifiers::NONE, true);
+    e.screen.ui.key(None, SpecialKey::Esc, Modifiers::NONE, false);
+    e.pump();
+    assert_eq!(e.cities().records[i].head, "13 7");
+    assert_eq!(e.mode(), Mode::Cities);
+    // To (14, 9), at the cursor.
+    push(&mut e, forms::MOVE_CITY_ID);
+    hexlords::script::run(&mut e, "cursor:14:9,enter").unwrap();
+    assert!(e.message().starts_with("Brindlewick moved to row 14, column 9"), "{}", e.message());
+    assert_eq!(e.cities().records[i].head, "14 9");
+    let tile = |e: &Editor, h: Hex| e.map().tile(h).unwrap().kind;
+    assert_eq!(tile(&e, to), hexlords::state::TileType::City);
+    assert_ne!(tile(&e, from), hexlords::state::TileType::City, "its old hex is land");
+    assert_eq!(city_named(&e, "Brindlewick").pos, to);
+    assert_eq!(e.map().units_at(to).len(), garrison, "with its garrison");
+    assert!(e.modified());
+    // Undo: back, tiles and all, in one step.
+    e.undo();
+    assert_eq!(e.cities().records[i].head, "13 7");
+    assert_eq!((tile(&e, from), tile(&e, to)), (hexlords::state::TileType::City, was));
+    assert_eq!(city_named(&e, "Brindlewick").pos, from);
+    e.redo();
+    assert_eq!(city_named(&e, "Brindlewick").pos, to);
+    // Onto another city: no.
+    let other = city_named(&e, "Fenwyke").pos;
+    push(&mut e, forms::MOVE_CITY_ID);
+    hexlords::script::run(&mut e, &format!("cursor:{}:{},enter", other.row, other.col)).unwrap();
+    assert!(e.message().starts_with("Not moved: another city"), "{}", e.message());
+    // Saved and read back by the game.
+    e.save();
+    let whole = scenario::load(&dir).unwrap();
+    assert_eq!(whole.map.cities().iter().find(|c| c.name == "Brindlewick").map(|c| c.pos), Some(to));
+    let _ = std::fs::remove_dir_all(&dir);
+}

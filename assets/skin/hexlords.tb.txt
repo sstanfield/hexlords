@@ -139,6 +139,12 @@ elements
 		padding 4 4
 	HitMark
 		text-color #ff4a3d
+	# A field's caret (the owner's word, 2026-11-26: "the cursor on edit
+	# fields is very hard to see"), and what is selected in it: Turbo Ferret
+	# draws both with this element. Bright amber.
+	TBEditField.selection
+		cut 2
+		bitmap hg_caret.png
 	# A row of a list (the cities): flat, lit under the pointer, the chosen
 	# one marked and in color.
 	ListRow
