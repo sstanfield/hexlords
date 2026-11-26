@@ -135,6 +135,10 @@ pub struct Planner {
     /// its ships that load in port, each since the turn it began.
     lands: Option<overseas::Remembered>,
     loading: Vec<(UnitId, u32)>,
+    /// It was late in the game, last it looked (`economy`).
+    late: bool,
+    /// The city across its ships and its wing go for (`overseas`).
+    beachhead: Option<CityId>,
 }
 
 impl Planner {
@@ -156,6 +160,8 @@ impl Planner {
             foes: None,
             lands: None,
             loading: Vec::new(),
+            late: false,
+            beachhead: None,
         }
     }
 
@@ -633,7 +639,7 @@ impl Planner {
         let heed = |p: &Planner, order: Order| p.wary(game, (side, &sight), &foes, order);
         // Its ships that load are sent units; its flyers go as a wing where
         // there is a city across the water (`overseas`).
-        if let Some(order) = self.recruit(game, (side, &sight), &free) {
+        if let Some(order) = self.recruit(game, (side, &sight), &free, &staying) {
             return order;
         }
         if let Some(order) = self.fly(game, (side, &sight), &free, &heed) {
@@ -973,7 +979,12 @@ impl Planner {
         let net = i64::from(game.income(side)) - i64::from(game.upkeep(side));
         let soldiers: Vec<&Unit> =
             units.of_side(side).filter(|u| map.contains(u.pos()) && !map.is_commander(u.id())).collect();
-        let late = soldiers.len() >= LATE_SOLDIERS;
+        // Late, and late it stays until it has fallen to three quarters of
+        // that: on the mark, sending home its weakest made it early again,
+        // its cities built the weakest again, and it sent them home again
+        // (ondaril: a thousand and more a game).
+        let late = soldiers.len() >= LATE_SOLDIERS || (self.late && soldiers.len() * 4 >= LATE_SOLDIERS * 3);
+        self.late = late;
         // (Its scout, or under total fog the one that would be: its fastest.)
         let explorer = (game.setup().fog == crate::setup::Fog::Total)
             .then(|| soldiers.iter().max_by_key(|u| (u.base_move_points, u.id().index)).map(|u| u.id()))
@@ -1010,6 +1021,25 @@ impl Planner {
             if let Some(unit) = junk {
                 self.disbanded += 1;
                 return Some(Order::Disband { units: vec![unit.id()] });
+            }
+        }
+        // Late, a city that builds what it would send home (a kind
+        // `DISBAND_GAP` weaker than the strongest its cities build) builds it
+        // no more, and chooses again: its order went on, turn after turn,
+        // while those it built were sent home (the choice below keeps to
+        // what is worth keeping; it waited only when idle).
+        let best_of_all =
+            own().flat_map(|c| c.units.iter()).filter(|p| !leads(p) && !ship(p)).map(|p| p.strength).max().unwrap_or(0);
+        let breaks_walls =
+            |p: &UnitProd| units.kind_named(&p.basename).and_then(|k| units.kind(k)).is_some_and(|k| k.siege > 0);
+        if late {
+            let junk_work = own().find(|c| {
+                c.production().is_some_and(|p| {
+                    !leads(p) && !ship(p) && !breaks_walls(p) && p.strength + DISBAND_GAP <= best_of_all
+                })
+            });
+            if let Some(city) = junk_work {
+                return Some(Order::Build { city: city.id, what: None });
             }
         }
         if spare < 0 {
@@ -1077,10 +1107,19 @@ impl Planner {
             |p: &UnitProd| i64::from(p.upkeep) <= spare && gold + net * i64::from(p.time.max(1)) >= i64::from(p.cost);
         match self.wants_ship(game, (side, sight), &can) {
             Some(Ok((city, i))) => return Some(Order::Build { city, what: Some(i) }),
-            // (No port can keep one: its weakest goes home, a few a turn, to
-            // make room. An island's side spent its taxes on soldiers it sent
-            // home for better ones, and never built the ship to leave.)
-            Some(Err(())) if self.disbanded < MAX_DISBANDS => {
+            // (No port can keep one, or the one done waits for the gold: it
+            // stops its other work, and builds nothing else until it has
+            // the ship; with no work left to stop, its weakest goes home, a
+            // few a turn. An island's side spent its taxes on soldiers it
+            // sent home for better ones, and never built the ship to leave;
+            // sending them home while its cities built more freed nothing.)
+            Some(Err(())) => {
+                let work = own()
+                    .filter(|c| c.production().is_some_and(|p| !leads(p) && !ship(p)))
+                    .max_by_key(|c| (c.production().map_or(0, |p| p.upkeep), c.pos.row, c.pos.col));
+                if let Some(city) = work {
+                    return Some(Order::Build { city: city.id, what: None });
+                }
                 let alone = |u: &Unit| {
                     map.city_at(u.pos()).is_some()
                         && map.units_at(u.pos()).iter().filter(|id| id.side == side).count() <= 1
@@ -1091,10 +1130,11 @@ impl Planner {
                     .filter(|u| units.kind_of(u).is_some_and(|k| k.travel == Travel::Land && k.siege == 0))
                     .filter(|u| !scouts.contains(&Some(u.id())))
                     .min_by_key(|u| (u.power(), std::cmp::Reverse(u.upkeep), u.id().index));
-                if let Some(unit) = junk {
+                if let (Some(unit), true) = (junk, self.disbanded < MAX_DISBANDS) {
                     self.disbanded += 1;
                     return Some(Order::Disband { units: vec![unit.id()] });
                 }
+                return None;
             }
             _ => {}
         }

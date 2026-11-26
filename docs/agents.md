@@ -85,9 +85,13 @@ cities' work weighs). Each turn, order by order, it:
    rules of this game; late
    (with two stacks' worth of soldiers, more than it fields at once) the
    strongest it can keep (a city that builds only what it would send home
-   for the best waits), and it disbands its weakest (never a siege
+   for the best waits, and one that was building it stops: its order went
+   on, turn after turn, while what it built was sent home, a thousand and
+   more a game on ondaril), and it disbands its weakest (never a siege
    engine), up to four a turn, to make room for one three points the
-   stronger (the owner: late in the game, quality stacks, not junk); and,
+   stronger (the owner: late in the game, quality stacks, not junk); late
+   it stays until its soldiers fall to three quarters of the mark (on the
+   mark, sending its weakest home made it early again); and,
    late, it builds a siege engine when it has none
    (`planner::worth`: in lines a unit's worth goes as its strength to the
    power the chance gives, so with little chance it builds strong units and
@@ -143,13 +147,18 @@ cities' work weighs). Each turn, order by order, it:
      as any stack does; its cities count a flyer for twice as much while
      it has fewer than a stack of them;
    - a port of its main piece that the sea joins to the land across builds
-     a ship that carries (one; two from twelve cities), and no more once
+     a ship that carries (one; two from twelve cities; with nothing left to
+     take on its own land, one for every eight cities, up to four), and no more once
      it has them; when it can keep none (its taxes spent on upkeep), or one
-     is done and waits for the gold, it sends home its weakest walkers, a
-     few a turn, to make room. In port the ship takes on its free walkers of that land
+     is done and waits for the gold, it stops its other work and builds
+     nothing else until it has the ship, and with no work left to stop
+     sends home its weakest walkers, a few a turn, to make room. In port the ship takes on its free walkers of that land
      nearest to it (within 15 hexes), and sails when it is full, or after
      three turns with two aboard, to the water beside the city across most
-     worth it (soonest there, and nearest to the city). From there those
+     worth it (soonest there, and nearest to the city): every ship, and the
+     wing, go for one city across, until it is taken, and then for one on
+     the land where it has a foothold, so that each wave lands where the
+     last did. From there those
      aboard attack the city from the ship if the odds are good enough (the
      rules let them), or land beside it and go on as an army of that land.
      The empty ship goes back to its port for more; with nothing across, it

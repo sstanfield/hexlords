@@ -191,6 +191,36 @@ fn it_makes_room_for_the_ship_it_wants() {
     }
 }
 
+/// Two ships go to the same city across, and their riders land there
+/// together (each once went to the city it liked best, and landed too few to
+/// hold anything).
+#[test]
+fn ships_go_to_one_city_across_together() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        let mut game = islands(false, "produce soldiers 1\n", "produce soldiers 1\n", mode);
+        let put = |game: &mut Game, kind: &str, n: usize| {
+            let kind = game.map.units().kind_named(kind).unwrap();
+            for _ in 0..n {
+                let id = game.map.new_unit_of(Side::Red, kind).unwrap();
+                game.map.place_unit(id, Hex::new(16, 12)).unwrap();
+            }
+        };
+        put(&mut game, "transport", 2);
+        put(&mut game, "soldiers", 5);
+        play(&mut game, 8);
+        let ashore: Vec<Hex> = game
+            .map
+            .units()
+            .of_side(Side::Red)
+            .filter(|u| game.map.contains(u.pos()) && u.pos().col >= 26 && game.map.travel(u.id()) == Travel::Land)
+            .map(|u| u.pos())
+            .collect();
+        assert!(ashore.len() >= 4, "{mode:?}: they landed: {ashore:?}");
+        let near = |a: Hex| ashore.iter().all(|b| a.distance(*b) <= 6);
+        assert!(ashore.iter().any(|a| near(*a)), "{mode:?}: together: {ashore:?}");
+    }
+}
+
 /// The last lines of a log, for a failure's message.
 fn tail(log: &[String]) -> String {
     let from = log.len().saturating_sub(60);

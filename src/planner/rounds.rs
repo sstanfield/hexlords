@@ -201,7 +201,7 @@ impl Planner {
 
         // Its ships that load are sent units; its flyers go as a wing where
         // there is a city across the water (`overseas`, as in turns).
-        if let Some(order) = self.recruit(game, (side, sight), &free) {
+        if let Some(order) = self.recruit(game, (side, sight), &free, staying) {
             return order;
         }
         let heed = |planner: &Planner, order: Order| planner.wary(game, (side, sight), foes, order);
