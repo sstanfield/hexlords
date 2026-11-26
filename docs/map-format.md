@@ -22,7 +22,7 @@ This page is everything needed to write either by hand or with a script.
 
 ```sh
 cargo run -- --map assets/maps/continent                # play it
-cargo run -p mapeditor -- assets/maps/continent         # paint its terrain and roads
+cargo run -p mapeditor -- assets/maps/continent         # edit its terrain, roads, units and cities
 cargo run -p mapeditor -- --check assets/maps/continent # what is in it, and what is wrong with it
 ```
 
@@ -273,16 +273,20 @@ ship away from the water and every unit's picture that is nowhere. A mistake is 
 at the map and touch it up:
 
 ```sh
-cargo run -p mapeditor -- assets/maps/mine      # the editor: terrain and roads
+cargo run -p mapeditor -- assets/maps/mine      # the editor: terrain, roads, units, cities
 cargo run -- --map assets/maps/mine             # the game
 ```
 
 Both take `--screenshot shot.png`, which draws the window into a file and
 quits (add `--script "minus,minus,minus"` to zoom all the way out first). The editor's
-minimap shows the whole map at once. The editor paints terrain and lays roads;
-the units and the cities are text, to be edited as text, and when the editor
-saves a map directory it says what `cities.txt` has to say about the new
-terrain.
+minimap shows the whole map at once. The editor paints terrain and lays
+roads, and edits the units and the cities (its Cities and Units modes), a
+field at a time, each change read as the game reads it and kept only if it
+can be. Saving a map directory writes all three files; the records keep
+their comments and their order, and what was not changed is as it was
+(the fields are lined up as above). It says what the game has to say of the
+whole after saving (a city that is no longer on a city tile). The units and
+the cities are text still, and may be edited as text as well.
 
 Every map in `assets/maps/` is read by `cargo test`, which fails if one has an
 error or a warning.

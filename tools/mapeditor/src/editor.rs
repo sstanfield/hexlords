@@ -2,6 +2,14 @@
 //! with the editor's sidebar, and what the player's input does to the map. Like
 //! the game's session it needs no graphics context, so tests drive it.
 //!
+//! Three modes (the owner's word, 2026-11-26: "allow the mapeditor to edit
+//! any and all aspects of a map not just terrain"): the terrain, painted on
+//! the map; the cities; the kinds of unit (`forms`: a panel over the map).
+//! A map directory's `units.txt` and `cities.txt` are kept as records
+//! (`records`), with their comments; every change to them is checked by the
+//! game's reader, the map is made again from them (its cities in their
+//! sides' colors), and it is a step that Undo takes back.
+//!
 //! The widgets hold nothing: the sidebar's buttons and the keys arrive as
 //! commands (`hexlords::gui`), and everything the editor knows is here.
 
@@ -15,7 +23,9 @@ use hexlords::state::{Hex, Map, TileType, scenario};
 use turbo_ferret::{LayoutParams, Modifiers, Point, Size, SpecialKey, TbId, WidgetId, tbid};
 
 use crate::brush::{MAX_RADIUS, footprint, region};
-use crate::history::History;
+use crate::forms::{self, Mode, Panel, Scope, View};
+use crate::history::{History, Texts, Undone};
+use crate::records::{Line, Record, Records};
 
 /// The layout, relative to the asset directory.
 pub const LAYOUT: &str = "layouts/editor.tb.txt";
@@ -26,7 +36,7 @@ const SIDEBAR_DP: i32 = 270;
 const STATUS_DP: i32 = 24;
 const SPACING_DP: i32 = 5;
 /// The height the sidebar's buttons and fields need below the minimap, in dp.
-const CONTROLS_DP: i32 = 500;
+const CONTROLS_DP: i32 = 530;
 /// The minimap is never lower than this, in dp.
 const MIN_MINIMAP_DP: i32 = 60;
 /// A drag paints every hex it crosses: between two pointer positions the brush
@@ -104,6 +114,14 @@ fn help_section() -> HelpSection {
             ("The buttons beside the map", "The terrain, the tool, the brush, Undo, Redo, Save, Open, New"),
             ("Enter  or  Esc, in a field", "Give the keys back to the map"),
             ("Open, New, quitting", "Ask a second time when the map has changes not saved"),
+            ("Terrain, Cities, Units", "The modes: paint the map, or edit its cities or its kinds of unit"),
+            (
+                "A city or a unit in a list",
+                "Choose it: its fields beside the list (and the city, ringed on the minimap)",
+            ),
+            ("Apply,  or  Enter in a field", "What the fields say goes into the map, if the game can read it"),
+            ("Unit, beside what a city builds", "That kind: for all its cities, or as a copy for this city alone"),
+            ("Esc, in the cities or units", "Back to the terrain"),
             (&save, "Save"),
             (&undo, "Undo"),
             (&redo, "Redo"),
@@ -134,6 +152,22 @@ pub struct Editor {
     preview: Vec<Hex>,
     /// What the status line shows now.
     status: String,
+    /// The asset directory (the pictures for a unit's `image`).
+    assets: PathBuf,
+    /// The map's units and cities (empty for a single terrain file), and
+    /// whether it has them (a map directory).
+    units: Records,
+    cities: Records,
+    has_records: bool,
+    mode: Mode,
+    panel: Option<Panel>,
+    /// The city and the kind of unit chosen (their records' places), and how
+    /// the unit is edited in city mode.
+    city: Option<usize>,
+    unit: Option<usize>,
+    scope: Scope,
+    /// The pictures a unit's `image` may name.
+    pictures: Vec<String>,
 }
 
 fn terrain_id(kind: TileType) -> TbId {
@@ -175,10 +209,24 @@ impl Editor {
             message: String::new(),
             preview: Vec::new(),
             status: String::new(),
+            assets: assets.to_path_buf(),
+            units: Records::empty("unit"),
+            cities: Records::empty("city"),
+            has_records: false,
+            mode: Mode::Terrain,
+            panel: None,
+            city: None,
+            unit: None,
+            scope: Scope::All,
+            pictures: Vec::new(),
         };
         if let Some(path) = editor.path.as_ref().filter(|p| !p.exists()) {
             editor.message = format!("{} is not there yet: save to make it", path.display());
         }
+        if let Some(path) = editor.path.clone().filter(|p| p.is_dir()) {
+            editor.load_records(&path);
+        }
+        editor.pictures = pictures(&editor.assets, editor.path.as_deref());
         editor.show_map_in_fields();
         editor.apply_layout_sizes();
         editor.screen.settle();
@@ -247,6 +295,8 @@ impl Editor {
     pub fn resize(&mut self, viewport: Size) {
         self.screen.ui.set_viewport(viewport);
         self.apply_layout_sizes();
+        self.screen.settle();
+        self.show_panel();
     }
 
     /// Apply what the widgets recorded since the last call. The host calls this
@@ -271,9 +321,13 @@ impl Editor {
                 }
                 MapCommand::Release => {
                     self.stroke = None;
-                    self.history.commit();
+                    if self.history.commit() > 0 {
+                        self.terrain_done();
+                    }
                 }
-                MapCommand::Key(MapKey::Enter) => self.use_tool_at_cursor(),
+                MapCommand::Key(MapKey::Enter) if self.mode == Mode::Terrain => self.use_tool_at_cursor(),
+                // Esc, in the cities or the units: back to the terrain.
+                MapCommand::Key(MapKey::Esc) if self.mode != Mode::Terrain => self.set_mode(Mode::Terrain),
                 _ => {}
             }
         }
@@ -281,6 +335,16 @@ impl Editor {
             match command {
                 RootCommand::Click(id) => self.clicked(id),
                 RootCommand::Key(ch, mods) => self.key(ch, mods),
+                // Enter in a field of a city or a unit: apply it.
+                RootCommand::Special(SpecialKey::Enter, _) if self.mode != Mode::Terrain => {
+                    self.apply_forms();
+                    self.focus_map();
+                }
+                // Esc, in the cities or the units, with the map's keys: back
+                // to the terrain.
+                RootCommand::Special(SpecialKey::Esc, _) if self.mode != Mode::Terrain && self.map_has_focus() => {
+                    self.set_mode(Mode::Terrain)
+                }
                 // Enter or Esc in a text field: back to the map.
                 RootCommand::Special(SpecialKey::Enter | SpecialKey::Esc, _) => self.focus_map(),
                 _ => {}
@@ -318,6 +382,14 @@ impl Editor {
             self.open();
         } else if id == tbid!("new") {
             self.new_map();
+        } else if id == tbid!("mode_terrain") {
+            self.set_mode(Mode::Terrain);
+        } else if id == tbid!("mode_cities") {
+            self.set_mode(Mode::Cities);
+        } else if id == tbid!("mode_units") {
+            self.set_mode(Mode::Units);
+        } else {
+            self.panel_clicked(id);
         }
     }
 
@@ -448,10 +520,10 @@ impl Editor {
     pub fn undo(&mut self) {
         self.stroke = None;
         match self.history.undo(&mut self.screen.game.map) {
-            Some(tiles) => {
+            Some(what) => {
                 self.modified = true;
                 self.armed = None;
-                self.message = format!("Undid {tiles} {}", plural(tiles, "hex", "hexes"));
+                self.message = format!("Undid {}", self.came_back(what));
             }
             None => self.message = "Nothing to undo".to_string(),
         }
@@ -459,12 +531,31 @@ impl Editor {
 
     pub fn redo(&mut self) {
         match self.history.redo(&mut self.screen.game.map) {
-            Some(tiles) => {
+            Some(what) => {
                 self.modified = true;
                 self.armed = None;
-                self.message = format!("Redid {tiles} {}", plural(tiles, "hex", "hexes"));
+                self.message = format!("Redid {}", self.came_back(what));
             }
             None => self.message = "Nothing to redo".to_string(),
+        }
+    }
+
+    /// What an undo or a redo did, put back on the map (the records as they
+    /// were), in words.
+    fn came_back(&mut self, what: Undone) -> String {
+        match what {
+            Undone::Tiles(tiles) => {
+                self.terrain_done();
+                format!("{tiles} {}", plural(tiles, "hex", "hexes"))
+            }
+            Undone::Records((units, cities)) => {
+                self.units = Records::parse("unit", &units);
+                self.cities = Records::parse("city", &cities);
+                let _ = self.rebuild();
+                self.keep_choices();
+                self.show_panel();
+                "an edit of the units and cities".to_string()
+            }
         }
     }
 
@@ -485,6 +576,20 @@ impl Editor {
     pub fn save(&mut self) {
         let Some(path) = self.typed_path() else { return };
         self.history.commit();
+        // A map with units or cities is a directory: its three files.
+        let directory = path.is_dir() || (self.has_records && path.extension().is_none());
+        if directory {
+            self.save_directory(path);
+            return;
+        }
+        if self.has_records && !(self.units.records.is_empty() && self.cities.records.is_empty()) {
+            self.message = format!(
+                "Not saved: {} is a single terrain file, and this map has units and cities: give a directory's \
+                 name (no .map)",
+                path.display()
+            );
+            return;
+        }
         let file = scenario::terrain_path(&path);
         match self.map().save(&file) {
             Ok(()) => {
@@ -499,6 +604,40 @@ impl Editor {
                         Err(e) => self.message.push_str(&format!(", but: {e}")),
                     }
                 }
+                self.path = Some(path);
+                self.modified = false;
+                self.armed = None;
+            }
+            Err(e) => self.message = format!("Not saved: {e}"),
+        }
+    }
+
+    /// Write the map as a directory (`path`, made if it is not there): its
+    /// terrain, its units and its cities.
+    fn save_directory(&mut self, path: PathBuf) {
+        let files = [
+            (scenario::TERRAIN_FILE, self.map().to_text()),
+            (scenario::UNITS_FILE, self.units.to_text()),
+            (scenario::CITIES_FILE, self.cities.to_text()),
+        ];
+        let written = std::fs::create_dir_all(&path).map_err(|e| e.to_string()).and_then(|_| {
+            files.iter().try_for_each(|(name, text)| {
+                hexlords::files::write_whole(&path.join(name), text.as_bytes())
+                    .map_err(|e| format!("{}: {e}", path.join(name).display()))
+            })
+        });
+        match written {
+            Ok(()) => {
+                self.message = format!("Saved {} (terrain, units, cities)", path.display());
+                match scenario::load(&path) {
+                    Ok(whole) => {
+                        if let Some(warning) = whole.warnings.first() {
+                            self.message.push_str(&format!(" ({warning})"));
+                        }
+                    }
+                    Err(e) => self.message.push_str(&format!(", but: {e}")),
+                }
+                self.has_records = true;
                 self.path = Some(path);
                 self.modified = false;
                 self.armed = None;
@@ -523,7 +662,12 @@ impl Editor {
             return;
         }
         self.message = format!("Opened {}", path.display());
-        self.replace_map(map, Some(path));
+        self.replace_map(map, Some(path.clone()));
+        if path.is_dir() {
+            self.load_records(&path);
+        }
+        self.pictures = pictures(&self.assets, Some(&path));
+        self.show_panel();
     }
 
     /// Start a map of the size in the sidebar's fields, all of the chosen terrain.
@@ -550,6 +694,8 @@ impl Editor {
 
     fn replace_map(&mut self, map: Map, path: Option<PathBuf>) {
         self.screen.set_game(Game::new(map));
+        (self.units, self.cities, self.has_records) = (Records::empty("unit"), Records::empty("city"), false);
+        (self.city, self.unit) = (None, None);
         self.history.clear();
         self.stroke = None;
         self.path = path;
@@ -643,6 +789,512 @@ impl Editor {
     }
 }
 
+/// The pictures a unit's `image` may name: the game's units' (`units/*.png`
+/// of the asset directory), and the map's own (its `assets/units`).
+fn pictures(assets: &Path, map: Option<&Path>) -> Vec<String> {
+    let mut out = Vec::new();
+    let dirs = [Some(assets.join("units")), map.map(|m| m.join(scenario::ASSETS_DIR).join("units"))];
+    for dir in dirs.into_iter().flatten() {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.ends_with(".png") {
+                    out.push(format!("units/{name}"));
+                }
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// A city record's place in the list, by its head (`row column`).
+fn head_of(hex: Hex) -> String {
+    format!("{} {}", hex.row, hex.col)
+}
+
+impl Editor {
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// The map's kinds of unit and its cities, as records.
+    pub fn units(&self) -> &Records {
+        &self.units
+    }
+
+    pub fn cities(&self) -> &Records {
+        &self.cities
+    }
+
+    /// The chosen city and kind of unit (their records' places).
+    pub fn chosen(&self) -> (Option<usize>, Option<usize>) {
+        (self.city, self.unit)
+    }
+
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    /// Read a map directory's units and cities, and make the map again from
+    /// them (its cities, in their sides' colors).
+    fn load_records(&mut self, dir: &Path) {
+        let read = |name: &str| hexlords::files::read_to_string(&dir.join(name)).unwrap_or_default();
+        self.units = Records::parse("unit", &read(scenario::UNITS_FILE));
+        self.cities = Records::parse("city", &read(scenario::CITIES_FILE));
+        self.has_records = true;
+        if let Err(e) = self.rebuild() {
+            self.message = format!("The map's files: {e}");
+        }
+    }
+
+    /// The texts of the records.
+    fn texts(&self) -> Texts {
+        (self.units.to_text(), self.cities.to_text())
+    }
+
+    /// Make the map again from its terrain and its records (as the game reads
+    /// them), the view and the cursor where they were. Why not, if the game
+    /// cannot read them.
+    fn rebuild(&mut self) -> Result<(), String> {
+        if !self.has_records {
+            return Ok(());
+        }
+        let (units, cities) = self.texts();
+        let terrain = self.map().to_text();
+        let (map, _) = scenario::parse(&terrain, Some(&units), Some(&cities)).map_err(|e| e.to_string())?;
+        let cursor = self.map().cursor;
+        self.screen.game = Game::new(map);
+        self.screen.game.map.cursor = cursor;
+        self.screen.redraw_minimap();
+        Ok(())
+    }
+
+    /// A step of the terrain is done: the map again from it and the records
+    /// (a city painted away, or one painted where a record waits for it).
+    fn terrain_done(&mut self) {
+        if let Err(e) = self.rebuild() {
+            self.message = format!("The cities do not fit the terrain now: {e}");
+        }
+    }
+
+    /// Change the records with `change`, as one step: kept only if the game
+    /// can read the map then (else the status line says why, and nothing
+    /// changes). True if kept.
+    pub fn edit_records(&mut self, change: impl FnOnce(&mut Records, &mut Records) -> Result<(), String>) -> bool {
+        let before = self.texts();
+        let (mut units, mut cities) = (self.units.clone(), self.cities.clone());
+        if let Err(e) = change(&mut units, &mut cities) {
+            self.message = format!("Not changed: {e}");
+            return false;
+        }
+        let after = (units.to_text(), cities.to_text());
+        if after == before {
+            self.message = "Nothing to change".to_string();
+            return false;
+        }
+        let terrain = self.map().to_text();
+        if let Err(e) = scenario::parse(&terrain, Some(&after.0), Some(&after.1)) {
+            self.message = format!("Not changed: {e}");
+            return false;
+        }
+        (self.units, self.cities, self.has_records) = (units, cities, true);
+        self.history.records(before, after);
+        let _ = self.rebuild();
+        self.keep_choices();
+        self.modified = true;
+        self.armed = None;
+        self.message = "Changed".to_string();
+        true
+    }
+
+    /// The choices stay on what there is.
+    fn keep_choices(&mut self) {
+        self.city = self.city.filter(|i| *i < self.cities.records.len());
+        self.unit = self.unit.filter(|i| *i < self.units.records.len());
+    }
+
+    /// Change modes: the terrain's sidebar, or the panel of the cities or the
+    /// units over the map.
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+        let id = match mode {
+            Mode::Terrain => tbid!("mode_terrain"),
+            Mode::Cities => tbid!("mode_cities"),
+            Mode::Units => tbid!("mode_units"),
+        };
+        self.press_button(id);
+        // (The city under the cursor, in city mode, if none is chosen.)
+        if mode == Mode::Cities && self.city.is_none() {
+            let here = head_of(self.map().cursor);
+            self.city = self.cities.find(&here).or((!self.cities.records.is_empty()).then_some(0));
+        }
+        if mode == Mode::Units && self.unit.is_none() && !self.units.records.is_empty() {
+            self.unit = Some(0);
+        }
+        self.show_panel();
+        self.focus_map();
+    }
+
+    /// Choose a city (its record's place): in city mode the unit shown is
+    /// one it builds, if the one shown is not.
+    pub fn choose_city(&mut self, i: usize) {
+        if i >= self.cities.records.len() {
+            return;
+        }
+        self.city = Some(i);
+        let pos =
+            self.cities.records[i].head.split_whitespace().filter_map(|w| w.parse::<u16>().ok()).collect::<Vec<_>>();
+        if let [row, col] = pos[..] {
+            let hex = Hex::new(row, col);
+            self.screen.game.set_cursor(hex);
+            self.screen.view.center_on(hex);
+        }
+        if self.mode == Mode::Cities {
+            self.scope = Scope::All;
+        }
+        self.show_panel();
+    }
+
+    pub fn choose_unit(&mut self, i: usize) {
+        if i < self.units.records.len() {
+            self.unit = Some(i);
+            self.show_panel();
+        }
+    }
+
+    /// Build the panel again (or close it, in terrain mode).
+    fn show_panel(&mut self) {
+        let root = self.screen.root_window();
+        if self.mode == Mode::Terrain {
+            if let Some(panel) = self.panel.take() {
+                hexlords::gui::build::close(&mut self.screen.ui, panel.parts.window);
+            }
+            return;
+        }
+        let area = self.screen.map_rect();
+        let view = View {
+            mode: self.mode,
+            units: &self.units,
+            cities: &self.cities,
+            city: self.city,
+            unit: self.unit,
+            scope: self.scope,
+            pictures: &self.pictures,
+            note: &self.message,
+            terrain_only: !self.has_records,
+        };
+        let old = self.panel.take();
+        self.panel = Some(forms::build(&mut self.screen.ui, root, area, old, &view));
+        self.screen.settle();
+    }
+
+    /// A button of the panel.
+    fn panel_clicked(&mut self, id: TbId) {
+        let n = |prefix: &dyn Fn(usize) -> String, count: usize| (0..count).find(|i| TbId::new(&prefix(*i)) == id);
+        if let Some(i) = n(&forms::city_row_id, self.cities.records.len()) {
+            self.choose_city(i);
+        } else if let Some(i) = n(&forms::unit_row_id, self.units.records.len()) {
+            self.choose_unit(i);
+        } else if id == TbId::new(forms::APPLY_CITY_ID) {
+            self.apply_city();
+        } else if id == TbId::new(forms::APPLY_UNIT_ID) {
+            self.apply_unit();
+        } else if id == TbId::new(forms::SCOPE_ALL_ID) {
+            self.scope = Scope::All;
+            self.show_panel();
+        } else if id == TbId::new(forms::SCOPE_CITY_ID) {
+            self.scope = Scope::City;
+            self.show_panel();
+        } else if id == TbId::new(forms::ADD_CITY_ID) {
+            self.add_city();
+        } else if id == TbId::new(forms::REMOVE_CITY_ID) {
+            self.remove_city();
+        } else if id == TbId::new(forms::ADD_UNIT_ID) {
+            self.add_unit();
+        } else if id == TbId::new(forms::REMOVE_UNIT_ID) {
+            self.remove_unit();
+        } else if id == TbId::new(forms::CLOSE_PANEL_ID) {
+            self.set_mode(Mode::Terrain);
+        } else if let Some(i) = n(&forms::picture_id, self.pictures.len()) {
+            self.pick_picture(i);
+        } else if self.put_choice(id) {
+        } else if let Some(i) = self.city.and_then(|c| {
+            let builders = forms::builders(&self.cities, self.unit.map_or("", |u| self.units.records[u].head.as_str()));
+            let _ = c;
+            (0..builders.len()).find(|n| TbId::new(&forms::builder_id(*n)) == id).map(|n| builders[n])
+        }) {
+            self.choose_city(i);
+        } else if let Some(i) = self.unit.and_then(|u| {
+            let builders = forms::builders(&self.cities, &self.units.records[u].head);
+            (0..builders.len()).find(|n| TbId::new(&forms::builder_id(*n)) == id).map(|n| builders[n])
+        }) {
+            self.choose_city(i);
+        } else {
+            self.open_city_unit(id);
+        }
+    }
+
+    /// The Unit button beside a line of what the city builds or keeps: that
+    /// kind, in the column beside.
+    fn open_city_unit(&mut self, id: TbId) {
+        let Some(city) = self.city.and_then(|i| self.cities.records.get(i)) else { return };
+        for key in ["produce", "garrison"] {
+            for (i, line) in city.all(key).iter().enumerate() {
+                if TbId::new(&forms::city_unit_id(key, i)) == id {
+                    let unit = line.split_whitespace().next().unwrap_or("");
+                    if let Some(u) = self.units.find(unit) {
+                        self.unit = Some(u);
+                        self.scope = Scope::All;
+                        self.show_panel();
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    /// A button of a key of a few words (a side, a level, how a unit goes):
+    /// the word goes into its field. True if `id` was one.
+    fn put_choice(&mut self, id: TbId) -> bool {
+        for (form, keys) in [('c', &forms::CITY_KEYS[..]), ('u', &forms::UNIT_KEYS[..])] {
+            for (key, _) in keys {
+                for word in forms::choices(key).unwrap_or(&[]) {
+                    if TbId::new(&forms::choice_id(form, key, word)) == id {
+                        let field = forms::field_id(form, key, 0);
+                        if let Some(f) = self.screen.ui.find(self.screen.ui.root(), TbId::new(&field)) {
+                            self.screen.ui.set_text(f, word);
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// A picture of the library goes into the unit's Picture field.
+    fn pick_picture(&mut self, i: usize) {
+        let Some(picture) = self.pictures.get(i).cloned() else { return };
+        let field = forms::field_id('u', "image", 0);
+        if let Some(id) = self.screen.ui.find(self.screen.ui.root(), TbId::new(&field)) {
+            self.screen.ui.set_text(id, &picture);
+            self.message = format!("{picture}: Apply to keep it");
+        }
+    }
+
+    /// Enter in a field: the forms, applied (each one an edit of its own if
+    /// it changed anything).
+    fn apply_forms(&mut self) {
+        let units = self.panel.as_ref().and_then(|p| p.unit_form.as_ref()).map(|f| f.read(&self.screen.ui));
+        let cities = self.panel.as_ref().and_then(|p| p.city_form.as_ref()).map(|f| f.read(&self.screen.ui));
+        let unit_changed = units.is_some_and(|u| self.unit_differs(&u));
+        let city_changed = cities.is_some_and(|c| self.city_differs(&c));
+        if city_changed {
+            self.apply_city();
+        }
+        if unit_changed {
+            self.apply_unit();
+        }
+        if !city_changed && !unit_changed {
+            self.message = "Nothing to change".to_string();
+            self.show_panel();
+        }
+    }
+
+    fn city_differs(&self, read: &[(String, Vec<String>)]) -> bool {
+        self.city.and_then(|i| self.cities.records.get(i)).is_some_and(|r| differs(r, read))
+    }
+
+    fn unit_differs(&self, read: &[(String, Vec<String>)]) -> bool {
+        self.unit.and_then(|i| self.units.records.get(i)).is_some_and(|r| differs(r, read))
+    }
+
+    /// What the city's form says goes into its record.
+    pub fn apply_city(&mut self) {
+        let Some(i) = self.city else { return };
+        let Some(read) = self.panel.as_ref().and_then(|p| p.city_form.as_ref()).map(|f| f.read(&self.screen.ui)) else {
+            return;
+        };
+        self.edit_records(|_, cities| {
+            write_fields(&mut cities.records[i], &read);
+            Ok(())
+        });
+        self.show_panel();
+    }
+
+    /// What the unit's form says goes into its record; in city mode, for
+    /// this city alone, into a copy of it the city builds and keeps instead.
+    pub fn apply_unit(&mut self) {
+        let Some(u) = self.unit else { return };
+        let Some(read) = self.panel.as_ref().and_then(|p| p.unit_form.as_ref()).map(|f| f.read(&self.screen.ui)) else {
+            return;
+        };
+        let alone = (self.mode == Mode::Cities && self.scope == Scope::City).then_some(self.city).flatten();
+        match alone {
+            None => {
+                self.edit_records(|units, _| {
+                    write_fields(&mut units.records[u], &read);
+                    Ok(())
+                });
+            }
+            Some(c) => {
+                let (copy, id) = self.copy_for_city(u, c);
+                let kept = self.edit_records(|units, cities| {
+                    let mut record = copy;
+                    write_fields(&mut record, &read);
+                    units.records.insert(u + 1, record);
+                    swap_unit(&mut cities.records[c], &units.records[u].head, &id);
+                    Ok(())
+                });
+                if kept {
+                    self.unit = Some(u + 1);
+                    self.scope = Scope::All;
+                    self.message = format!("A kind of its own for this city: {id}");
+                }
+            }
+        }
+        self.show_panel();
+    }
+
+    /// A copy of unit `u` for city `c`, and its id (the kind's and the
+    /// city's name, made unique).
+    fn copy_for_city(&self, u: usize, c: usize) -> (Record, String) {
+        let unit = &self.units.records[u];
+        let city = self.cities.records[c].get("name").unwrap_or("city");
+        let slug: String = city
+            .to_lowercase()
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+            .collect::<String>()
+            .trim_matches('_')
+            .to_string();
+        let base = format!("{}_{}", unit.head, if slug.is_empty() { "city".to_string() } else { slug });
+        let mut id = base.clone();
+        let mut n = 2;
+        while self.units.find(&id).is_some() {
+            id = format!("{base}{n}");
+            n += 1;
+        }
+        let mut copy = unit.clone();
+        copy.head = id.clone();
+        copy.before = vec![String::new(), format!("# {} as {city} builds it", unit.get("name").unwrap_or(&unit.head))];
+        (copy, id)
+    }
+
+    /// A new city record at the cursor (a city tile with none), chosen.
+    pub fn add_city(&mut self) {
+        let hex = self.map().cursor;
+        if self.map().tile(hex).is_none_or(|t| t.kind != TileType::City) {
+            self.message = "Not added: put the cursor on a city tile (paint one with c)".to_string();
+            self.show_panel();
+            return;
+        }
+        let head = head_of(hex);
+        if self.cities.find(&head).is_some() {
+            self.message = "Not added: that city has a record already".to_string();
+            self.show_panel();
+            return;
+        }
+        let names: Vec<String> = self.cities.records.iter().filter_map(|r| r.get("name").map(String::from)).collect();
+        let name = (1..).map(|n| format!("New City {n}")).find(|n| !names.contains(n)).unwrap_or_default();
+        let kept = self.edit_records(|_, cities| {
+            let mut record = Record::new(&head);
+            record.set("name", &name);
+            cities.records.push(record);
+            Ok(())
+        });
+        if kept {
+            self.city = Some(self.cities.records.len() - 1);
+        }
+        self.show_panel();
+    }
+
+    pub fn remove_city(&mut self) {
+        let Some(i) = self.city else { return };
+        if self.edit_records(|_, cities| {
+            cities.records.remove(i);
+            Ok(())
+        }) {
+            self.city = None;
+        }
+        self.show_panel();
+    }
+
+    /// A new kind of unit (one that walks on grass), chosen.
+    pub fn add_unit(&mut self) {
+        let id = (1..).map(|n| format!("newunit{n}")).find(|id| self.units.find(id).is_none()).unwrap_or_default();
+        let kept = self.edit_records(|units, _| {
+            let mut record = Record::new(&id);
+            for (key, value) in [("name", "New Unit"), ("strength", "1"), ("moves", "10"), ("enter", "grass 2, city 1")]
+            {
+                record.set(key, value);
+            }
+            units.records.push(record);
+            Ok(())
+        });
+        if kept {
+            self.unit = Some(self.units.records.len() - 1);
+        }
+        self.show_panel();
+    }
+
+    /// The chosen kind of unit goes, if no city builds or keeps it.
+    pub fn remove_unit(&mut self) {
+        let Some(u) = self.unit else { return };
+        let head = self.units.records[u].head.clone();
+        let users = forms::users(&self.cities, &head);
+        if users > 0 {
+            self.message = format!("Not removed: {users} cities build or keep {head}");
+            self.show_panel();
+            return;
+        }
+        if self.edit_records(|units, _| {
+            units.records.remove(u);
+            Ok(())
+        }) {
+            self.unit = None;
+        }
+        self.show_panel();
+    }
+}
+
+/// True if what a form read differs from the record.
+fn differs(record: &Record, read: &[(String, Vec<String>)]) -> bool {
+    read.iter().any(|(key, values)| {
+        let now: Vec<String> = record.all(key).iter().map(|v| v.to_string()).collect();
+        now != *values
+    })
+}
+
+/// What a form read goes into a record: a key of one line set (or taken
+/// away, empty), a key of several lines set to them.
+fn write_fields(record: &mut Record, read: &[(String, Vec<String>)]) {
+    for (key, values) in read {
+        if forms::CITY_LISTS.iter().chain(&forms::UNIT_LISTS).any(|(k, _)| k == key) {
+            record.set_all(key, values);
+        } else {
+            record.set(key, values.first().map_or("", String::as_str));
+        }
+    }
+}
+
+/// The city builds and keeps the kind `to` where it had `from`.
+fn swap_unit(city: &mut Record, from: &str, to: &str) {
+    for line in &mut city.lines {
+        if let Line::Field(key, value) = line {
+            if key == "produce" || key == "garrison" {
+                let mut words = value.split_whitespace();
+                if words.next() == Some(from) {
+                    let rest: Vec<&str> = words.collect();
+                    *value = std::iter::once(to).chain(rest).collect::<Vec<_>>().join(" ");
+                }
+            }
+        }
+    }
+}
+
 fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
     if n == 1 { one } else { many }
 }
@@ -667,6 +1319,16 @@ impl Scene for Editor {
     fn frame(&mut self, now_ms: u64) {
         self.screen.frame(now_ms);
         self.refresh();
+    }
+
+    /// The chosen city, ringed on the minimap (in its modes).
+    fn minimap_marks(&self) -> hexlords::render::MiniMarks {
+        let chosen = (self.mode != Mode::Terrain).then_some(self.city).flatten();
+        let ring = chosen.and_then(|i| self.cities.records.get(i)).and_then(|r| {
+            let pos: Vec<u16> = r.head.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+            (pos.len() == 2).then(|| (Hex::new(pos[0], pos[1]), hexlords::render::CHOSEN_COLOR))
+        });
+        hexlords::render::MiniMarks { rings: ring.into_iter().collect(), line: None }
     }
 
     /// The hexes the brush would paint.

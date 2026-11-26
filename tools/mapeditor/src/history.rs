@@ -1,5 +1,8 @@
-//! What the editor did to the terrain and the roads, so that it can be undone.
-//! A step is everything one gesture changed: a drag of the brush, a fill, a key.
+//! What the editor did to the terrain and the roads, and to the units and the
+//! cities, so that it can be undone. A step is everything one gesture
+//! changed: a drag of the brush, a fill, a key; or an edit of the records
+//! (`records`), kept as the texts of `units.txt` and `cities.txt` before and
+//! after it.
 
 use hexlords::state::{Hex, Map, TileType};
 
@@ -14,12 +17,29 @@ struct Change {
     after: (TileType, bool),
 }
 
+/// The texts of `units.txt` and `cities.txt`.
+pub type Texts = (String, String);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Step {
+    Tiles(Vec<Change>),
+    Records { before: Texts, after: Texts },
+}
+
+/// What an undo or a redo did: so many tiles changed, or the records are
+/// these texts now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Undone {
+    Tiles(usize),
+    Records(Texts),
+}
+
 #[derive(Default)]
 pub struct History {
     /// The steps that can be undone, oldest first.
-    done: Vec<Vec<Change>>,
+    done: Vec<Step>,
     /// The steps that were undone and can be done again, oldest undo first.
-    undone: Vec<Vec<Change>>,
+    undone: Vec<Step>,
     /// The step in the making.
     open: Vec<Change>,
 }
@@ -60,42 +80,65 @@ impl History {
         let step = std::mem::take(&mut self.open);
         let tiles = step.len();
         if tiles > 0 {
-            self.done.push(step);
-            if self.done.len() > MAX_STEPS {
-                self.done.remove(0);
-            }
-            // A new step leaves nothing to do again.
-            self.undone.clear();
+            self.push(Step::Tiles(step));
         }
         tiles
     }
 
+    /// The records were edited: from the texts `before` to `after`, a step
+    /// of its own (after the one in the making).
+    pub fn records(&mut self, before: Texts, after: Texts) {
+        self.commit();
+        if before != after {
+            self.push(Step::Records { before, after });
+        }
+    }
+
+    fn push(&mut self, step: Step) {
+        self.done.push(step);
+        if self.done.len() > MAX_STEPS {
+            self.done.remove(0);
+        }
+        // A new step leaves nothing to do again.
+        self.undone.clear();
+    }
+
     /// Take back the last step (the one in the making first, if there is one).
-    /// Returns how many tiles changed, or `None` if there is nothing to undo.
-    pub fn undo(&mut self, map: &mut Map) -> Option<usize> {
+    /// Says what it did, or `None` if there is nothing to undo.
+    pub fn undo(&mut self, map: &mut Map) -> Option<Undone> {
         self.commit();
         let step = self.done.pop()?;
-        // Backwards: a gesture may have changed a tile more than once.
-        for change in step.iter().rev() {
-            write(map, change.hex, change.before);
-        }
-        let tiles = step.len();
+        let undone = match &step {
+            Step::Tiles(changes) => {
+                // Backwards: a gesture may have changed a tile more than once.
+                for change in changes.iter().rev() {
+                    write(map, change.hex, change.before);
+                }
+                Undone::Tiles(changes.len())
+            }
+            Step::Records { before, .. } => Undone::Records(before.clone()),
+        };
         self.undone.push(step);
-        Some(tiles)
+        Some(undone)
     }
 
     /// Do the step that was last undone again.
-    pub fn redo(&mut self, map: &mut Map) -> Option<usize> {
+    pub fn redo(&mut self, map: &mut Map) -> Option<Undone> {
         if !self.open.is_empty() {
             return None; // a step in the making is a new step
         }
         let step = self.undone.pop()?;
-        for change in &step {
-            write(map, change.hex, change.after);
-        }
-        let tiles = step.len();
+        let redone = match &step {
+            Step::Tiles(changes) => {
+                for change in changes {
+                    write(map, change.hex, change.after);
+                }
+                Undone::Tiles(changes.len())
+            }
+            Step::Records { after, .. } => Undone::Records(after.clone()),
+        };
         self.done.push(step);
-        Some(tiles)
+        Some(redone)
     }
 
     /// Forget everything (another map was opened).
@@ -142,16 +185,16 @@ mod tests {
         assert!(h.set(&mut m, Hex::new(5, 5), TileType::Hill));
         assert_eq!(h.commit(), 1);
 
-        assert_eq!(h.undo(&mut m), Some(1));
+        assert_eq!(h.undo(&mut m), Some(Undone::Tiles(1)));
         assert_eq!(kind(&m, 5, 5), TileType::Grass);
         assert_eq!(kind(&m, 1, 1), TileType::Water);
-        assert_eq!(h.undo(&mut m), Some(2));
+        assert_eq!(h.undo(&mut m), Some(Undone::Tiles(2)));
         assert_eq!((kind(&m, 1, 1), kind(&m, 1, 2)), (TileType::Grass, TileType::Grass));
         assert_eq!(h.undo(&mut m), None);
         assert!(!h.can_undo() && h.can_redo());
 
-        assert_eq!(h.redo(&mut m), Some(2));
-        assert_eq!(h.redo(&mut m), Some(1));
+        assert_eq!(h.redo(&mut m), Some(Undone::Tiles(2)));
+        assert_eq!(h.redo(&mut m), Some(Undone::Tiles(1)));
         assert_eq!(h.redo(&mut m), None);
         assert_eq!((kind(&m, 1, 1), kind(&m, 5, 5)), (TileType::Water, TileType::Hill));
     }
@@ -186,7 +229,7 @@ mod tests {
         let (mut m, mut h) = (map(), History::new());
         h.set(&mut m, Hex::new(1, 1), TileType::Water);
         assert!(h.can_undo());
-        assert_eq!(h.undo(&mut m), Some(1));
+        assert_eq!(h.undo(&mut m), Some(Undone::Tiles(1)));
         assert_eq!(kind(&m, 1, 1), TileType::Grass);
     }
 

@@ -1,7 +1,7 @@
 [package]
 name = "mapeditor"
-description = "The Hexlords map editor: paint terrain on a hex map and save it as a map file."
-version = "0.1.0"
+description = "The Hexlords map editor: paint the terrain, and edit the units and cities, of a map."
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.86"
 license = "Zlib"

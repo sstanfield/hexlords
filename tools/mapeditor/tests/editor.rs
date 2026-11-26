@@ -685,7 +685,7 @@ fn the_road_tool_lays_roads_along_a_drag_and_keeps_them_under_new_terrain() {
 }
 
 #[test]
-fn a_map_directory_is_opened_and_saved_by_its_terrain() {
+fn a_map_directory_is_opened_and_saved_whole() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor_mapdir");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -703,23 +703,31 @@ fn a_map_directory_is_opened_and_saved_by_its_terrain() {
     assert!(e.message().starts_with("Opened "), "{}", e.message());
     assert_eq!((e.map().rows(), e.map().cols()), (20, 20));
     assert!(e.map().tile(Hex::new(4, 5)).unwrap().road);
-    // The editor has the terrain; the units are the game's business.
-    assert_eq!(e.map().units().iter().count(), 0);
+    // The editor has it all: Wrenfold's garrison stands in it.
+    assert_eq!(e.map().units().iter().count(), 1);
+    assert_eq!(e.cities().records.len(), 1);
 
-    // A change, and a save: the terrain file is written, the others are not touched.
+    // A change, and a save: the three files are written (the records as the
+    // game reads them, fields lined up).
     e.frame(16);
     push(&mut e, "terrain_f");
     let p = pixel(&e, 10, 10);
     click(&mut e, p);
     push(&mut e, "save");
-    assert_eq!(e.message(), format!("Saved {}", dir.join("terrain.map").display()));
+    assert_eq!(e.message(), format!("Saved {} (terrain, units, cities)", dir.display()));
     assert!(!e.modified());
     assert_eq!(e.path(), Some(dir.as_path()));
     let text = std::fs::read_to_string(dir.join("terrain.map")).unwrap();
     assert_eq!(text.lines().nth(12).unwrap().chars().nth(10), Some('f'));
     assert_eq!(text.lines().nth(6), Some("ggggcGGggggggggggggg"));
-    assert_eq!(std::fs::read_to_string(dir.join("units.txt")).unwrap(), units);
-    assert_eq!(std::fs::read_to_string(dir.join("cities.txt")).unwrap(), cities);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("units.txt")).unwrap(),
+        "unit riders\n  moves    9\n  enter    grass 2\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("cities.txt")).unwrap(),
+        "city 4 4\n  name     Wrenfold\n  garrison riders\n"
+    );
     assert!(!dir.join("terrain.map").is_dir());
 
     // Painting the city away leaves its entry without a city: the saving says so.

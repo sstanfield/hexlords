@@ -3,6 +3,13 @@ TBLayout: id: main_layout, axis: y, distribution: gravity, distribution-position
 		MapWidget: id: main_map, is-focusable: 1
 		TBLayout: id: sidebar, axis: y, distribution-position: top, position: left, spacing: 4
 			MiniMapWidget: id: mini_map
+			TBLayout: distribution: gravity, gravity: left right, spacing: 4
+				TBButton: id: mode_terrain, group-id: mode, text: "Terrain", gravity: left right, is-focusable: 0, value: 1
+					lp: width: 87
+				TBButton: id: mode_cities, group-id: mode, text: "Cities", gravity: left right, is-focusable: 0
+					lp: width: 87
+				TBButton: id: mode_units, group-id: mode, text: "Units", gravity: left right, is-focusable: 0
+					lp: width: 87
 			TBTextField: text: "Terrain (or press its letter)", text-align: left
 			TBLayout: distribution: gravity, gravity: left right, spacing: 4
 				TBButton: id: terrain_g, group-id: terrain, text: "Grass  g", gravity: left right, is-focusable: 0, value: 1

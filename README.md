@@ -75,7 +75,8 @@ as they are.
   who stands in them, and pictures of its own if it wants them. The game
   comes with one to play on, a continent of nine cities for four sides, and
   a small example of a terrain file.
-- **A [map editor](#the-map-editor)** for the terrain and the roads.
+- **A [map editor](#the-map-editor)** for the terrain and the roads, the
+  cities and the kinds of unit.
 - **A random map generator**, `mapgen` ([docs/mapgen.md](docs/mapgen.md)),
   which the new game screen uses for "A random map", with a ruler for any
   map.
@@ -402,7 +403,7 @@ cargo run --release -- --headless --map assets/maps/continent --seed 7   # the c
 
 ```sh
 cargo run -p mapeditor -- assets/maps/mine.map      # edit it, or start it if it is not there
-cargo run -p mapeditor -- assets/maps/continent     # a map directory: its terrain and roads
+cargo run -p mapeditor -- assets/maps/continent     # a map directory: its terrain, units and cities
 cargo run -p mapeditor -- mine.map --new 60x90      # a new map of 60 rows and 90 columns
 cargo run -p mapeditor -- --check assets/maps/*     # what is in these maps, and what is wrong with them
 ```
@@ -426,19 +427,51 @@ the map does:
 | Undo / Redo, Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y (Cmd on macOS) | A drag, a fill or a key is one step; 200 steps are kept |
 | The File field, Save, Open, Ctrl+S | Save writes the map to the file named in the field, Open reads it. Enter or Esc in a field gives the keys back to the map |
 | The two numbers and New | A new map of that many rows and columns, all of the chosen terrain |
+| Terrain / Cities / Units | The modes (below). Esc in the cities or the units: back to the terrain |
 
 Open, New and quitting ask a second time when the map has unsaved changes. The
 status line at the bottom shows the map's size, the hex under the cursor, the
 tool, the file, and what the last action had to say.
 
-The editor edits the terrain and the roads. Of a map directory that is its
-`terrain.map`; the units and the cities are text files, edited as text, and
-when the editor saves it says what `cities.txt` has to say about the new
-terrain (a city that is no longer on a city tile, a city tile without an
-entry). `--check` reads a whole map as the game does and reports on all of it.
+Of a map directory the editor edits everything: the terrain and the roads
+in Terrain mode, the cities and the kinds of unit in the other two, and the
+map shows its cities in their sides' colors and their garrisons. Save writes
+`terrain.map`, `units.txt` and `cities.txt`, the records as they were with
+their comments (only what was changed changes), and says what the game has to
+say of the whole (a city that is no longer on a city tile, a city tile with
+no entry). A single `.map` file is terrain only: to give it units and cities,
+save it under a directory's name (no `.map`) and open that.
+
+![The cities of a map, in the editor](docs/screenshots/editor_cities.png)
+
+**Cities** and **Units** put a panel over the map (the minimap stays, and
+rings the chosen city), in columns:
+
+- **Cities**: every city, by its name and its side; the chosen one's fields
+  (name, side, walls, taxes, the level its units start at, a line for each
+  kind it builds, `unit turns [cost]`, and for each in its garrison, `unit
+  [how many]`, an empty line to add one); and, with Unit beside one of those
+  lines, that kind's fields: **for all the cities** that build or keep it,
+  or **for this city only**, which makes a copy of the kind (`militia_brindlewick`)
+  that this city builds and keeps from then on. Add a city at the cursor (on
+  a city tile with no entry), or remove the chosen one.
+- **Units**: every kind of unit; the chosen one's fields (name, picture, a
+  library of the pictures in the assets to choose from, strength, moves,
+  upkeep, price, commander, how it travels, what it carries, siege, a line
+  for what each ground costs it, its bonuses), the cities that build it,
+  and one of those, edited there without leaving the mode. Add a kind, or
+  remove the chosen one (not while a city builds or keeps it).
+
+The buttons under a field of a few words (a side, a level, land, sea or air)
+put that word in it. **Apply** (or Enter in a field) puts what the fields say
+into the map, checked by the game's own reader: what it cannot read is not
+kept, and the status line says why (the file and the line). An edit is a
+step that Undo takes back, as a stroke of the brush is. `--check` reads a
+whole map as the game does and reports on all of it.
 
 It takes the game's `--assets`, `--frames`, `--screenshot` and `--script`
-(`--script "press:terrain_w,press:brush_7,click:10:12,key:ctrl+s"`).
+(`--script "press:terrain_w,press:brush_7,click:10:12,key:ctrl+s"`; in the
+panel `press:mode_cities,press:city_row_3,press:apply_city`).
 
 ## The pictures
 
