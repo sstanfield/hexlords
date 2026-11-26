@@ -235,3 +235,48 @@ fn the_islands_are_apart_unless_bridged() {
     let game = islands(true, "", "", Mode::Turns);
     assert!(!game.map.open_water(Hex::new(15, 20)), "a bridge");
 }
+
+/// A port already building a ship is not told to build it again: with
+/// one port, building one, and a side that wants two, the planner told it
+/// so a thousand times a turn, and the turn ran out of orders before any
+/// ship sailed.
+#[test]
+fn a_port_building_a_ship_is_not_told_again() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        let mut game = islands(false, "produce soldiers 1\n", "produce soldiers 1\nproduce transport 2\n", mode);
+        // Fourteen more cities of red's on its island (sixteen: two ships
+        // wanted, its land taken), none of them by the water.
+        let kind = game.map.units().kind_named("soldiers").unwrap();
+        let mut n = 0;
+        for row in (6..24).step_by(3) {
+            for col in [4u16, 6, 8, 10] {
+                let hex = Hex::new(row, col);
+                if n == 14 || game.map.city_at(hex).is_some() || hex == Hex::new(15, 6) {
+                    continue;
+                }
+                game.map.tile_mut(hex).unwrap().kind = hexlords::state::TileType::City;
+                let id = game.map.add_city(&format!("Town {n}"), hex, 1).unwrap();
+                game.map.city_mut(id).unwrap().side = Side::Red;
+                let unit = game.map.new_unit_of(Side::Red, kind).unwrap();
+                game.map.place_unit(unit, hex).unwrap();
+                n += 1;
+            }
+        }
+        let port = game.map.city_at(Hex::new(16, 12)).unwrap().id;
+        game.apply(hexlords::orders::Order::Build { city: port, what: Some(1) }).unwrap();
+        // Red's turn: its planner gives its orders, a few, and ends it.
+        let mut agent = hexlords::agents::by_name("steady").unwrap();
+        let mut given = 0;
+        while game.player() == Side::Red && given < 1000 {
+            let order = agent.next_order(&game.view_for(Side::Red), Side::Red);
+            given += 1;
+            if order == hexlords::orders::Order::EndTurn {
+                break;
+            }
+            if let Err(why) = game.apply(order.clone()) {
+                agent.refused(&order, &why);
+            }
+        }
+        assert!(given < 200, "{mode:?}: {given} orders in a turn");
+    }
+}

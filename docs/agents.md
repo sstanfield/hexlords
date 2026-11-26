@@ -148,7 +148,9 @@ cities' work weighs). Each turn, order by order, it:
      it has fewer than a stack of them;
    - a port of its main piece that the sea joins to the land across builds
      a ship that carries (one; two from twelve cities; with nothing left to
-     take on its own land, one for every eight cities, up to four), and no more once
+     take on its own land, one for every eight cities, up to six; in the
+     port nearest to what is across, never one building a ship already),
+     and no more once
      it has them; when it can keep none (its taxes spent on upkeep), or one
      is done and waits for the gold, it stops its other work and builds
      nothing else until it has the ship, and with no work left to stop
@@ -158,13 +160,23 @@ cities' work weighs). Each turn, order by order, it:
      worth it (soonest there, and nearest to the city): every ship, and the
      wing, go for one city across, until it is taken, and then for one on
      the land where it has a foothold, so that each wave lands where the
-     last did. From there those
+     last did. The water it goes to is beside the city, or beside land of
+     it where those aboard have room and nobody else stands (one where
+     they could do neither is left be for a few rounds). From there those
      aboard attack the city from the ship if the odds are good enough (the
-     rules let them), or land beside it and go on as an army of that land.
-     The empty ship goes back to its port for more; with nothing across, it
-     is sent home for good. What it is doing a ship's hex says (riders
-     aboard, at sea or in port), so a reload loses only how long it has
-     loaded;
+     rules let them); else the ship waits up to two rounds for the other
+     loaded ships on their way, and they land beside it. Ashore across the
+     water, fewer than a shipload (six) hold, in their nearest city there
+     or where they stand, until the next waves make them more; they
+     strike only at good odds. A city it took across that holds fewer than
+     five, by the shore, is where its ships go first: they sail into it,
+     and those aboard are its garrison. Those it sends to a ship are its
+     ship's (counted against its room on their way, so that each ship gets
+     its share). The empty ship goes back to its port for more; with
+     riders at sea, it goes on even when a raid on its own land gives it
+     something nearer to take; with nothing at all across, it is sent home
+     for good. What it is doing a ship's hex says (riders aboard, at sea or
+     in port), so a reload loses only how long it has loaded;
    - a ship of another side with riders, a turn from the water beside one
      of its cities, is a threat to it as much as the riders are worth.
 

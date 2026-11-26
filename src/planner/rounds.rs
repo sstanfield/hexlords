@@ -277,6 +277,12 @@ impl Planner {
                 }
             }
             let lead = stack.iter().copied().min_by_key(|u| u.movement).unwrap_or(unit);
+            // Few, across the water: they hold (`overseas`).
+            match self.hold_across(game, (side, sight), &ids, lead) {
+                Some(Some(order)) => return order,
+                Some(None) => continue,
+                None => {}
+            }
             if lost {
                 match self.explore(game, (side, sight), (&ids, lead), &frontier) {
                     Some(order) => return order,

@@ -137,8 +137,13 @@ pub struct Planner {
     loading: Vec<(UnitId, u32)>,
     /// It was late in the game, last it looked (`economy`).
     late: bool,
-    /// The city across its ships and its wing go for (`overseas`).
+    /// The city across its ships and its wing go for (`overseas`); and
+    /// the units on their way to a ship that loads, each with its ship.
     beachhead: Option<CityId>,
+    bound: Vec<(UnitId, UnitId)>,
+    /// Its ships waiting at the water beside their target for the others,
+    /// each since the turn it began.
+    held: Vec<(UnitId, u32)>,
 }
 
 impl Planner {
@@ -162,6 +167,8 @@ impl Planner {
             loading: Vec::new(),
             late: false,
             beachhead: None,
+            bound: Vec::new(),
+            held: Vec::new(),
         }
     }
 
@@ -712,6 +719,12 @@ impl Planner {
                 }
             }
             let lead = stack.iter().copied().min_by_key(|u| u.movement).unwrap_or(unit);
+            // Few, across the water: they hold (`overseas`).
+            match self.hold_across(game, (side, &sight), &ids, lead) {
+                Some(Some(order)) => return order,
+                Some(None) => continue,
+                None => {}
+            }
             if lost {
                 match self.explore(game, (side, &sight), (&ids, lead), &frontier) {
                     Some(order) => return order,
