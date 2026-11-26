@@ -445,7 +445,8 @@ save it under a directory's name (no `.map`) and open that.
 ![The cities of a map, in the editor](docs/screenshots/editor_cities.png)
 
 **Cities** and **Units** put a panel over the map (the minimap stays, and
-rings the chosen city), in columns:
+rings the chosen city; a click on a city there chooses it, and the list
+shows it), in columns:
 
 - **Cities**: every city, by its name and its side; the chosen one's fields
   (name, side, walls, taxes, the level its units start at, a line for each

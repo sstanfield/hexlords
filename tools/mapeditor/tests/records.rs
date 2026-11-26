@@ -286,3 +286,99 @@ fn the_records_are_saved_with_their_comments_and_read_back() {
     assert!(whole.map.cities().iter().any(|c| c.name == "Brindlewick" && c.income == 41));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A map of thirty cities in five rows, each neutral, in a window small
+/// enough that the list of them scrolls.
+fn many_cities(tag: &str) -> (PathBuf, Editor) {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("records_many_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut rows = vec![vec!['g'; 40]; 40];
+    let mut cities = String::new();
+    for i in 0..30u16 {
+        let (r, c) = (4 + (i / 6) * 7, 3 + (i % 6) * 6);
+        rows[usize::from(r)][usize::from(c)] = 'c';
+        cities.push_str(&format!("city {r} {c}\n  name     Town {i}\n"));
+    }
+    let terrain: Vec<String> = rows.into_iter().map(|r| r.into_iter().collect()).collect();
+    std::fs::write(dir.join("terrain.map"), format!("40\n40\n{}\n", terrain.join("\n"))).unwrap();
+    std::fs::write(dir.join("units.txt"), "unit levy\n  moves    10\n  enter    grass 2, city 1\n").unwrap();
+    std::fs::write(dir.join("cities.txt"), cities).unwrap();
+    let map = hexlords::state::Map::load(&dir.join("terrain.map")).unwrap();
+    let e = Editor::new(&assets(), Size::new(1400, 560), 96, map, Some(dir.clone())).unwrap();
+    (dir, e)
+}
+
+/// The list's scroll container: the first of the rows' ancestors that can
+/// scroll (the column they are in says it can, but has nowhere to go).
+fn list_scroll(e: &Editor) -> turbo_ferret::WidgetId {
+    let mut at = find(e, &forms::city_row_id(0)).unwrap();
+    while let Some(up) = e.screen.ui.parent(at) {
+        if e.screen.ui.scroll_info(up).is_some_and(|i| i.max.y > i.min.y) {
+            return up;
+        }
+        at = up;
+    }
+    panic!("no list that scrolls")
+}
+
+/// Where the list of the panel is scrolled to.
+fn list_scrolled(e: &Editor) -> i32 {
+    e.screen.ui.scroll_info(list_scroll(e)).map_or(0, |i| i.pos.y)
+}
+
+/// True if the row is in the part of the list that shows.
+fn row_shows(e: &Editor, i: usize) -> bool {
+    let row = find(e, &forms::city_row_id(i)).unwrap();
+    let scroll = list_scroll(e);
+    let (r, s) = (e.screen.area(row), e.screen.area(scroll));
+    r.y >= s.y && r.y + r.h <= s.y + s.h
+}
+
+/// The owner, 2026-11-26: "clicking on a city on the minimap should
+/// highlight it in the city edit view ... being able to click the minimap to
+/// jump to a city in the list will be a huge usability improvement".
+#[test]
+fn a_city_clicked_on_the_minimap_is_chosen_and_shown_in_the_list() {
+    let (dir, mut e) = many_cities("minimap");
+    push(&mut e, "mode_cities");
+    assert!(!row_shows(&e, 29), "the list scrolls: its last is out of view");
+    // Town 29, at (32, 33).
+    hexlords::script::run(&mut e, "minimap:32:33").unwrap();
+    let chosen = e.chosen().0.unwrap();
+    assert_eq!(e.cities().records[chosen].get("name"), Some("Town 29"));
+    assert_eq!(field(&e, 'c', "name", 0), "Town 29");
+    assert!(row_shows(&e, chosen), "its row in view");
+    // A click near one (a pixel of the minimap is a few hexes): that one.
+    hexlords::script::run(&mut e, "minimap:5:4").unwrap();
+    assert_eq!(e.cities().records[e.chosen().0.unwrap()].get("name"), Some("Town 0"));
+    // In terrain mode the minimap only moves the view.
+    push(&mut e, "mode_terrain");
+    hexlords::script::run(&mut e, "minimap:32:33").unwrap();
+    assert_eq!(e.cities().records[e.chosen().0.unwrap()].get("name"), Some("Town 0"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The owner, 2026-11-26: "the city list often scrolls back to the top even
+/// when a lower city is selected". Choosing one, or applying an edit, leaves
+/// the list where it was.
+#[test]
+fn the_list_stays_where_it_was_scrolled_to() {
+    let (dir, mut e) = many_cities("scroll");
+    push(&mut e, "mode_cities");
+    // Town 25, at the list's bottom: scrolled to.
+    push(&mut e, &forms::city_row_id(25));
+    let at = list_scrolled(&e);
+    assert!(at > 0, "scrolled down to it");
+    assert!(row_shows(&e, 25));
+    // Its taxes, applied: the list has not moved.
+    put(&mut e, 'c', "income", 0, "20");
+    push(&mut e, forms::APPLY_CITY_ID);
+    assert_eq!(e.cities().records[25].get("income"), Some("20"));
+    assert_eq!(list_scrolled(&e), at, "the list where it was");
+    // Another near it: still there.
+    push(&mut e, &forms::city_row_id(24));
+    assert_eq!(e.chosen().0, Some(24));
+    assert_eq!(list_scrolled(&e), at);
+    let _ = std::fs::remove_dir_all(&dir);
+}

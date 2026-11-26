@@ -119,6 +119,7 @@ fn help_section() -> HelpSection {
                 "A city or a unit in a list",
                 "Choose it: its fields beside the list (and the city, ringed on the minimap)",
             ),
+            ("A city on the minimap, there", "Choose it (the nearest to the click), and show it in the list"),
             ("Apply,  or  Enter in a field", "What the fields say goes into the map, if the game can read it"),
             ("Unit, beside what a city builds", "That kind: for all its cities, or as a copy for this city alone"),
             ("Esc, in the cities or units", "Back to the terrain"),
@@ -331,7 +332,11 @@ impl Editor {
                 _ => {}
             }
         }
-        for command in self.screen.pump_shared() {
+        let shared = self.screen.pump_shared();
+        if let Some(hex) = self.screen.take_minimap_pick() {
+            self.minimap_picked(hex);
+        }
+        for command in shared {
             match command {
                 RootCommand::Click(id) => self.clicked(id),
                 RootCommand::Key(ch, mods) => self.key(ch, mods),
@@ -986,8 +991,53 @@ impl Editor {
             terrain_only: !self.has_records,
         };
         let old = self.panel.take();
-        self.panel = Some(forms::build(&mut self.screen.ui, root, area, old, &view));
+        // (Where its columns were scrolled to, and what they showed: the
+        // list stays where it was, and so does a column that shows the same
+        // again; they went back to the top at every change.)
+        let before = old.as_ref().map(|p| (p.scrolled(&self.screen.ui), p.showing));
+        let panel = forms::build(&mut self.screen.ui, root, area, old, &view);
         self.screen.settle();
+        if let Some((at, showed)) = before {
+            let ui = &mut self.screen.ui;
+            ui.scroll_to(panel.scrolls[0], at[0]);
+            if showed.0 == panel.showing.0 {
+                ui.scroll_to(panel.scrolls[1], at[1]);
+            }
+            if showed == panel.showing {
+                ui.scroll_to(panel.scrolls[2], at[2]);
+            }
+        }
+        // The chosen one is in view in the list.
+        if let Some(row) = panel.chosen_row {
+            self.screen.ui.scroll_into_view_recursive(row);
+        }
+        self.panel = Some(panel);
+        self.screen.settle();
+    }
+
+    /// The minimap was clicked on `hex`: in the cities or the units, the
+    /// city nearest to it (within a few hexes) is chosen, and its row
+    /// shown in the list.
+    fn minimap_picked(&mut self, hex: Hex) {
+        if self.mode == Mode::Terrain {
+            return;
+        }
+        let near = self
+            .cities
+            .records
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| {
+                let pos: Vec<u16> = r.head.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+                (pos.len() == 2).then(|| (Hex::new(pos[0], pos[1]).distance(hex), i))
+            })
+            .min();
+        // (A pixel of the minimap is a few hexes on a big map.)
+        let reach = (u32::from(self.map().rows().max(self.map().cols())) / 40).max(3);
+        if let Some((d, i)) = near.filter(|(d, _)| *d <= reach) {
+            let _ = d;
+            self.choose_city(i);
+        }
     }
 
     /// A button of the panel.

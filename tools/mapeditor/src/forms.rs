@@ -16,7 +16,7 @@
 
 use hexlords::gui::build::{self, WindowParts};
 use turbo_ferret::widgets::{ScrollContainer, ScrollMode};
-use turbo_ferret::{LayoutParams, Rect, TbId, Ui, WidgetId};
+use turbo_ferret::{LayoutParams, Point, Rect, TbId, Ui, WidgetId};
 
 use crate::records::{Record, Records};
 
@@ -166,17 +166,31 @@ pub struct Panel {
     pub parts: WindowParts,
     pub city_form: Option<Form>,
     pub unit_form: Option<Form>,
+    /// Its three columns' scroll containers, and what the second and third
+    /// showed (their place is kept when they show the same again).
+    pub scrolls: [WidgetId; 3],
+    pub showing: (Option<usize>, Option<usize>),
+    /// The chosen row of the list, if it has one.
+    pub chosen_row: Option<WidgetId>,
+}
+
+impl Panel {
+    /// Where its columns are scrolled to.
+    pub fn scrolled(&self, ui: &Ui) -> [Point; 3] {
+        self.scrolls.map(|s| ui.scroll_info(s).map_or(Point::ZERO, |i| i.pos))
+    }
 }
 
 fn dp(ui: &Ui, v: i32) -> i32 {
     ui.dimension_converter().dp_to_px(v)
 }
 
-/// A column that scrolls, `w` x `h`, and what goes in it.
-fn scrolled(ui: &mut Ui, parent: WidgetId, w: i32, h: i32) -> WidgetId {
+/// A column that scrolls, `w` x `h`: the scroll container, and what goes in
+/// it.
+fn scrolled(ui: &mut Ui, parent: WidgetId, w: i32, h: i32) -> (WidgetId, WidgetId) {
     let scroll = ui.add(parent, ScrollContainer::new(ScrollMode::YAuto).with_adapt_content_size(true));
     ui.set_layout_params(scroll, Some(LayoutParams::fixed(w, h)));
-    build::column(ui, scroll, dp(ui, 3))
+    (scroll, build::column(ui, scroll, dp(ui, 3)))
 }
 
 /// A label and a field for one line of `key`, `w` wide in all.
@@ -300,9 +314,10 @@ pub fn build(ui: &mut Ui, root: WidgetId, area: Rect, old: Option<Panel>, view: 
     let col_w = (inside_w - list_w - space * 3) / 2;
     let col_h = (area.h - dp(ui, 90)).max(dp(ui, 120));
     let columns = build::top_row(ui, content, space);
-    let list = scrolled(ui, columns, list_w, col_h);
-    let middle = scrolled(ui, columns, col_w, col_h);
-    let right = scrolled(ui, columns, col_w, col_h);
+    let (list_scroll, list) = scrolled(ui, columns, list_w, col_h);
+    let (middle_scroll, middle) = scrolled(ui, columns, col_w, col_h);
+    let (right_scroll, right) = scrolled(ui, columns, col_w, col_h);
+    let mut chosen_row = None;
     let (mut city_form, mut unit_form) = (None, None);
     let row_w = list_w - dp(ui, 20);
     match view.mode {
@@ -311,7 +326,10 @@ pub fn build(ui: &mut Ui, root: WidgetId, area: Rect, old: Option<Panel>, view: 
                 let name = city.get("name").unwrap_or("(no name)");
                 let side = city.get("side").unwrap_or("neutral");
                 let label = format!("{name}  {side}");
-                list_row(ui, list, (&city_row_id(i), &label), view.city == Some(i), row_w);
+                let row = list_row(ui, list, (&city_row_id(i), &label), view.city == Some(i), row_w);
+                if view.city == Some(i) {
+                    chosen_row = Some(row);
+                }
             }
             if let Some(city) = view.city.and_then(|i| view.cities.records.get(i)) {
                 build::heading(ui, middle, &format!("City at {}", city.head));
@@ -328,7 +346,10 @@ pub fn build(ui: &mut Ui, root: WidgetId, area: Rect, old: Option<Panel>, view: 
         _ => {
             for (i, unit) in view.units.records.iter().enumerate() {
                 let label = unit.get("name").unwrap_or(&unit.head).to_string();
-                list_row(ui, list, (&unit_row_id(i), &label), view.unit == Some(i), row_w);
+                let row = list_row(ui, list, (&unit_row_id(i), &label), view.unit == Some(i), row_w);
+                if view.unit == Some(i) {
+                    chosen_row = Some(row);
+                }
             }
             if let Some(unit) = view.unit.and_then(|i| view.units.records.get(i)) {
                 unit_column(ui, middle, view, unit, col_w, &mut unit_form, false);
@@ -352,13 +373,17 @@ pub fn build(ui: &mut Ui, root: WidgetId, area: Rect, old: Option<Panel>, view: 
             }
         }
     }
-    for scroll in [list, middle, right] {
-        if let Some(parent) = ui.parent(scroll).and_then(|s| ui.parent(s)) {
+    for scroll in [list_scroll, middle_scroll, right_scroll] {
+        if let Some(parent) = ui.parent(scroll) {
             ui.invalidate_layout(parent);
         }
     }
     build::arrange_panel(ui, parts, area);
-    Panel { parts, city_form, unit_form }
+    let showing = match view.mode {
+        Mode::Cities => (view.city, view.unit),
+        _ => (view.unit, view.city),
+    };
+    Panel { parts, city_form, unit_form, scrolls: [list_scroll, middle_scroll, right_scroll], showing, chosen_row }
 }
 
 /// A unit's form, in `parent`: with `scoped`, how it is to be edited (for
@@ -414,7 +439,7 @@ fn pictures(ui: &mut Ui, parent: WidgetId, view: &View, w: i32) {
 }
 
 /// A row of a list: a button, pressed when chosen.
-fn list_row(ui: &mut Ui, parent: WidgetId, (id, label): (&str, &str), chosen: bool, w: i32) {
+fn list_row(ui: &mut Ui, parent: WidgetId, (id, label): (&str, &str), chosen: bool, w: i32) -> WidgetId {
     let b = build::button(ui, parent, id, label);
     ui.set_skin(b, TbId::new("ListRow"));
     build::set_width(ui, b, w);
@@ -422,6 +447,7 @@ fn list_row(ui: &mut Ui, parent: WidgetId, (id, label): (&str, &str), chosen: bo
     if chosen {
         ui.set_value(b, 1);
     }
+    b
 }
 
 /// The cities (their records' places) that build the kind `unit`.

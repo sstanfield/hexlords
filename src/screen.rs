@@ -104,6 +104,9 @@ pub struct MapScreen {
     fullscreen_toggles: u32,
     /// The minimap's picture is out of date (its size or the terrain changed).
     minimap_dirty: bool,
+    /// The hex the minimap was last clicked on, for the scene to take
+    /// (`take_minimap_pick`).
+    minimap_pick: Option<Hex>,
     /// The map's terrain revision the minimap's picture was last asked for.
     terrain_seen: u64,
     /// Where the pointer holds the main map (see [`MapScreen::grab`]).
@@ -203,6 +206,7 @@ impl MapScreen {
             quit: false,
             fullscreen_toggles: 0,
             minimap_dirty: true,
+            minimap_pick: None,
             terrain_seen,
             grab: None,
             drag_pans: false,
@@ -649,6 +653,7 @@ impl MapScreen {
             if let Some(hex) = self.mini_view.pick_pixel(p.x, p.y, size.w, size.h) {
                 self.game.set_cursor(hex);
                 self.view.center_on(hex);
+                self.minimap_pick = Some(hex);
             }
         }
         let commands =
@@ -708,6 +713,12 @@ impl MapScreen {
     /// last call.
     pub fn take_fullscreen_toggles(&mut self) -> u32 {
         std::mem::take(&mut self.fullscreen_toggles)
+    }
+
+    /// The hex the minimap was clicked on since this was last asked, if it
+    /// was (the editor's cities: the city there is chosen).
+    pub fn take_minimap_pick(&mut self) -> Option<Hex> {
+        self.minimap_pick.take()
     }
 
     /// Ask for the minimap's picture to be drawn again (what is seen of it
