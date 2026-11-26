@@ -452,9 +452,10 @@ and the rules use integers, not floats.
     one way (the review, 2026-11-23: each unit went its own in turns, and
     boats met on the flyers' way over a pond had the walkers taken there
     too, to drown). Flyers that are to cross the water are sent without
-    those that cannot. The computer builds no ships yet (carrying an army by sea is
-    planning of its own, to come), and values a flyer's moves above a
-    walker's.
+    those that cannot. The computer values a flyer's moves above a
+    walker's, and goes across the water by air and by sea where its armies
+    cannot walk (`docs/agents.md`, the planner's step 6: a wing of flyers,
+    and ships that carry its armies over).
 
 ## Turns
 

@@ -125,6 +125,42 @@ cities' work weighs). Each turn, order by order, it:
    better (it fears a stack worth more than its own, by its style: careful
    80 in 100 of its own worth, steady 100, bold 130; more as a long game
    goes on). An attack is another matter: that, it means.
+6. and goes **across the water** (`src/planner/overseas.rs`; the owner,
+   2026-11-25: "other maps (including random) will require the AI to
+   handle sea and air attacks"). Its walkers' land is in pieces (the hexes
+   one of its kinds that walk can go between); its main piece is the one
+   with most of its cities, and a city on another is *across*. Its own
+   land comes first: a city across counts only when it is as near one of
+   its cities as the nearest to take on its own land is, with six hexes
+   for the crossing (an island's side once sent its flyers and ships to
+   the mainland while six cities of its island were nobody's, and lost its
+   capital); with nothing left to take at home, all of them. While there
+   is a city across:
+   - its flyers are a **wing** of their own, not gathered into the armies
+     that walk (a stack goes only where all of it can): they gather at its
+     city nearest to what is across, three at least while more are coming,
+     and go for the city across most worth it, striking at its style's odds
+     as any stack does; its cities count a flyer for twice as much while
+     it has fewer than a stack of them;
+   - a port of its main piece that the sea joins to the land across builds
+     a ship that carries (one; two from twelve cities), and no more once
+     it has them; when it can keep none (its taxes spent on upkeep), or one
+     is done and waits for the gold, it sends home its weakest walkers, a
+     few a turn, to make room. In port the ship takes on its free walkers of that land
+     nearest to it (within 15 hexes), and sails when it is full, or after
+     three turns with two aboard, to the water beside the city across most
+     worth it (soonest there, and nearest to the city). From there those
+     aboard attack the city from the ship if the odds are good enough (the
+     rules let them), or land beside it and go on as an army of that land.
+     The empty ship goes back to its port for more; with nothing across, it
+     is sent home for good. What it is doing a ship's hex says (riders
+     aboard, at sea or in port), so a reload loses only how long it has
+     loaded;
+   - a ship of another side with riders, a turn from the water beside one
+     of its cities, is a threat to it as much as the riders are worth.
+
+   On a map with nothing across, it plays as it did (the same game, seed
+   for seed: the continent's, checked in turns and rounds).
 
 The treasury spent, the smaller army, the temple for half a stack and the
 wariness were made for rounds (below) and tried in turns after (the owner,

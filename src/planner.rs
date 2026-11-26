@@ -36,6 +36,7 @@ use crate::state::{
     CityId, Hex, HexSide, MAX_STACK, Side, TileType, Travel, Unit, UnitId, UnitProd, compute_range, hostile,
 };
 
+mod overseas;
 mod rounds;
 mod wary;
 
@@ -130,6 +131,10 @@ pub struct Planner {
     /// worked out (`spot`: the round, the side, and in turns the map's
     /// revision then).
     foes: Option<wary::Spotted>,
+    /// Its walkers' land, in pieces, as last worked out (`overseas`); and
+    /// its ships that load in port, each since the turn it began.
+    lands: Option<overseas::Remembered>,
+    loading: Vec<(UnitId, u32)>,
 }
 
 impl Planner {
@@ -149,6 +154,8 @@ impl Planner {
             disbanded: 0,
             turnwise: false,
             foes: None,
+            lands: None,
+            loading: Vec::new(),
         }
     }
 
@@ -343,6 +350,9 @@ fn production_score(prod: &UnitProd, game: &Game, style: &Style) -> f64 {
 /// How much farther than its movement points say a flyer goes, to the
 /// planner: rough country, rivers and the sea do not slow it.
 const FLIGHT: f64 = 2.5;
+/// How much more a flyer is worth to build while there is a city across the
+/// water and it has fewer than a stack of them (`overseas`).
+const AIR_NEED: f64 = 2.0;
 
 /// Of these units, as many as attack together (a hex's worth: the strongest
 /// [`MAX_STACK`] and a commander), the strongest first; against a city with
@@ -404,6 +414,38 @@ fn threat(game: &Game, side: Side, hex: Hex, sight: &Sight) -> f64 {
             })
             .map(|u| worth(u.fighting_power(), game))
             .sum::<f64>()
+        + carried(game, side, hex)
+}
+
+/// What the riders of the other sides' ships are worth that could be put
+/// ashore beside `hex` (or attack it from the water) next turn: a ship's
+/// riders, if a turn's movement gets the ship beside it (`overseas`: the
+/// planner carries armies by sea).
+fn carried(game: &Game, side: Side, hex: Hex) -> f64 {
+    let map = &game.map;
+    let beside: Vec<Hex> = map.neighbours(hex).filter(|h| map.open_water(*h)).collect();
+    if beside.is_empty() {
+        return 0.0;
+    }
+    map.units()
+        .iter()
+        .filter(|u| u.side() != side && u.side() != Side::Grey && map.contains(u.pos()) && map.carries(u.id()) > 0)
+        .filter(|ship| ship.pos().distance(hex) <= ship.base_move_points + 1)
+        .filter(|ship| {
+            let mut fresh = (*ship).clone();
+            fresh.movement = fresh.base_move_points;
+            let range = compute_range(map, &fresh);
+            beside.iter().any(|h| *h == ship.pos() || range.cost(*h).is_some())
+        })
+        .map(|ship| {
+            map.units_at(ship.pos())
+                .iter()
+                .filter(|id| map.travel(**id) == Travel::Land)
+                .filter_map(|id| map.units().get(*id))
+                .map(|u| worth(u.fighting_power(), game))
+                .sum::<f64>()
+        })
+        .sum()
 }
 
 /// This turn's step of the stack `ids` toward `to`, as its side knows the
@@ -497,16 +539,21 @@ impl Planner {
         if let Some(order) = crate::agents::blessing(game, side, &mut self.pilgrims) {
             return order;
         }
-        if let Some(order) = self.economy(game, side) {
+        let sight = game.sight(side);
+        if let Some(order) = self.economy(game, side, &sight) {
             return order;
         }
         let map = &game.map;
         let style = self.style;
-        let sight = game.sight(side);
         let (staying, short) = match self.homes(game, side, &sight) {
             Ok(homes) => homes,
             Err(order) => return order,
         };
+        // Its ships, and those aboard them, first (`overseas`): the other
+        // orders leave them be.
+        if let Some(order) = self.ferry(game, (side, &sight), &staying) {
+            return order;
+        }
         // A game of rounds is another game (`rounds`).
         if self.in_rounds(game) {
             return self.round(game, (side, &sight), (&staying, &short));
@@ -584,6 +631,14 @@ impl Planner {
         // (`wary`).
         let foes = self.spot(game, side);
         let heed = |p: &Planner, order: Order| p.wary(game, (side, &sight), &foes, order);
+        // Its ships that load are sent units; its flyers go as a wing where
+        // there is a city across the water (`overseas`).
+        if let Some(order) = self.recruit(game, (side, &sight), &free) {
+            return order;
+        }
+        if let Some(order) = self.fly(game, (side, &sight), &free, &heed) {
+            return order;
+        }
         // The rest: a stack at a time.
         let temples: Vec<Hex> = (0..map.rows())
             .flat_map(|row| (0..map.cols()).map(move |col| Hex::new(row, col)))
@@ -616,7 +671,12 @@ impl Planner {
                 continue;
             }
             seen_hexes.push(here);
-            let stack: Vec<&Unit> = free.iter().copied().filter(|u| u.pos() == here).collect();
+            // (Not those of its wing or its ships, done with above.)
+            let stack: Vec<&Unit> =
+                free.iter().copied().filter(|u| u.pos() == here && !self.done.contains(&u.id())).collect();
+            if stack.is_empty() {
+                continue;
+            }
             let ids: Vec<UnitId> = stack.iter().map(|u| u.id()).collect();
             self.done.extend(ids.iter().copied());
             let all_reach = |hex: Hex| ids.iter().all(|id| reaches(*id, hex));
@@ -874,7 +934,7 @@ impl Planner {
 
 impl Planner {
     /// The treasury and the cities' work: one order, or none to give.
-    fn economy(&mut self, game: &Game, side: Side) -> Option<Order> {
+    fn economy(&mut self, game: &Game, side: Side, sight: &Sight) -> Option<Order> {
         let map = &game.map;
         let own = || map.cities().iter().filter(|c| c.side == side);
         // What its taxes leave after its units' upkeep and that of one more of
@@ -887,7 +947,7 @@ impl Planner {
         let units = map.units();
         let leads =
             |p: &UnitProd| units.kind_named(&p.basename).and_then(|k| units.kind(k)).is_some_and(|k| k.commander > 0);
-        // (It does not carry armies by sea yet: it builds no ships.)
+        // (A ship only where the land across calls for one: `overseas`.)
         let ship = |p: &UnitProd| {
             units.kind_named(&p.basename).and_then(|k| units.kind(k)).is_some_and(|k| k.travel == Travel::Sea)
         };
@@ -963,11 +1023,19 @@ impl Planner {
         // builds a commander it no longer needs builds something else.
         let side_best =
             own().flat_map(|c| c.units.iter()).filter(|p| !leads(p) && !ship(p)).map(|p| p.strength).max().unwrap_or(0);
+        // Flyers count for more while there is a city across the water and
+        // it has fewer than a stack of them (`overseas`).
+        let flies = |p: &UnitProd| {
+            units.kind_named(&p.basename).and_then(|k| units.kind(k)).is_some_and(|k| k.travel == Travel::Air)
+        };
+        let flyers = units.of_side(side).filter(|u| map.contains(u.pos()) && map.travel(u.id()) == Travel::Air).count();
+        let air = flyers < MAX_STACK && !self.targets_across(game, side, sight).is_empty();
+        let style = self.style;
         let choose = |city: &crate::state::City| -> Option<usize> {
             let affordable = |p: &UnitProd| {
                 i64::from(p.upkeep) <= spare && gold + net * i64::from(p.time.max(1)) >= i64::from(p.cost)
             };
-            let score = |p: &UnitProd| production_score(p, game, &self.style);
+            let score = |p: &UnitProd| production_score(p, game, &style) * if air && flies(p) { AIR_NEED } else { 1.0 };
             // Late, nothing it would send home for the best its cities build:
             // a city that builds only that waits (one built militia while
             // another sent militia home for knights, again and again; built
@@ -1003,6 +1071,36 @@ impl Planner {
                 return Some(Order::Build { city, what: Some(i) });
             }
         }
+        // A ship that carries, where the land across calls for one; and no
+        // more of them than it wants.
+        let can =
+            |p: &UnitProd| i64::from(p.upkeep) <= spare && gold + net * i64::from(p.time.max(1)) >= i64::from(p.cost);
+        match self.wants_ship(game, (side, sight), &can) {
+            Some(Ok((city, i))) => return Some(Order::Build { city, what: Some(i) }),
+            // (No port can keep one: its weakest goes home, a few a turn, to
+            // make room. An island's side spent its taxes on soldiers it sent
+            // home for better ones, and never built the ship to leave.)
+            Some(Err(())) if self.disbanded < MAX_DISBANDS => {
+                let alone = |u: &Unit| {
+                    map.city_at(u.pos()).is_some()
+                        && map.units_at(u.pos()).iter().filter(|id| id.side == side).count() <= 1
+                };
+                let junk = soldiers
+                    .iter()
+                    .filter(|u| !alone(u))
+                    .filter(|u| units.kind_of(u).is_some_and(|k| k.travel == Travel::Land && k.siege == 0))
+                    .filter(|u| !scouts.contains(&Some(u.id())))
+                    .min_by_key(|u| (u.power(), std::cmp::Reverse(u.upkeep), u.id().index));
+                if let Some(unit) = junk {
+                    self.disbanded += 1;
+                    return Some(Order::Disband { units: vec![unit.id()] });
+                }
+            }
+            _ => {}
+        }
+        if let Some(city) = self.ship_surplus(game, (side, sight)) {
+            return Some(Order::Build { city, what: None });
+        }
         let idle = own().filter(|c| c.building.is_none()).find_map(|c| choose(c).map(|i| (c.id, i)));
         if let Some((city, i)) = idle {
             return Some(Order::Build { city, what: Some(i) });
@@ -1027,10 +1125,22 @@ impl Planner {
         lead: &Unit,
         size: usize,
     ) -> Option<Hex> {
+        self.objective_of(game, (side, sight), (here, lead, size), &|_| true)
+    }
+
+    /// [`Planner::objective`], of the cities `among` lets it go for.
+    fn objective_of(
+        &self,
+        game: &Game,
+        (side, sight): (Side, &Sight),
+        (here, lead, size): (Hex, &Unit, usize),
+        among: &dyn Fn(&crate::state::City) -> bool,
+    ) -> Option<Hex> {
         let map = &game.map;
         let mut best: Option<(i64, Hex)> = None;
         let room = |hex: Hex| map.has_room(hex, lead.id());
-        let known = |c: &&crate::state::City| c.side != side && sight.knows(c.pos) && !self.is_blocked(c.pos, game);
+        let known =
+            |c: &&crate::state::City| c.side != side && sight.knows(c.pos) && !self.is_blocked(c.pos, game) && among(c);
         for city in map.cities().iter().filter(known) {
             // In the fog: as many as it saw there last, or a guess.
             let defenders = if sight.sees(city.pos) {
@@ -1096,6 +1206,48 @@ mod tests {
         let lead = game.map.units().get(stack[1]).unwrap().clone();
         let order = advance(&game, (Side::Red, &sight), (&stack, &lead), there, &|_| false);
         assert!(!matches!(order, Some(Order::Move { to, .. }) if to == there), "{order:?}");
+    }
+
+    /// Another side's ship with riders, a turn from the water beside a
+    /// city on the shore, is a threat to it (`carried`): its riders could
+    /// land beside it, or attack it from the ship. An empty one, or one too
+    /// far, is none.
+    #[test]
+    fn a_ship_with_riders_near_a_city_on_the_shore_threatens_it() {
+        let mut rows = vec![format!("{}{}", "g".repeat(10), "w".repeat(20)); 20];
+        rows[10] = format!("{}c{}", "g".repeat(9), "w".repeat(20));
+        let terrain = format!("20\n30\n{}\n", rows.join("\n"));
+        let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nenter grass 2, city 1\n\
+                     unit transport\nname Transport\nstrength 1\nmoves 12\ntravels sea\ncarries 4\nenter water 2, city 2\n";
+        let cities = "city 10 9\nname Redhold\nside red\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let mut game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let put = |game: &mut Game, kind: &str, hex: Hex| {
+            let kind = game.map.units().kind_named(kind).unwrap();
+            let id = game.map.new_unit_of(Side::Blue, kind).unwrap();
+            game.map.place_unit(id, hex).unwrap();
+            id
+        };
+        let city = Hex::new(10, 9);
+        let near = Hex::new(10, 14);
+        put(&mut game, "transport", near);
+        assert_eq!(carried(&game, Side::Red, city), 0.0, "an empty ship");
+        put(&mut game, "soldiers", near);
+        put(&mut game, "soldiers", near);
+        let two = carried(&game, Side::Red, city);
+        assert!((two - 2.0 * worth(3, &game)).abs() < 1e-9, "{two}");
+        assert!(threat(&game, Side::Red, city, &game.sight(Side::Red)) >= two);
+        // Too far for a turn's sailing.
+        let mut far = Game::from_scenario(Scenario {
+            map: scenario::parse(&terrain, Some(units), Some(cities)).unwrap().0,
+            assets: None,
+            warnings: Vec::new(),
+        });
+        let at = Hex::new(10, 29);
+        for kind in ["transport", "soldiers"] {
+            put(&mut far, kind, at);
+        }
+        assert_eq!(carried(&far, Side::Red, city), 0.0, "too far");
     }
 
     /// In rounds a scout is sent on past the edge of the land its side

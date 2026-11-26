@@ -199,6 +199,16 @@ impl Planner {
             }
         }
 
+        // Its ships that load are sent units; its flyers go as a wing where
+        // there is a city across the water (`overseas`, as in turns).
+        if let Some(order) = self.recruit(game, (side, sight), &free) {
+            return order;
+        }
+        let heed = |planner: &Planner, order: Order| planner.wary(game, (side, sight), foes, order);
+        if let Some(order) = self.fly(game, (side, sight), &free, &heed) {
+            return order;
+        }
+
         // The rest: a stack at a time.
         let temples: Vec<Hex> = (0..map.rows())
             .flat_map(|row| (0..map.cols()).map(move |col| Hex::new(row, col)))
@@ -232,7 +242,12 @@ impl Planner {
                 continue;
             }
             seen_hexes.push(here);
-            let stack: Vec<&Unit> = free.iter().copied().filter(|u| u.pos() == here).collect();
+            // (Not those of its wing or its ships, done with above.)
+            let stack: Vec<&Unit> =
+                free.iter().copied().filter(|u| u.pos() == here && !self.done.contains(&u.id())).collect();
+            if stack.is_empty() {
+                continue;
+            }
             let ids: Vec<UnitId> = stack.iter().map(|u| u.id()).collect();
             self.done.extend(ids.iter().copied());
             let all_reach = |hex: Hex| ids.iter().all(|id| reaches(*id, hex));
