@@ -751,6 +751,9 @@ impl Planner {
                         || game.battle_forecast(&ids, t).is_some_and(|f| f.odds >= daring(&style, game).0))
             };
             let small = ids.len() < style.muster && !target.is_some_and(|t| sight.sees(t) && takes(t));
+            if let Some(order) = self.shelter(game, (side, &sight), &foes, (&ids, lead)) {
+                return order;
+            }
             if small && hub == Some(here) {
                 continue;
             }
@@ -821,6 +824,42 @@ impl Planner {
         Order::EndTurn
     }
 
+    /// A stack of commanders alone in the field, where another side's stack
+    /// that could come to it would beat it: it goes to the nearest of its
+    /// cities it can get to this turn with room for it, or toward the
+    /// nearest. (Its army gathers on it; it waited there for them, alone,
+    /// and fell: on ondaril eight a game.)
+    fn shelter(
+        &self,
+        game: &Game,
+        (side, sight): (Side, &Sight),
+        foes: &[wary::Foe],
+        (ids, lead): (&[UnitId], &Unit),
+    ) -> Option<Order> {
+        let map = &game.map;
+        let here = lead.pos();
+        if !ids.iter().all(|id| map.is_commander(*id))
+            || map.city_at(here).is_some_and(|c| c.side == side)
+            || self.safe_at(game, foes, ids, here)
+        {
+            return None;
+        }
+        let range = game.known_range(lead, sight);
+        let mut cities: Vec<Hex> = map
+            .cities()
+            .iter()
+            .filter(|c| c.side == side && wary::room(game, side, ids, c.pos) && !self.is_blocked(c.pos, game))
+            .map(|c| c.pos)
+            .collect();
+        cities.sort_by_key(|h| (range.cost(*h).is_none(), h.distance(here), h.row, h.col));
+        let to = *cities.first()?;
+        if range.cost(to).is_some() {
+            return Some(Order::Move { units: ids.to_vec(), to });
+        }
+        let blocked = |h: Hex| self.is_blocked(h, game);
+        advance(game, (side, sight), (ids, lead), to, &blocked)
+    }
+
     /// A threatened city (`short`, with what it lacks) is sent the free
     /// units that can get in this turn (`arrive`: when, or `None`), the
     /// first there first, as many as it lacks and room is left for (those
@@ -858,10 +897,26 @@ impl Planner {
                 sent += worth(unit.fighting_power() + walls_bonus(walls), game);
                 coming.push(unit.id());
             }
-            if !coming.is_empty() {
-                self.done.extend(coming.iter().copied());
-                return Some(Order::Move { units: coming, to: *city });
+            if coming.is_empty() {
+                continue;
             }
+            // (A commander they would leave alone comes too, if it can.)
+            let from: Vec<Hex> = coming.iter().filter_map(|id| map.units().get(*id)).map(|u| u.pos()).collect();
+            let left = free.iter().find(|u| {
+                map.is_commander(u.id())
+                    && from.contains(&u.pos())
+                    && map.units_at(u.pos()).iter().all(|id| *id == u.id() || coming.contains(id) || id.side != side)
+                    && arrive(u, *city).is_some()
+            });
+            if let Some(leader) = left {
+                let mut with = coming.clone();
+                with.push(leader.id());
+                if wary::room(game, side, &with, *city) {
+                    coming = with;
+                }
+            }
+            self.done.extend(coming.iter().copied());
+            return Some(Order::Move { units: coming, to: *city });
         }
         None
     }

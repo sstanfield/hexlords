@@ -119,7 +119,10 @@ cities' work weighs). Each turn, order by order, it:
    behind walls under 3, raises them a level a turn when its treasury has twice the
    price;
 4. gathers the rest around its commander (where it stood at the turn's
-   start), sends small stacks to the army or keeps them home until there is
+   start; a commander left alone in the field where another side's stack
+   could come and beat it goes to the nearest of its cities instead: it
+   waited there for its army, and fell, eight a game on ondaril; and one
+   whose soldiers go to defend a city goes with them), sends small stacks to the army or keeps them home until there is
    a force (three units; the careful, four; but a city of nobody's it is
    likely to take as it is, it goes for), stops at temples on the way that
    have a blessing for half of the stack or more (free of others, with

@@ -21,7 +21,8 @@ fn field(red: &str, mode: Mode) -> Game {
     rows[25] = format!("{}c{}", "g".repeat(25), "g".repeat(4));
     let terrain = format!("30\n30\n{}\n", rows.join("\n"));
     let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n\
-                 unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n";
+                 unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n\
+                 unit captain\nname Captain\nstrength 2\nmoves 20\ncommander 1\nenter grass 2, city 1\n";
     let cities = format!(
         "city 5 5\nname Redhold\nside red\nincome 30\nproduce militia 1\n{red}\
          city 25 25\nname Bluemoor\nside blue\ngarrison levy\n"
@@ -123,5 +124,20 @@ fn a_ship_counts_itself_in_the_room_of_a_port_it_sails_into() {
         headless::play(&mut game, 3, &mut |_, line| log.push(line.to_string())).unwrap();
         let refused: Vec<&String> = log.iter().filter(|l| l.starts_with("refused")).collect();
         assert!(refused.is_empty(), "{mode:?}: {refused:#?}");
+    }
+}
+
+#[test]
+fn a_commander_left_alone_where_it_would_be_beaten_goes_home() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Red's captain alone in the field, four blue militia near it.
+        let mut game = field("garrison militia\n", mode);
+        let (redhold, at) = (Hex::new(5, 5), Hex::new(10, 10));
+        place(&mut game, Side::Red, "captain", at, 1);
+        place(&mut game, Side::Blue, "militia", Hex::new(13, 13), 4);
+        agents::play_turn(&mut game, &mut Planner::new(STEADY));
+        let captain = game.map.units().of_side(Side::Red).find(|u| game.map.is_commander(u.id())).unwrap();
+        let goes = if mode == Mode::Rounds { captain.route.last().copied() } else { Some(captain.pos()) };
+        assert_eq!(goes, Some(redhold), "{mode:?}: the captain goes home, not waits for its army there");
     }
 }

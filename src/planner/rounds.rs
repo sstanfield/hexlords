@@ -304,6 +304,9 @@ impl Planner {
                     && (map.units_at(t).is_empty() || game.battle_forecast(&ids, t).is_some_and(|f| f.odds >= dare))
             };
             let small = ids.len() < style.muster && !target.is_some_and(|t| sight.sees(t) && takes(t));
+            if let Some(order) = self.shelter(game, (side, sight), foes, (&ids, lead)) {
+                return order;
+            }
             if small && hub == Some(here) {
                 continue;
             }
