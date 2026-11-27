@@ -161,6 +161,9 @@ pub struct Planner {
     /// The cities its stacks went for this turn: another goes for one of
     /// them rather than one of its own not much nearer (`shared_target`).
     goals: Vec<Hex>,
+    /// The second half of a swap between two of its stacks (`swap_with`),
+    /// given as its next order.
+    swap: Option<Order>,
     /// What threatens each of its cities, worked out once a turn.
     threats: Option<((u32, Side), Threats)>,
     /// Where its armies gather this turn: its commander's hex at the start
@@ -215,6 +218,7 @@ impl Planner {
             done: Vec::new(),
             aimed: Vec::new(),
             goals: Vec::new(),
+            swap: None,
             threats: None,
             hub: None,
             blocked: Vec::new(),
@@ -298,6 +302,9 @@ const WALLS_GOAL: u32 = 3;
 /// How much further (in hexes) a city another of its stacks goes for may
 /// be than its own choice, for a stack to go there instead.
 const SHARED_GOAL: u32 = 6;
+/// How much stronger a unit is than a full stack's weakest for the two to
+/// change places (`swap_with`).
+const SWAP_GAP: u32 = 2;
 /// A threatened city is sent help only if all it could send makes up this
 /// share of what it lacks at the least (`rescue`).
 const FUTILE: f64 = 0.5;
@@ -607,7 +614,14 @@ impl Agent for Planner {
         // (Each try marks those it gave up on done: a few at most.)
         for _ in 0..MAX_REFUSALS * 4 {
             let order = self.decide(game, side);
-            if let Some(order) = self.checked(game, side, order) {
+            let swapping = self.swap.is_some();
+            let checked = self.checked(game, side, order.clone());
+            // (A swap's first half the game would not take as it was: no
+            // second half.)
+            if swapping && checked.as_ref() != Some(&order) {
+                self.swap = None;
+            }
+            if let Some(order) = checked {
                 return order;
             }
         }
@@ -686,6 +700,7 @@ impl Planner {
             self.done.clear();
             self.aimed.clear();
             self.goals.clear();
+            self.swap = None;
             self.refusals = 0;
             self.pilgrims.clear();
             self.scouted.clear();
@@ -702,6 +717,10 @@ impl Planner {
                     .max_by_key(|u| (map.units_at(u.pos()).len(), u.pos().row, u.pos().col))
                     .map(|u| u.pos())
             });
+        }
+        // (The second half of a swap, first.)
+        if let Some(order) = self.swap.take() {
+            return order;
         }
         if let Some(order) = crate::agents::blessing(game, side, &mut self.pilgrims) {
             return order;
@@ -914,7 +933,7 @@ impl Planner {
                 continue;
             }
             if let Some(hub) = hub.filter(|h| *h != here && small && h.distance(here) <= 12) {
-                let room = map.units_at(hub).len() + ids.len() <= MAX_STACK + 1;
+                let room = wary::room(game, side, &ids, hub);
                 let blocked = |h: Hex| self.is_blocked(h, game);
                 if let Some(order) = room
                     .then(|| advance(game, (side, &sight), (&ids, lead), hub, &blocked))
@@ -930,6 +949,10 @@ impl Planner {
                 if let Order::Move { units, .. } = &order {
                     self.done.retain(|id| !ids.contains(id) || units.contains(id));
                 }
+                return order;
+            }
+            if let Some(order) = self.swap_with(game, (&ids, here), (&all_reach, &staying), &reaches) {
+                self.done.retain(|id| !ids.contains(id));
                 return order;
             }
             if joined {
@@ -1058,6 +1081,48 @@ impl Planner {
         let (_, to, sent) = mate?;
         let order = Order::Move { units: sent, to };
         self.wary(game, (side, sight), foes, order.clone()).filter(|o| *o == order)
+    }
+
+    /// In turns, a stack that cannot join a full one of its side it can get
+    /// to swaps with it: its strongest goes into the full stack, and that
+    /// stack's weakest comes out to it, when the one is `SWAP_GAP` the
+    /// stronger (the owner, 2026-11-27: "adding the 4 vs those 4 to a stack
+    /// will be much better"). The weakest goes first; the other is its
+    /// next order.
+    fn swap_with(
+        &mut self,
+        game: &Game,
+        (ids, here): (&[UnitId], Hex),
+        (reach, staying): (&dyn Fn(Hex) -> bool, &[UnitId]),
+        ranges: &dyn Fn(UnitId, Hex) -> bool,
+    ) -> Option<Order> {
+        let map = &game.map;
+        let room_here = map.units_at(here).iter().filter(|id| !map.is_commander(**id)).count() < MAX_STACK;
+        if self.in_rounds(game) || !self.style.masses || map.open_water(here) || !room_here {
+            return None;
+        }
+        let soldier = |id: &UnitId| !map.is_commander(*id) && map.travel(*id) == Travel::Land;
+        let power = |id: &UnitId| map.units().get(*id).map_or(0, |u| u.fighting_power());
+        let best = ids.iter().copied().filter(soldier).max_by_key(|id| (power(id), std::cmp::Reverse(id.index)))?;
+        let mut hexes: Vec<Hex> = map.units().of_side(map.units().get(best)?.side()).map(|u| u.pos()).collect();
+        hexes.sort_by_key(|h| (h.distance(here), h.row, h.col));
+        hexes.dedup();
+        for h in hexes.into_iter().filter(|h| *h != here && reach(*h) && !map.open_water(*h)) {
+            let there: Vec<UnitId> = map.units_at(h).iter().copied().filter(|id| !staying.contains(id)).collect();
+            if there.iter().filter(|id| !map.is_commander(**id)).count() < MAX_STACK {
+                continue;
+            }
+            let Some(weakest) = there.iter().copied().filter(soldier).min_by_key(|id| (power(id), id.index)) else {
+                continue;
+            };
+            if power(&weakest) + SWAP_GAP > power(&best) || !ranges(weakest, here) {
+                continue;
+            }
+            self.done.push(weakest);
+            self.swap = Some(Order::Move { units: vec![best], to: h });
+            return Some(Order::Move { units: vec![weakest], to: here });
+        }
+        None
     }
 
     /// The city a stack on `here` goes for, of `target` (its own choice) and

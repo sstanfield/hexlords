@@ -154,7 +154,9 @@ Each turn, order by order, it:
    goes for a city another of its stacks went for this turn rather than
    its own choice, if that is no more than six hexes further, so that
    they come to it together (each went for its own, and was beaten
-   alone);
+   alone); in turns, a stack that cannot join a full one it can get to
+   swaps with it when its strongest is two points the stronger than that
+   stack's weakest: the weak comes out, the strong goes in;
 5. and on its way **keeps clear of what it could not beat**
    (`src/planner/wary.rs`): every stack of another side it sees could be
    anywhere a turn's movement takes it, and a stack of its own that

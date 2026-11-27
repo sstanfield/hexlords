@@ -318,7 +318,7 @@ impl Planner {
                 continue;
             }
             if let Some(hub) = hub.filter(|h| *h != here && small && h.distance(here) <= 12) {
-                let space = map.units_at(hub).len() + ids.len() <= MAX_STACK + 1;
+                let space = room(game, side, &ids, hub);
                 let blocked = |h: Hex| self.is_blocked(h, game);
                 let order = space.then(|| advance(game, (side, sight), (&ids, lead), hub, &blocked)).flatten();
                 if let Some(order) = order.and_then(|order| wary(self, order)) {

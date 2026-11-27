@@ -372,3 +372,24 @@ fn a_city_it_could_not_hold_is_not_fed_its_army_one_stack_at_a_time() {
         assert_eq!(sent, 0, "{mode:?}: the militia stay out of it");
     }
 }
+
+#[test]
+fn in_turns_a_strong_unit_changes_places_with_a_full_stack_s_weakest() {
+    // A full stack of eight levies, and a giant by itself two hexes off,
+    // nobody near: the giant goes in, a levy comes out.
+    let mut game = field("garrison militia\n", Mode::Turns);
+    let (full, lone) = (Hex::new(12, 14), Hex::new(12, 12));
+    place(&mut game, Side::Red, "levy", full, 8);
+    place(&mut game, Side::Red, "giants", lone, 1);
+    agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+    let giants = game.map.units().kind_named("giants");
+    let levy = game.map.units().kind_named("levy");
+    let giant = game.map.units().of_side(Side::Red).find(|u| u.kind == giants).unwrap();
+    let with = game
+        .map
+        .units_at(giant.pos())
+        .iter()
+        .filter(|id| game.map.units().get(**id).is_some_and(|u| u.kind == levy))
+        .count();
+    assert_eq!(with, 7, "the giant is with seven of the levies, at {}", giant.pos());
+}
