@@ -538,7 +538,7 @@ fn a_commander_does_not_sail_with_a_landing_of_two() {
                      enter water 2, city 2\n\
                      unit captain\nname Captain\nstrength 2\nmoves 12\ncommander 1\nenter grass 2, city 1\n";
         let cities = "city 15 7\nname Redport\nside red\nincome 20\n\
-                      city 20 3\nname Redcap\nside red\nincome 10\nproduce captain 6\ngarrison soldiers 2\n\
+                      city 20 3\nname Redcap\nside red\nincome 10\nproduce captain 6\n\
                       city 8 20\nname Eastwick\nwalls 2\ngarrison soldiers 2\n\
                       city 15 27\nname Bluemoor\nside blue\nwalls 5\ngarrison soldiers 8\n";
         let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
@@ -844,22 +844,26 @@ fn a_city_far_along_its_own_coast_is_gone_for_by_sea() {
 }
 
 #[test]
-fn in_the_opening_its_capital_keeps_its_garrison_and_its_strongest() {
+fn in_the_opening_the_whole_army_marches_and_the_capital_builds_its_garrison() {
     for mode in [Mode::Turns, Mode::Rounds] {
-        // Redhold, its capital (it builds a commander), with a levy and four
-        // militia; nobody near: in the opening the others' cities keep
-        // nobody, its capital keeps two, its strongest.
-        let mut game = field("produce captain 3\ngarrison levy\ngarrison militia 4\n", mode);
+        // Redhold, its capital (it builds a captain), with its captain and
+        // four militia; nobody near. The first round they all go, and
+        // Redhold builds militia, its quickest; by round five it holds a
+        // garrison of its own making (the owner's way: "send the entire
+        // opening game stack to the field and then build a garrison").
+        let mut game = field("produce captain 3\ngarrison captain\ngarrison militia 4\n", mode);
         let redhold = Hex::new(5, 5);
+        let starters: Vec<UnitId> = game.map.units_at(redhold).to_vec();
         agents::play_turn(&mut game, &mut Planner::new(STEADY));
-        let home: Vec<&hexlords::state::Unit> = game
-            .map
-            .units()
-            .of_side(Side::Red)
-            .filter(|u| u.route.last().copied().unwrap_or(u.pos()) == redhold)
-            .collect();
-        let militia = game.map.units().kind_named("militia");
-        assert!(home.len() >= 2, "{mode:?}: two stay ({})", home.len());
-        assert!(home.iter().all(|u| u.kind == militia), "{mode:?}: its strongest, not the levy");
+        let home = |game: &Game, id: &UnitId| {
+            game.map.units().get(*id).is_some_and(|u| u.route.last().copied().unwrap_or(u.pos()) == redhold)
+        };
+        assert!(!starters.iter().any(|id| home(&game, id)), "{mode:?}: the starting army takes the field");
+        let city = game.map.city_at(redhold).unwrap();
+        assert_eq!(city.production().map(|p| p.basename.clone()).as_deref(), Some("militia"), "{mode:?}");
+        let mut game = field("produce captain 3\ngarrison captain\ngarrison militia 4\n", mode);
+        headless::play(&mut game, 5, &mut |_, _| {}).unwrap();
+        let held = game.map.units_at(redhold).iter().filter(|id| id.side == Side::Red).count();
+        assert!(held >= 3, "{mode:?}: Redhold holds a garrison it built ({held})");
     }
 }

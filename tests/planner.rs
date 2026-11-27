@@ -50,7 +50,8 @@ fn a_unit_is_worth_what_the_rules_make_it() {
 fn what_its_cities_build_follows_the_rules() {
     let first_build = |chance: u8| {
         let mut game = game("", |s| s.combat.chance = chance);
-        agents::play_turn(&mut game, &mut Planner::new(STEADY));
+        // (Past the opening: in it, its capital builds its quickest first.)
+        agents::play_turn(&mut game, &mut Planner::new(planner::Style { opening: 0, ..STEADY }));
         game.map.city_at(Hex::new(5, 5)).unwrap().building
     };
     // Little chance: the strong riders; much chance: many militia.

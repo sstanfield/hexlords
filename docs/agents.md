@@ -114,10 +114,15 @@ Each turn, order by order, it:
    weighed by worth too (its strongest, the fewest that hold it; a city
    nothing threatens keeps its weakest, and the strong march: a person
    keeps the levy home; its capital keeps its strongest; and in the
-   opening, its style's first rounds, a city keeps nobody, and the whole
-   starting army takes the field: what the cities build after keeps them,
-   the owner's way; but not its capital, which keeps its garrison (green
-   came for blue's, empty, in round 13, and blue never recovered); under fog of war a city
+   opening, its style's first rounds, a city keeps nobody (the owner's
+   way: "send the entire opening game stack to the field and then build a
+   garrison"): the whole starting army takes the field, its capital's too
+   the first round; the capital builds its quickest units at once, until it
+   holds two (`Style::founding`), then what it would as any city, and from
+   the second round keeps its garrison by its own rules, so that it is
+   never open (under total fog it keeps it from the first: it knows
+   nothing of what is out there) (green came for blue's, empty, in round 13; blue held its
+   capital to round 26 to 70 after, or to the end); under fog of war a city
    within fifteen hexes of another side's city, of one it has never seen,
    or of another side's stack it saw, keeps four at the least, its style's
    `border`: it cannot see a threat coming, and one unit fell to any

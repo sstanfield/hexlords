@@ -83,6 +83,12 @@ pub struct Style {
     /// on roads goes twenty), and one unit fell to any stack; four make an
     /// attacker bleed for it.
     pub border: usize,
+    /// In the opening, how many defenders its capital builds of its quickest
+    /// units, at once, while the starting army takes the field (the owner's
+    /// way: "make sure the capitol is never left open"), before it builds
+    /// what it would as any city. (A weaker player might keep its starters
+    /// home.)
+    pub founding: usize,
 }
 
 /// Balanced: armies around a commander, cities defended as they are
@@ -100,6 +106,7 @@ pub const STEADY: Style = Style {
     masses: true,
     opening: 10,
     border: 4,
+    founding: 2,
 };
 /// Fast and many: grabs the empty and weak cities first, few defenders,
 /// attacks at lower odds.
@@ -116,6 +123,7 @@ pub const BOLD: Style = Style {
     masses: true,
     opening: 12,
     border: 3,
+    founding: 2,
 };
 /// Slow and sure: strong defenders, big armies, high odds.
 pub const CAREFUL: Style = Style {
@@ -131,6 +139,7 @@ pub const CAREFUL: Style = Style {
     masses: true,
     opening: 6,
     border: 5,
+    founding: 2,
 };
 
 pub const STYLES: [Style; 3] = [STEADY, BOLD, CAREFUL];
@@ -1237,6 +1246,46 @@ impl Planner {
         advance(game, (side, sight), (ids, lead), to, &blocked)
     }
 
+    /// In the opening (`Style::opening`), its capital at work on the
+    /// quickest of its units to build (the cheapest of those, that it can
+    /// keep), until it holds `Style::founding` of its own besides its
+    /// commanders, counting the one it is building. Not when it builds one
+    /// already, nor a commander; one begun on something else is changed only
+    /// if nothing of it is done yet.
+    fn opening_garrison(&self, game: &Game, side: Side, spare: i64) -> Option<Order> {
+        if game.turn() > self.style.opening {
+            return None;
+        }
+        let map = &game.map;
+        let units = map.units();
+        let city = map.cities().get(capital(game, side)?)?;
+        let held = map.units_at(city.pos).iter().filter(|id| id.side == side && !map.is_commander(**id)).count();
+        let leads =
+            |p: &UnitProd| units.kind_named(&p.basename).and_then(|k| units.kind(k)).is_some_and(|k| k.commander > 0);
+        let land = |p: &UnitProd| {
+            units.kind_named(&p.basename).and_then(|k| units.kind(k)).is_some_and(|k| k.travel == Travel::Land)
+        };
+        let quick = city
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !leads(p) && land(p) && i64::from(p.upkeep) <= spare.max(0))
+            .min_by_key(|(_, p)| (p.time, p.cost, p.upkeep))?;
+        let building = city.production();
+        let counted = held + usize::from(building.is_some_and(|p| !leads(p) && land(p)));
+        if counted >= self.style.founding && building.is_some() {
+            return None;
+        }
+        if held >= self.style.founding {
+            return None;
+        }
+        match building {
+            Some(p) if p.time <= quick.1.time || leads(p) => None,
+            Some(_) if city.progress > 0 => None,
+            _ => Some(Order::Build { city: city.id, what: Some(quick.0) }),
+        }
+    }
+
     /// A threatened city (`short`, with what it lacks) is sent the free
     /// units that can get in this turn (`arrive`: when, or `None`), the
     /// first there first, as many as it lacks and room is left for (those
@@ -1381,12 +1430,20 @@ impl Planner {
             let guard = daring(&style, game).2;
             let danger =
                 threats.iter().find(|(id, _)| *id == city.id).map_or(0.0, |(_, t)| *t) * f64::from(guard) / 100.0;
-            // (Early, nothing near: nobody, and the army goes out whole; but
-            // its capital keeps its garrison: green came for blue's, empty,
-            // in round 13, and blue never recovered.)
+            // The opening (the owner's way, 2026-11-27: "send the entire
+            // opening game stack to the field and then build a garrison"):
+            // nothing near, a city keeps nobody, and in the first round its
+            // capital too: the whole starting army takes the field. Its
+            // capital builds its garrison at once (`opening_garrison`).
             let is_capital = Some(city.id) == capital;
-            let opening = danger <= 0.0 && game.turn() <= style.opening && !is_capital;
-            let keep = if opening { 0 } else { style.keep + usize::from(Some(city.id) == capital) };
+            let opening = danger <= 0.0 && game.turn() <= style.opening;
+            // (Its capital only the first round: after it, its own rules, the
+            // garrison it builds, and its threat, so that it is never open.
+            // Not under total fog, where it knows nothing of what is out
+            // there: fewer games ended, eleven in sixteen to fifteen.)
+            let blind = game.setup().fog == crate::setup::Fog::Total;
+            let opening = opening && (!is_capital || (game.turn() <= 1 && !blind));
+            let keep = if opening { 0 } else { style.keep + usize::from(is_capital) };
             // (Under fog, near another side's city, at least `border`.)
             // (Another side's city as far as it knows, one it has never seen,
             // or another side's stack it saw.)
@@ -1634,6 +1691,12 @@ impl Planner {
             if let Some(city) = dearest {
                 return Some(Order::Build { city: city.id, what: None });
             }
+        }
+        // The opening: its capital builds its garrison first, of its
+        // quickest units, while the starting army takes the field
+        // (`Style::founding`); then what is worth most, as any city.
+        if let Some(order) = self.opening_garrison(game, side, spare) {
+            return Some(order);
         }
         // An idle city builds what is worth most, of what it can keep and pay
         // for by the time it is done (late, the strongest of it); one that
