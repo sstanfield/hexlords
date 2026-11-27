@@ -1374,7 +1374,13 @@ impl Planner {
         // first, so that one search is most often all it takes (each is a
         // search of the whole map).
         scored.sort_by_key(|(score, i, _)| (std::cmp::Reverse(*score), *i));
-        let best = scored.iter().find(|(_, _, to)| game.known_step_toward(lead, *to, &room, sight).is_some());
+        // (Those it has no way to at all, known in one search: the cities
+        // across the water were a whole-map search each, every order.)
+        let reach = game.known_reach(lead, sight);
+        let cols = usize::from(map.cols());
+        let way = |h: Hex| reach.get(usize::from(h.row) * cols + usize::from(h.col)).copied().unwrap_or(false);
+        let best =
+            scored.iter().find(|(_, _, to)| way(*to) && game.known_step_toward(lead, *to, &room, sight).is_some());
         if best.is_none() {
             // No way to any city it knows of: another side's stack stands in
             // the only way (on a bridge, in a pass), and a way never goes
@@ -1390,7 +1396,7 @@ impl Planner {
                 .collect();
             stacks.sort_by_key(|h| (h.distance(here), h.row, h.col));
             stacks.dedup();
-            return stacks.into_iter().find(|h| game.known_step_toward(lead, *h, &room, sight).is_some());
+            return stacks.into_iter().find(|h| way(*h) && game.known_step_toward(lead, *h, &room, sight).is_some());
         }
         best.map(|(_, _, h)| *h)
     }

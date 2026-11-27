@@ -186,8 +186,13 @@ pub fn step_toward_by(
     best[index(origin)] = Some(0);
     let mut queue = BinaryHeap::from([Reverse((0u32, origin))]);
     while let Some(Reverse((spent, hex))) = queue.pop() {
-        if best[index(hex)] != Some(spent) || hex == target {
+        if best[index(hex)] != Some(spent) {
             continue;
+        }
+        // (The target's way is known for good once it comes off the queue:
+        // the rest of the map would change nothing of it.)
+        if hex == target {
+            break;
         }
         if hex != origin && open(hex) == Passage::Stop {
             continue; // a city on the way: the move would end there
@@ -219,6 +224,34 @@ pub fn step_toward_by(
         let room = hostile(map, side, hex) || room(hex);
         (cost <= unit.movement && room).then_some((hex, cost))
     })
+}
+
+/// The hexes [`step_toward_by`] finds a way to from where `unit` stands
+/// (by row, then column): whatever its target, a hex it has no way to is
+/// one it gives no step toward. One search for many targets.
+pub fn reach_by(map: &Map, unit: &Unit, (open, steps): (&dyn Fn(Hex) -> Passage, Steps)) -> Vec<bool> {
+    let cols = usize::from(map.cols());
+    let index = |h: Hex| usize::from(h.row) * cols + usize::from(h.col);
+    let mut seen = vec![false; usize::from(map.rows()) * cols];
+    let origin = unit.pos();
+    if !map.contains(origin) {
+        return seen;
+    }
+    seen[index(origin)] = true;
+    let mut queue = vec![origin];
+    while let Some(hex) = queue.pop() {
+        if hex != origin && open(hex) == Passage::Stop {
+            continue;
+        }
+        for next in map.neighbours(hex) {
+            if seen[index(next)] || open(next) == Passage::Blocked || steps(hex, next).is_none() {
+                continue;
+            }
+            seen[index(next)] = true;
+            queue.push(next);
+        }
+    }
+    seen
 }
 
 /// What a step from `from` to the neighbouring hex `to` costs, or `None` if it

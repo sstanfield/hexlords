@@ -158,3 +158,30 @@ fn a_rich_side_raises_the_walls_of_a_city_in_danger() {
         assert_eq!(after, before + 1, "{mode:?}: the walls go up a level");
     }
 }
+
+#[test]
+fn the_reach_of_one_search_is_where_a_way_is_found() {
+    // (The planner asks `known_reach` once for its targets, and
+    // `known_step_toward` only for those in it: the two must agree.)
+    let game = across(Mode::Turns);
+    let unit = game.map.units().of_side(Side::Red).next().unwrap();
+    let sight = game.sight(Side::Red);
+    let reach = game.known_reach(unit, &sight);
+    let cols = usize::from(game.map.cols());
+    let mut ways = 0;
+    for row in 0..game.map.rows() {
+        for col in 0..game.map.cols() {
+            let hex = Hex::new(row, col);
+            if hex == unit.pos() {
+                continue;
+            }
+            let way = game.known_step_toward(unit, hex, &|_| true, &sight).is_some();
+            let reached = reach[usize::from(row) * cols + usize::from(col)];
+            // (A way needs a step it can pay for this turn, so it is in the
+            // reach; the reach may hold hexes it can get to only later.)
+            assert!(!way || reached, "{hex}: a way, but not in the reach");
+            ways += usize::from(way);
+        }
+    }
+    assert!(ways > 50 && !reach[15 * cols + 27], "it walks its land, and has no way across the water");
+}

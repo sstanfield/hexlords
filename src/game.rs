@@ -3405,6 +3405,15 @@ impl Game {
         self.known_step_toward_by(unit, unit.move_cost, (target, room), sight)
     }
 
+    /// The hexes `unit` has a way to as its side knows the map
+    /// ([`Game::known_step_toward`] gives a step toward none of the others),
+    /// by row, then column.
+    pub fn known_reach(&self, unit: &Unit, sight: &Sight) -> Vec<bool> {
+        let Some(costs) = self.map.units().move_cost(unit.move_cost) else { return Vec::new() };
+        let (pass, steps) = self.ground(unit, costs, sight);
+        crate::state::movement::reach_by(&self.map, unit, (&pass, &steps))
+    }
+
     /// [`Game::known_step_toward`] at the prices of `table`.
     fn known_step_toward_by(
         &self,
