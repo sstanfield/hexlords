@@ -10,7 +10,7 @@ use hexlords::headless;
 use hexlords::planner::{Planner, STEADY, Style};
 use hexlords::setup::{Mode, Setup};
 use hexlords::state::scenario::{self, Scenario};
-use hexlords::state::{Hex, Side};
+use hexlords::state::{Hex, Side, UnitId};
 
 /// 30 x 30 grass: red's Redhold at (5, 5), blue's Bluemoor far off at
 /// (25, 25); `red` is the rest of Redhold's record. Red's militia go 10, two
@@ -392,4 +392,107 @@ fn in_turns_a_strong_unit_changes_places_with_a_full_stack_s_weakest() {
         .filter(|id| game.map.units().get(**id).is_some_and(|u| u.kind == levy))
         .count();
     assert_eq!(with, 7, "the giant is with seven of the levies, at {}", giant.pos());
+}
+
+/// Red's land west (columns 0 to 7) with Redport, the sea, and the east
+/// (columns 20 to 29) with nobody's Eastwick on its shore (two soldiers
+/// behind walls) and blue's Bluemoor inland; a red transport beside
+/// Eastwick with two soldiers aboard; with `guard`, six blue soldiers near
+/// the shore.
+fn landing(mode: Mode, guard: bool) -> (Game, Vec<UnitId>) {
+    let mut rows = vec!["w".repeat(30); 30];
+    for row in rows.iter_mut().take(25).skip(5) {
+        *row = format!("{}{}{}", "g".repeat(8), "w".repeat(12), "g".repeat(10));
+    }
+    rows[15].replace_range(7..8, "c");
+    rows[8].replace_range(20..21, "c");
+    rows[15].replace_range(27..28, "c");
+    let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+    let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 6\nupkeep 1\nenter grass 2, city 1\n\
+                 unit transport\nname Transport\nstrength 1\nmoves 16\nprice 8\nupkeep 1\ntravels sea\ncarries 4\n\
+                 enter water 2, city 2\n";
+    let cities = "city 15 7\nname Redport\nside red\nincome 20\ngarrison soldiers 2\n\
+                  city 8 20\nname Eastwick\nwalls 2\ngarrison soldiers 2\n\
+                  city 15 27\nname Bluemoor\nside blue\nwalls 5\ngarrison soldiers 8\n";
+    let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    let mut setup = Setup::solo(&game.map, None, "passive");
+    setup.set_players("red=steady,blue=passive").unwrap();
+    (setup.mode, setup.gold) = (mode, 0);
+    let mut game = game.with_setup(setup);
+    let sea = Hex::new(8, 19);
+    place(&mut game, Side::Red, "transport", sea, 1);
+    place(&mut game, Side::Red, "soldiers", sea, 2);
+    if guard {
+        place(&mut game, Side::Blue, "soldiers", Hex::new(9, 23), 6);
+    }
+    let riders = game
+        .map
+        .units_at(sea)
+        .iter()
+        .copied()
+        .filter(|id| game.map.travel(*id) == hexlords::state::Travel::Land)
+        .collect();
+    (game, riders)
+}
+
+#[test]
+fn a_landing_too_weak_for_what_could_come_waits_offshore() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        let ashore = |game: &Game, riders: &[UnitId]| {
+            riders.iter().filter_map(|id| game.map.units().get(*id)).any(|u| {
+                let goes = if mode == Mode::Rounds { u.route.last().copied().unwrap_or(u.pos()) } else { u.pos() };
+                !game.map.open_water(goes)
+            })
+        };
+        let (mut game, riders) = landing(mode, true);
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        assert!(!ashore(&game, &riders), "{mode:?}: six blue soldiers could come to the shore: they wait");
+        let (mut game, riders) = landing(mode, false);
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        assert!(ashore(&game, &riders), "{mode:?}: nobody near: they land");
+    }
+}
+
+#[test]
+fn an_empty_ship_far_from_the_land_across_goes_to_load_at_the_port_nearest_it() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Red's long land in the west with Northport and, far south,
+        // Southport, where an empty transport is; across the sea in the
+        // north east, nobody's Farhold.
+        let mut rows = vec!["w".repeat(30); 30];
+        for (r, row) in rows.iter_mut().enumerate() {
+            row.replace_range(0..8, &"g".repeat(8));
+            if r < 8 {
+                row.replace_range(20..30, &"g".repeat(10));
+            }
+        }
+        rows[2].replace_range(7..8, "c");
+        rows[27].replace_range(7..8, "c");
+        rows[3].replace_range(24..25, "c");
+        rows[5].replace_range(28..29, "c");
+        rows[15].replace_range(2..3, "c");
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 6\nupkeep 1\nenter grass 2, city 1\n\
+                     unit transport\nname Transport\nstrength 1\nmoves 16\nprice 8\nupkeep 1\ntravels sea\ncarries 4\n\
+                     enter water 2, city 2\n";
+        let cities = "city 2 7\nname Northport\nside red\nincome 20\ngarrison soldiers 2\n\
+                      city 27 7\nname Southport\nside red\nincome 20\n\
+                      city 15 2\nname Redhold\nside red\nincome 20\ngarrison soldiers 3\n\
+                      city 3 24\nname Farhold\ngarrison soldiers\n\
+                      city 5 28\nname Bluemoor\nside blue\nwalls 5\ngarrison soldiers 8\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = Setup::solo(&game.map, None, "passive");
+        setup.set_players("red=steady,blue=passive").unwrap();
+        setup.mode = mode;
+        let mut game = game.with_setup(setup);
+        let south = Hex::new(27, 7);
+        place(&mut game, Side::Red, "transport", south, 1);
+        let ship = game.map.units_at(south)[0];
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        let unit = game.map.units().get(ship).unwrap();
+        let goes = if mode == Mode::Rounds { unit.route.last().copied().unwrap_or(unit.pos()) } else { unit.pos() };
+        assert!(goes.row < 25, "{mode:?}: the ship sails north, to load at Northport: to {goes}");
+    }
 }

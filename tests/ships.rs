@@ -267,3 +267,29 @@ fn a_swimmer_goes_out_to_sea_alone_and_a_walker_does_not() {
     assert!(swum.is_ok(), "the swimmer swims: {swum:?}");
     assert_eq!(game.map.units().get(swimmer).map(|u| u.pos()), Some(sea));
 }
+
+/// What an agent asks before it gives a move (`Game::stays_afloat`) is what
+/// the move asks: a ship goes with its riders (alone it would leave them in
+/// the water), and a full ship takes nobody more aboard.
+#[test]
+fn an_agent_can_ask_if_a_move_keeps_everyone_afloat() {
+    let mut game = game();
+    let sea = Hex::new(10, 10);
+    let put = |game: &mut Game, kind: &str, at: Hex| {
+        let kind = game.map.units().kind_named(kind).unwrap();
+        let id = game.map.new_unit_of(Side::Red, kind).unwrap();
+        game.map.place_unit(id, at).unwrap();
+        id
+    };
+    let ship = put(&mut game, "transport", sea);
+    let riders: Vec<UnitId> = (0..6).map(|_| put(&mut game, "militia", sea)).collect();
+    let ashore = put(&mut game, "militia", REDHOLD);
+    let on = Hex::new(10, 11);
+    assert!(!game.stays_afloat(Side::Red, &[riders[0]], on), "one rider alone into the sea");
+    assert!(!game.stays_afloat(Side::Red, &[ship], on), "the ship alone leaves its riders in the water");
+    let all: Vec<UnitId> = std::iter::once(ship).chain(riders.iter().copied()).collect();
+    assert!(game.stays_afloat(Side::Red, &all, on), "the ship with its riders");
+    assert!(!game.stays_afloat(Side::Red, &[ashore], sea), "the ship is full");
+    assert!(game.stays_afloat(Side::Red, &[riders[0]], REDHOLD), "a rider steps ashore");
+    assert!(game.apply(Order::Move { units: vec![ashore], to: sea }).is_err(), "and the game agrees");
+}

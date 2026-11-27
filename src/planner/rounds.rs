@@ -44,7 +44,7 @@ use super::wary::{Foe, room};
 use super::{Planner, Short, advance, daring, strongest_stack};
 use crate::game::{Game, ROUND, Sight};
 use crate::orders::Order;
-use crate::state::{Hex, MAX_STACK, MoveRange, Side, TileType, Unit, UnitId};
+use crate::state::{Hex, MAX_STACK, MoveRange, Side, TileType, Travel, Unit, UnitId};
 
 /// How far above the odds it attacks a city at it attacks a stack in the
 /// field, in percent: the stack may not be there any more.
@@ -76,6 +76,9 @@ impl Planner {
             .units()
             .of_side(side)
             .filter(|u| map.contains(u.pos()) && u.movement > 0)
+            // (Not those aboard a ship at sea: theirs is the ship's way,
+            // `overseas`; taken for free, they landed and attacked one by one.)
+            .filter(|u| !(map.travel(u.id()) == Travel::Land && map.open_water(u.pos())))
             .filter(|u| !self.done.contains(&u.id()) && !staying.contains(&u.id()))
             .collect();
         if free.is_empty() {

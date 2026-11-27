@@ -490,7 +490,7 @@ fn strongest_stack(game: &Game, mut units: Vec<UnitId>, target: Hex) -> Vec<Unit
 /// the last rounds that are out of its sight now (what it remembers of them:
 /// how many, as strong as a unit of the map's is on the whole), if they were
 /// within a turn's march.
-fn threat(game: &Game, side: Side, hex: Hex, sight: &Sight) -> f64 {
+pub(super) fn threat(game: &Game, side: Side, hex: Hex, sight: &Sight) -> f64 {
     let map = &game.map;
     let kinds: Vec<_> = map.units().kinds().iter().filter(|k| k.commander == 0).collect();
     let typical = kinds.iter().map(|k| k.strength).sum::<u32>() / (kinds.len() as u32).max(1);
@@ -660,6 +660,12 @@ impl Planner {
                 units.extend(left.into_iter().take(1));
             }
         }
+        // (Nobody left in the water, and room aboard where they go: else the
+        // game refuses it; they choose again.)
+        if !game.stays_afloat(side, &units, to) {
+            self.done.extend(units.iter().copied());
+            return None;
+        }
         if game.go_together(&units, to) {
             return Some(Order::Move { units, to });
         }
@@ -748,6 +754,9 @@ impl Planner {
             .units()
             .of_side(side)
             .filter(|u| map.contains(u.pos()) && u.movement > 0)
+            // (Not those aboard a ship at sea: theirs is the ship's way,
+            // `overseas`; taken for free, they landed and attacked one by one.)
+            .filter(|u| !(map.travel(u.id()) == Travel::Land && map.open_water(u.pos())))
             .filter(|u| !self.done.contains(&u.id()) && !staying.contains(&u.id()))
             .collect();
         if free.is_empty() {

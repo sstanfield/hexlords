@@ -202,7 +202,10 @@ Each turn, order by order, it:
      being built is never the work it stops when the upkeep is more than
      the taxes; and one done in a full port, where it would wait for room
      for ever, is let out: the weakest there steps out beside the city, or
-     goes home. In port the ship takes on its free walkers of that land
+     goes home. An empty ship in a port a turn's sailing or more further from the city
+     across than another port of its land sails there to load (one built in
+     the far south took forty rounds to reach an island with four aboard,
+     while a port beside it built none). In port the ship takes on its free walkers of that land
      nearest to it (within 15 hexes), and sails when it is full, or after
      three turns with two aboard, to the water beside the city across most
      worth it (soonest there, and nearest to the city): every ship, and the
@@ -212,8 +215,14 @@ Each turn, order by order, it:
      it where those aboard have room and nobody else stands (one where
      they could do neither is left be for a few rounds). From there those
      aboard attack the city from the ship if the odds are good enough (the
-     rules let them); else the ship waits up to two rounds for the other
-     loaded ships on their way, and they land beside it. Ashore across the
+     rules let them); else they land beside it when their landing is strong
+     enough for what could come to the shore the next turn (those aboard,
+     its own already ashore near it, and those aboard its other ships
+     waiting near: every ship there weighs the same, and they land
+     together), and wait offshore for more, three rounds at the most, when
+     it is not (two at a time landed, took a city held by one, and lost it
+     the round after); enough, a ship still waits up to two rounds for
+     other loaded ships on their way. Ashore across the
      water, fewer than a shipload (six) hold, in their nearest city there
      or where they stand, until the next waves make them more; they
      strike only at good odds. A city it took across that holds fewer than
@@ -272,8 +281,11 @@ a threat to that city still. Every move it means to give is made one the game ta
 first: a stack whose units go at different prices (riders with foot,
 flyers with walkers), each of which could get there but not all together,
 sends the most of it that can, and the others choose again; a stack that
-steps off the water takes its commander there with it (refused, these were
-orders wasted and units stuck: forty a game in lines on ondaril, none now).
+steps off the water takes its commander there with it; and a move that
+would leave someone in the water, or put more aboard a ship than it
+carries (`Game::stays_afloat`), is not given: those units choose again
+(refused, these were orders wasted and units stuck: forty in eight games
+in lines on ondaril, none now).
 A place the game refuses to send it, it leaves
 be for three rounds, and a way that is shut shows itself as it goes. With
 total fog it goes by the land it has seen: while it knows of no city to go

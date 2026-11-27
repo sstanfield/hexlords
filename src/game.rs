@@ -3118,6 +3118,21 @@ impl Game {
         Some(reach_together(&self.map, from, &walkers))
     }
 
+    /// True if a move of `ids` (`side`'s) to `to` keeps everyone afloat, as
+    /// a move asks: nobody left on the water with no ship to carry them where
+    /// they were, and room aboard where they go (with those its ships carry
+    /// along). For an agent, before it gives the order.
+    pub fn stays_afloat(&self, side: Side, ids: &[UnitId], to: Hex) -> bool {
+        let Ok(group) = self.group(ids) else { return false };
+        let mut all: Vec<UnitId> = distinct(ids);
+        all.extend(group.carried.iter().copied().filter(|id| !ids.contains(id)));
+        let mut from: Vec<Hex> = all.iter().filter_map(|id| self.map.units().get(*id)).map(|u| u.pos()).collect();
+        from.sort_by_key(|h| (h.row, h.col));
+        from.dedup();
+        from.iter().all(|h| self.afloat(*h, &self.there_after(side, *h, &all, &[])))
+            && (hostile(&self.map, side, to) || self.afloat(to, &self.there_after(side, to, &[], &all)))
+    }
+
     /// True if `ids`, on one hex, can all go to `to` this turn one way
     /// together, as a move of them asks: flyers with units that walk take a
     /// way all of them can go (`reach_together`); units of one kind of going

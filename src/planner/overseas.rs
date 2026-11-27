@@ -33,7 +33,7 @@
 
 use std::rc::Rc;
 
-use super::wary::room;
+use super::wary::{force, room};
 use super::{Planner, advance, daring, strongest_stack};
 use crate::game::{Game, Sight};
 use crate::orders::Order;
@@ -50,6 +50,13 @@ const HOLD: usize = 5;
 /// How many turns a ship at the water beside its target waits for the other
 /// ships on their way before its riders land.
 const HOLD_TURNS: u32 = 2;
+/// How many turns at the most a ship at the water beside its target waits
+/// offshore for a landing strong enough for what could come to the shore.
+const LANDING_WAIT: u32 = 3;
+/// How much nearer (in hexes) to the city across another port of its must
+/// be for an empty ship to go there to load (`stage`): about a turn's
+/// sailing.
+const STAGE_SLACK: u32 = 8;
 /// How many soldiers a stack ashore across the water waits to be before it
 /// goes on by itself (`Planner::hold_across`): a shipload.
 const GATHER: usize = 6;
@@ -542,6 +549,15 @@ impl Planner {
                 }
                 continue;
             }
+            // Empty, in a port far from where it goes, when another of its
+            // ports is much nearer: there first, to load (one built in the
+            // far south took forty rounds to reach the island with four
+            // aboard, while a port beside it built none).
+            if loading.is_none() && riders.is_empty() {
+                if let Some(order) = self.stage(game, (side, sight), ship, &targets, &across) {
+                    return Some(order);
+                }
+            }
             let since = match loading {
                 Some(since) => since,
                 None => {
@@ -644,6 +660,38 @@ impl Planner {
         let to =
             if full { water.min_by_key(|h| (h.distance(here), h.row, h.col)).unwrap_or(port.pos) } else { port.pos };
         sail(game, (side, sight), ship, riders, to)
+    }
+
+    /// An empty ship's way to the port of its own land nearest to the city
+    /// across it goes for, if that is `STAGE_SLACK` hexes nearer to it than
+    /// where it is: it loads there (to the water beside the port, if the
+    /// port is full). `None` if it is near enough, or cannot get there.
+    fn stage(
+        &self,
+        game: &Game,
+        (side, sight): (Side, &Sight),
+        ship: &Unit,
+        targets: &[CityId],
+        across: &Across,
+    ) -> Option<Order> {
+        let map = &game.map;
+        let here = ship.pos();
+        let goal =
+            targets.iter().filter_map(|id| map.cities().get(*id)).map(|c| c.pos).min_by_key(|h| h.distance(here))?;
+        let port = map
+            .cities()
+            .iter()
+            .filter(|c| c.side == side && across.piece(c.pos) == across.main())
+            .filter(|c| map.neighbours(c.pos).any(|h| map.open_water(h)))
+            .min_by_key(|c| (c.pos.distance(goal), c.pos.row, c.pos.col))?;
+        if port.pos.distance(goal) + STAGE_SLACK >= here.distance(goal) {
+            return None;
+        }
+        let full = MAX_STACK.saturating_sub(map.units_at(port.pos).len()) < LEAST_ABOARD + 1;
+        let water = map.neighbours(port.pos).filter(|h| map.open_water(*h) && map.units_at(*h).is_empty());
+        let to =
+            if full { water.min_by_key(|h| (h.distance(here), h.row, h.col)).unwrap_or(port.pos) } else { port.pos };
+        sail(game, (side, sight), ship, &[], to)
     }
 
     /// A city it took across that holds too few (`HOLD` soldiers) and that a
@@ -831,6 +879,29 @@ impl Planner {
             forecast.map_or(100, |f| f.odds) >= daring(&self.style, game).0
         });
         if !strikes {
+            // The landing's force: those aboard, its own already ashore near
+            // the shore, and those aboard its other ships waiting near; against
+            // what could come to the shore the next turn. Enough, they land
+            // (every ship there weighs the same, and they land together); too
+            // few, they wait offshore for more, up to `LANDING_WAIT` rounds.
+            // (Two at a time landed, took a city held by one, and lost it
+            // the round after.)
+            let near = |h: Hex| h.distance(shore) <= 2;
+            let ashore: Vec<UnitId> = map
+                .units()
+                .of_side(side)
+                .filter(|u| near(u.pos()) && !map.open_water(u.pos()) && map.travel(u.id()) == Travel::Land)
+                .map(|u| u.id())
+                .collect();
+            let afloat: Vec<UnitId> = map
+                .units()
+                .of_side(side)
+                .filter(|u| u.pos() != here && map.open_water(u.pos()) && u.pos().distance(here) <= 2)
+                .filter(|u| map.travel(u.id()) == Travel::Land)
+                .map(|u| u.id())
+                .collect();
+            let force = force(game, riders) + force(game, &ashore) + force(game, &afloat);
+            let danger = super::threat(game, side, shore, sight);
             let coming = map.units().of_side(side).any(|other| {
                 other.id() != ship.id()
                     && map.carries(other.id()) > 0
@@ -845,7 +916,9 @@ impl Planner {
                     game.turn()
                 }
             };
-            if coming && game.turn().saturating_sub(since) < HOLD_TURNS {
+            let waited = game.turn().saturating_sub(since);
+            let enough = force >= danger;
+            if (!enough && waited < LANDING_WAIT) || (enough && coming && waited < HOLD_TURNS) {
                 return None;
             }
         }
