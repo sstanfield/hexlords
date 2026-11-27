@@ -230,6 +230,7 @@ impl NewGame {
                 ("Person, Computer", "Who plays each side: several people take turns at the screen (Computer again: its next style)"),
                 ("Start the game", "Play"),
                 ("Games in progress", "Games left before they were over: Play on; or Delete, pressed twice"),
+                ("Computers only", "A game nobody plays but the computer is watched: kept (Keep), it is listed here to Watch"),
             ],
         )]);
         let find = |screen: &MapScreen, id: &str| {
@@ -508,7 +509,10 @@ impl NewGame {
                 };
                 build::text(ui, c, &line);
                 let row = build::row(ui, c, space);
-                let play = build::button(ui, row, &continue_id(i), "Play on");
+                // (One the computer plays alone is watched: `simulation`.)
+                let watched =
+                    summary.as_ref().is_ok_and(|s| s.seats.iter().all(|s| s.controller != Controller::Person));
+                let play = build::button(ui, row, &continue_id(i), if watched { "Watch" } else { "Play on" });
                 ui.set_disabled(play, summary.is_err());
                 let delete = if self.deleting == Some(i) { "Delete it for good" } else { "Delete" };
                 build::button(ui, row, &delete_id(i), delete);

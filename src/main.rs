@@ -24,7 +24,11 @@
 //!   and the land a side has never seen is black;
 //! - `--headless`: no window: the computer plays every side of `--map` until
 //!   one is left or `--rounds <n>` (200) have gone by, then says how it went
-//!   (`--log`: and everything that happened on the way);
+//!   (`--log`: and everything that happened on the way; `--save <file>`: and
+//!   writes the game into a saved game's file, to be watched again);
+//! - a game the computer plays alone (`--players` gives every side to it)
+//!   is watched in a window (`simulation`), for at most `--rounds <n>`
+//!   (500); `--replay <file>`: watch a saved game, from its start;
 //! - `--saves <dir>`: keep the games that are not over in this directory
 //!   (without it, where the system keeps a program's data: a game is saved as
 //!   its turns pass and when the window closes, and the new game screen
@@ -48,7 +52,8 @@ use hexlords::new_game::COMPUTER;
 use hexlords::script;
 use hexlords::session::Session;
 use hexlords::setup::{Controller, Fog, Mode, Setup, TurnOrder};
-use hexlords::shell::Shell;
+use hexlords::shell::{Shell, computers_only};
+use hexlords::simulation::Simulation;
 use hexlords::state::combat::{MAX_CHANCE, System};
 
 /// The command line.
@@ -78,6 +83,9 @@ struct Args {
     fog: Fog,
     /// `--saves <dir>`
     saves: Option<PathBuf>,
+    /// `--save <file>` (headless), `--replay <file>`
+    save: Option<PathBuf>,
+    replay: Option<PathBuf>,
     /// `--version`
     version: bool,
 }
@@ -86,7 +94,7 @@ fn usage() -> String {
     format!(
         "usage: hexlords [--map <file.map or map directory>] [--players <side>=<person|agent>,...] [--mode turns|rounds] [--order fixed|drawn] \
          [--seed <n>] [--chance <0-10>] [--battles lines|strength] [--wounds] [--blows-back] [--cap <n>] [--gold <n>] [--fog | --total-fog] [--saves <dir>] [--headless [--rounds <n>] \
-         [--log]] \
+         [--log] [--save <file>]] [--replay <file>] \
          [--script <steps>] {OPTIONS_USAGE} | --version"
     )
 }
@@ -103,6 +111,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--map" => parsed.map = Some(PathBuf::from(value("a map")?)),
             "--script" => parsed.script = Some(value("steps")?),
             "--saves" => parsed.saves = Some(PathBuf::from(value("a directory")?)),
+            "--save" => parsed.save = Some(PathBuf::from(value("a file")?)),
+            "--replay" => parsed.replay = Some(PathBuf::from(value("a saved game")?)),
             "--players" => parsed.players = Some(value("who plays which side")?),
             "--mode" => {
                 parsed.mode = Some(match value("turns or rounds")?.as_str() {
@@ -193,8 +203,22 @@ fn main() {
         gold,
         fog,
         saves,
+        save,
+        replay,
         version: _,
     } = args;
+    if save.is_some() && !headless {
+        eprintln!("hexlords: --save goes with --headless (in a window: the Keep button)");
+        std::process::exit(2);
+    }
+    // A saved game to watch, read before a window opens.
+    let replay = replay.map(|path| match hexlords::save::load_file(&path) {
+        Ok(loaded) => loaded,
+        Err(e) => {
+            eprintln!("hexlords: --replay: {e}");
+            std::process::exit(1);
+        }
+    });
     // A map that cannot be read ends the run before a window opens.
     let game = match &map {
         Some(path) => match Game::load(path) {
@@ -254,11 +278,24 @@ fn main() {
                 println!("{line}");
             }
         };
+        // (Kept, to be written into a file: all that is done to it.)
+        game.record(save.is_some());
         match headless::play(&mut game, rounds.unwrap_or(200), &mut print) {
             Ok(outcome) => print!("{}", headless::summary(&outcome)),
             Err(e) => {
                 eprintln!("hexlords: --headless: {e}");
                 std::process::exit(2);
+            }
+        }
+        if let Some(path) = &save {
+            let steps = game.take_steps();
+            let stamp = (hexlords::platform::clock_nanos() / 1_000_000_000) as u64;
+            let written = hexlords::save::text(&game, &steps, &[], stamp)
+                .ok_or("the map was not read from files".to_string())
+                .and_then(|text| hexlords::save::write(path, &text));
+            if let Err(e) = written {
+                eprintln!("hexlords: --save: {e}");
+                std::process::exit(1);
             }
         }
         return;
@@ -277,9 +314,18 @@ fn main() {
     let percent = window.scale().unwrap_or(100);
     let spec = WindowSpec { program: "hexlords", title: WINDOW_TITLE, size: WINDOW_SIZE };
     app::run(spec, window, move |assets, viewport, dpi| {
-        let mut shell = match game {
-            Some(game) => Shell::playing(assets, Session::with_game(assets, viewport, dpi, game)?),
-            None => Shell::new_game(assets, viewport, dpi, None)?,
+        let watch = |mut simulation: Simulation| {
+            if let Some(rounds) = rounds {
+                simulation.set_rounds(rounds);
+            }
+            Shell::watching(assets, simulation)
+        };
+        let mut shell = match (replay, game) {
+            (Some(loaded), _) => watch(Simulation::from_save(assets, viewport, dpi, loaded)?),
+            // (Nobody plays it but the computer: it is watched.)
+            (None, Some(game)) if computers_only(&game) => watch(Simulation::new(assets, viewport, dpi, game)?),
+            (None, Some(game)) => Shell::playing(assets, Session::with_game(assets, viewport, dpi, game)?),
+            (None, None) => Shell::new_game(assets, viewport, dpi, None)?,
         };
         if let Some(dir) = &saves {
             shell.keep_games_in(dir.clone());
@@ -342,6 +388,9 @@ mod tests {
         assert_eq!(o.map, Some(PathBuf::from("maps/one.map")));
         assert_eq!(parse(&["--saves", "my games"]).unwrap().saves, Some(PathBuf::from("my games")));
         assert_eq!(parse(&["--saves"]).unwrap_err(), "--saves needs a directory");
+        assert_eq!(parse(&["--save", "a.save"]).unwrap().save, Some(PathBuf::from("a.save")));
+        assert_eq!(parse(&["--replay", "a.save"]).unwrap().replay, Some(PathBuf::from("a.save")));
+        assert_eq!(parse(&["--replay"]).unwrap_err(), "--replay needs a saved game");
     }
 
     #[test]

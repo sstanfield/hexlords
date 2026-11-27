@@ -1,0 +1,42 @@
+# A game the computer plays alone, watched (`src/simulation.rs`): the menu
+# bar on top; under it the map, with two lines under it about the hex under
+# the cursor; and beside both the sidebar: the minimap, where in the game
+# the screen is (live, or a round in the past) and where the game itself
+# is, the rounds' slider, Pause, Live and Keep, each side's cities, units and
+# gold, and what happened to the cities.
+#
+# Simulation sizes the map and the minimap from the window much as the
+# game's screen does (the map 75% of the width, the minimap the rest and
+# 30% of the height), makes the menus' titles, the sides' lines and the list, and
+# writes the words. Only the map takes the keyboard focus.
+TBLayout: id: main_layout, axis: y, distribution-position: left top, position: left, spacing: 4
+	TBLayout: id: menu_bar, skin: MenuBar, axis: x, distribution: gravity, distribution-position: left, position: center, spacing: 6
+		TBLayout: id: menu_titles, axis: x, position: center, spacing: 0, gravity: left
+		TBWidget: id: menu_room, gravity: left right
+	TBLayout: id: main_row, axis: x, distribution: gravity, distribution-position: left, position: top, spacing: 5
+		TBLayout: id: map_column, axis: y, distribution-position: top, position: left, spacing: 5
+			MapWidget: id: main_map, is-focusable: 1
+			# What is under the cursor: the hex and who stands there; its
+			# city.
+			TBLayout: id: hex_panel, axis: y, distribution-position: top, position: left, spacing: 3
+				TBTextField: id: status, text-align: left
+				TBTextField: id: hex_line, text-align: left
+		TBLayout: id: main_sidebar, axis: y, distribution-position: top, spacing: 5
+			MiniMapWidget: id: mini_map
+			# Live, or a round in the past; and where the game itself is.
+			TBTextField: id: sim_when, skin: Heading, text-align: left
+			TBTextField: id: sim_game, text-align: left
+			# A round's beginning for each step, all the way right: live.
+			TBSlider: id: sim_slider, axis: x, min: 0, max: 1, is-focusable: 0
+			TBLayout: id: sim_buttons, axis: x, spacing: 5
+				TBButton: id: sim_pause, text: Pause, is-focusable: 0, squeezable: 1
+				TBButton: id: sim_live, text: Live, is-focusable: 0, squeezable: 1
+				TBButton: id: sim_keep, text: Keep, is-focusable: 0, squeezable: 1
+			# Each side, two lines (Simulation makes them).
+			TBTextField: id: sim_sides_heading, skin: Heading, text-align: left, text: Sides
+			TBLayout: id: sim_sides, axis: y, distribution-position: top, position: left, spacing: 0
+			# The cities taken and the sides that went out, the last first: a
+			# click goes to the city.
+			TBTextField: id: sim_events_heading, skin: Heading, text-align: left, text: Cities taken
+			TBScrollContainer: id: sim_events_scroll, scroll-mode: y-auto, adapt-content: 1
+				TBLayout: id: sim_events, axis: y, distribution-position: top, position: left, spacing: 1

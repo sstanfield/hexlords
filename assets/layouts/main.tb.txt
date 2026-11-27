@@ -58,6 +58,12 @@ TBLayout: id: main_layout, axis: y, distribution-position: left top, position: l
 			TBLayout: id: replay_row, axis: x, spacing: 5
 				TBButton: id: replay, text: Replay, is-focusable: 0, squeezable: 1
 				TBSlider: id: replay_slider, axis: x, min: 0, max: 1, is-focusable: 0
+			# The person's turns so far, each as it began, to be looked at
+			# again as they saw it then (`replay::Timeline`): all the way
+			# right, now. Session fills and hides them.
+			TBLayout: id: history_row, axis: x, spacing: 5
+				TBTextField: id: history_label, text: Turns, text-align: left
+				TBSlider: id: history_slider, axis: x, min: 0, max: 1, is-focusable: 0
 			# The selected hex's city, a line at a time (what shows of it: all
 			# of one's own, another's from outside), and for one's own a
 			# button that opens it in the production panel.

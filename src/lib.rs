@@ -20,7 +20,8 @@
 //! - [`session`]: the game on a map screen; [`city_windows`], its windows
 //!   about cities.
 //! - [`new_game`]: the screen that sets a game up; [`shell`], the window's
-//!   scene from the one to the other.
+//!   scene from the one to the other; [`simulation`], a game the computer
+//!   plays alone, watched.
 //! - [`script`]: scripted input, for screenshots and tests.
 //! - [`agents`]: the computer's players, which also play without a window
 //!   ([`headless`]).
@@ -69,6 +70,7 @@ pub mod settings;
 pub mod setup;
 pub mod shell;
 pub mod showing;
+pub mod simulation;
 pub mod state;
 pub mod temple_window;
 pub mod view;

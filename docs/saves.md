@@ -70,3 +70,16 @@ unit is `red.3.0`, a city its hex, no units `-`), or one of:
   units that had fought and were left alone go on (`Game::stand_easy`).
 
 An order the game refused is not there: it changed nothing.
+
+## Games the computer plays alone
+
+A game nobody plays but the computer is watched, not played
+(`src/simulation.rs`), and its file is the same: every `seat` is an
+agent's. It is written when it is kept (Keep, Ctrl+S), and again as each
+round begins and when it is over; a game that is over stays (one a person
+plays is taken away once it is over). The new game screen lists it with
+Watch for Play on, and opens it in the watching screen, from where it was
+(over, or going on). `hexlords --headless --map <map> --save <file>` writes
+one without a window, the game as it ended; `hexlords --replay <file>` opens
+any saved game there, and the slider goes back to the beginning of any of
+its rounds (a person's side is not played on there).

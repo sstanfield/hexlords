@@ -4,6 +4,8 @@
 //! that is now the one, now the other. A game that is left before it is
 //! over is kept in a file (`save`), if the shell was told where
 //! (`keep_games_in`): the new game screen lists those, to be played on.
+//! A game the computer plays alone, new or kept, is watched instead
+//! (`simulation`).
 //!
 //! Not a port: the C++ started its demo at once.
 
@@ -15,11 +17,20 @@ use crate::new_game::NewGame;
 use crate::options_window::Options;
 use crate::screen::{MapScreen, Scene};
 use crate::session::Session;
+use crate::setup::Controller;
+use crate::simulation::Simulation;
 use crate::state::{Hex, UnitId};
 
 enum Now {
     NewGame(Box<NewGame>),
     Playing(Box<Session>),
+    Watching(Box<Simulation>),
+}
+
+/// True if nobody plays `game` but the computer: it is watched
+/// (`simulation`), not played.
+pub fn computers_only(game: &crate::game::Game) -> bool {
+    !game.setup().seats.is_empty() && game.setup().seats.iter().all(|s| s.controller != Controller::Person)
 }
 
 pub struct Shell {
@@ -51,6 +62,19 @@ impl Shell {
         let options = session.options();
         let now = Now::Playing(Box::new(session));
         Shell { assets: assets.to_path_buf(), now, options, saves: None, ui_scale: 100, system_dpi: None }
+    }
+
+    /// Begin by watching a game the computer plays alone.
+    pub fn watching(assets: &Path, simulation: Simulation) -> Shell {
+        let now = Now::Watching(Box::new(simulation));
+        Shell {
+            assets: assets.to_path_buf(),
+            now,
+            options: Options::default(),
+            saves: None,
+            ui_scale: 100,
+            system_dpi: None,
+        }
     }
 
     /// The interface's size the screen was built at (`--ui-scale`, the
@@ -106,6 +130,7 @@ impl Shell {
         match &mut self.now {
             Now::NewGame(screen) => screen.set_saves(Some(dir.clone())),
             Now::Playing(session) => keep(session, &dir),
+            Now::Watching(simulation) => simulation.set_saves(Some(dir.clone())),
         }
         self.saves = Some(dir);
     }
@@ -114,7 +139,7 @@ impl Shell {
     pub fn new_game_screen(&mut self) -> Option<&mut NewGame> {
         match &mut self.now {
             Now::NewGame(screen) => Some(screen),
-            Now::Playing(_) => None,
+            _ => None,
         }
     }
 
@@ -122,7 +147,15 @@ impl Shell {
     pub fn session(&mut self) -> Option<&mut Session> {
         match &mut self.now {
             Now::Playing(session) => Some(session),
-            Now::NewGame(_) => None,
+            _ => None,
+        }
+    }
+
+    /// The game the computer plays alone, while it is watched.
+    pub fn simulation(&mut self) -> Option<&mut Simulation> {
+        match &mut self.now {
+            Now::Watching(simulation) => Some(simulation),
+            _ => None,
         }
     }
 
@@ -130,6 +163,7 @@ impl Shell {
         match &self.now {
             Now::NewGame(screen) => screen.as_ref(),
             Now::Playing(session) => session.as_ref(),
+            Now::Watching(simulation) => simulation.as_ref(),
         }
     }
 
@@ -137,6 +171,7 @@ impl Shell {
         match &mut self.now {
             Now::NewGame(screen) => screen.as_mut(),
             Now::Playing(session) => session.as_mut(),
+            Now::Watching(simulation) => simulation.as_mut(),
         }
     }
 
@@ -151,6 +186,17 @@ impl Shell {
         match &mut self.now {
             Now::NewGame(screen) if screen.wants_to_start() => {
                 let game = screen.take_game();
+                // (Nobody plays it but the computer: it is watched.)
+                if computers_only(&game) {
+                    match Simulation::new(&self.assets, viewport, dpi, game) {
+                        Ok(mut simulation) => {
+                            simulation.set_saves(self.saves.clone());
+                            self.now = Now::Watching(Box::new(simulation));
+                        }
+                        Err(e) => crate::platform::complain(&format!("hexlords: the game did not start: {e}")),
+                    }
+                    return;
+                }
                 match Session::with_options(&self.assets, viewport, dpi, game, self.options) {
                     Ok(mut session) => {
                         if let Some(dir) = &self.saves {
@@ -164,14 +210,23 @@ impl Shell {
             // A game in progress, to be played on: as it was left.
             Now::NewGame(screen) => {
                 let Some(path) = screen.take_resume() else { return };
-                let session = crate::save::load_file(&path).and_then(|loaded| {
+                let now = crate::save::load_file(&path).and_then(|loaded| {
+                    // (One the computer plays alone is watched, and goes on
+                    // being kept where it was.)
+                    if computers_only(&loaded.game) {
+                        let mut simulation = Simulation::from_save(&self.assets, viewport, dpi, loaded)?;
+                        simulation.set_saves(self.saves.clone());
+                        simulation.keep_in(path);
+                        return Ok(Now::Watching(Box::new(simulation)));
+                    }
                     let mut session = Session::with_options(&self.assets, viewport, dpi, loaded.game, self.options)?;
                     session.restore(loaded.steps, loaded.seen);
+                    session.restore_history(&loaded.start);
                     session.keep_in(path);
-                    Ok(session)
+                    Ok(Now::Playing(Box::new(session)))
                 });
-                match session {
-                    Ok(session) => self.now = Now::Playing(Box::new(session)),
+                match now {
+                    Ok(now) => self.now = now,
                     Err(why) => screen.resume_failed(why),
                 }
             }
@@ -187,7 +242,18 @@ impl Shell {
                     Err(e) => crate::platform::complain(&format!("hexlords: {e}")),
                 }
             }
-            Now::Playing(_) => {}
+            Now::Watching(simulation) if simulation.wants_new_game() => {
+                // (Kept, if it is, as it is now.)
+                simulation.confirm_quit();
+                match NewGame::new(&self.assets, viewport, dpi, None) {
+                    Ok(mut screen) => {
+                        screen.set_saves(self.saves.clone());
+                        self.now = Now::NewGame(Box::new(screen));
+                    }
+                    Err(e) => crate::platform::complain(&format!("hexlords: {e}")),
+                }
+            }
+            Now::Playing(_) | Now::Watching(_) => {}
         }
     }
 }

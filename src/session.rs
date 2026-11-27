@@ -45,7 +45,7 @@ use crate::rally_window::{self, RallyClick, RallyWindow};
 use crate::render::{
     AssetDirs, BATTLE_BORDER, BATTLE_FLASH, OWN_WAY_BORDER, SELECTED_BORDER, city_icon, coin_icon, unit_icon,
 };
-use crate::replay::{Replay, Step};
+use crate::replay::{Replay, Step, Timeline};
 use crate::screen::{FULLSCREEN_ID, HELP_KEYS_ID, MapScreen, QUIT_ID, Scene, ZOOM_IN_ID, ZOOM_OUT_ID};
 use crate::setup::Controller;
 use crate::showing::{Going, Now, Showing, Shown};
@@ -118,6 +118,12 @@ pub const UNDO_ID: &str = "undo";
 /// The sidebar's Replay button and the slider beside it (`replay::Replay`).
 pub const REPLAY_ID: &str = "replay";
 pub const REPLAY_SLIDER_ID: &str = "replay_slider";
+/// The sidebar's slider over the person's turns so far (`replay::Timeline`),
+/// and the words beside it; the View menu's items a turn back and on.
+pub const HISTORY_SLIDER_ID: &str = "history_slider";
+pub const HISTORY_LABEL_ID: &str = "history_label";
+pub const TURN_BACK_ID: &str = "turn_back";
+pub const TURN_ON_ID: &str = "turn_on";
 pub const NEXT_STACK_ID: &str = "next_stack";
 pub const NEXT_CITY_ID: &str = "next_city";
 /// How long the computer takes over a turn at least, in ms, so that the log
@@ -252,12 +258,15 @@ type RoundTick = (Vec<(Option<usize>, Event)>, Vec<(Side, Sight)>);
 /// The game as it is, put by while the screen shows how it was
 /// (`Session::go_back`): whose record is shown (a person's since their
 /// last turn; `None`: the round that played out, everyone's), how many of
-/// its steps have been done, and whether it is being played on.
+/// its steps have been done, and whether it is being played on. Or, from
+/// the turns' slider (`Session::go_back_to_turn`), the person's turn shown
+/// as it began: its place among their turns.
 struct Past {
     present: Game,
     whose: Option<Side>,
     at: usize,
     playing: bool,
+    turn: Option<usize>,
 }
 
 /// What a screen built again needs of the session before it
@@ -290,6 +299,7 @@ struct Carried {
     looked: Option<[f32; 2]>,
     replays: Vec<(Option<Side>, Replay)>,
     recording: Vec<(Option<Side>, Replay)>,
+    history: Option<Timeline>,
     /// Where the map's middle was.
     middle: Option<[f32; 2]>,
 }
@@ -471,6 +481,10 @@ fn help_section() -> Vec<HelpSection> {
                     "W,  or  Replay",
                     "What happened since your last turn, again (W: stop; its slider: back into it; Esc: now)",
                 ),
+                (
+                    "[  /  ],  or  Turns",
+                    "Back to one of your turns as it began, as you saw it then (its slider; ]: on; Esc: now)",
+                ),
             ],
         ),
     ]
@@ -538,6 +552,9 @@ pub struct Session {
     replay_row: WidgetId,
     replay_button: Line,
     replay_slider: WidgetId,
+    history_row: WidgetId,
+    history_label: Line,
+    history_slider: WidgetId,
     go_to: WidgetId,
     done: WidgetId,
     /// What the next click on the map (or Enter) picks, instead of choosing
@@ -709,6 +726,11 @@ pub struct Session {
     /// Where the replay's slider was put last (anywhere else: the person
     /// moved it).
     slider_at: usize,
+    /// The game from its start (or from where this screen began it),
+    /// marked as each person's turn here began: the turns' slider goes back
+    /// to them. Where that slider was put last, and as how many turns.
+    history: Timeline,
+    history_at: (usize, usize),
 }
 
 /// How long the hex a battle is fought on takes to flash on and off, in ms.
@@ -839,6 +861,9 @@ impl Session {
             replay_row: find(&screen, "replay_row")?,
             replay_button: Line::find(&screen, REPLAY_ID)?,
             replay_slider: find(&screen, REPLAY_SLIDER_ID)?,
+            history_row: find(&screen, "history_row")?,
+            history_label: Line::find(&screen, HISTORY_LABEL_ID)?,
+            history_slider: find(&screen, HISTORY_SLIDER_ID)?,
             go_to: find(&screen, GO_TO_ID)?,
             done: find(&screen, DONE_ID)?,
             picking: None,
@@ -914,6 +939,8 @@ impl Session {
             recording: Vec::new(),
             past: None,
             slider_at: 0,
+            history: Timeline::begin(&screen.game),
+            history_at: (0, 0),
             screen,
         };
         // What happens is kept for the screen to show.
@@ -943,6 +970,23 @@ impl Session {
     /// person here had seen.
     pub fn restore(&mut self, steps: Vec<Step>, seen: Vec<(Side, usize)>) {
         (self.journal, self.seen) = (steps, seen);
+    }
+
+    /// The saved game began as `start` (`save::Loaded`): the turns' slider
+    /// goes back to each of the person's turns since, made again from what
+    /// was done to it (`restore`).
+    pub fn restore_history(&mut self, start: &Game) {
+        self.take_orders();
+        let (mut history, _) = Timeline::rebuild(start, &self.journal, |game, before| {
+            let person = game.controller(game.player()) == Some(&Controller::Person);
+            person && !game.playing_out() && before != Some((game.turn(), game.player()))
+        });
+        if self.persons_turn() {
+            history.mark(&self.screen.game);
+        }
+        self.history = history;
+        self.history_at = (0, 0);
+        self.refresh();
     }
 
     /// The file the game is kept in, if it is.
@@ -1428,8 +1472,10 @@ impl Session {
         if person {
             self.last_person = Some(side);
             // What happened since their last turn is theirs to look at
-            // again (turns).
+            // again (turns); and this turn, as it begins, is one to go
+            // back to.
             self.keep_replay(Some(side));
+            self.history.mark(&self.screen.game);
         }
         // The panels are about the hex the cursor is on.
         self.shown = self.screen.game.map.cursor;
@@ -1516,6 +1562,7 @@ impl Session {
             looked: self.looked.take(),
             replays: std::mem::take(&mut self.replays),
             recording: std::mem::take(&mut self.recording),
+            history: Some(self.history.clone()),
             middle: Some(self.screen.view.middle()),
         };
         SessionParts { game, journal, seen, kept: self.save_to.take(), options: self.options, carried }
@@ -1536,6 +1583,9 @@ impl Session {
         self.round_before = carried.round_before;
         self.looked = carried.looked;
         (self.replays, self.recording) = (carried.replays, carried.recording);
+        if let Some(history) = carried.history {
+            self.history = history;
+        }
         // Built, it covered the turn for the person it is (it did not know
         // they were here): theirs again, and the map where it was.
         let side = self.screen.game.player();
@@ -1691,6 +1741,12 @@ impl Session {
         let slider_h = ui.preferred_size_free(self.replay_slider).pref.h;
         let slider_w = (side_w - button_w - 3 * spacing).max(4 * spacing);
         ui.set_layout_params(self.replay_slider, Some(LayoutParams::fixed(slider_w, slider_h)));
+        ui.set_layout_params(self.history_row, Some(narrow));
+        // (As wide as the replay's button, so that the two line up.)
+        let label_w = ui.preferred_size_free(self.history_label.widget).pref.w.max(button_w);
+        ui.set_layout_params(self.history_label.widget, Some(LayoutParams::fixed(label_w, slider_h.max(0))));
+        let slider_w = (side_w - label_w - 3 * spacing).max(4 * spacing);
+        ui.set_layout_params(self.history_slider, Some(LayoutParams::fixed(slider_w, slider_h)));
 
         // The panel is as tall as its lines and its slots (an empty slot keeps
         // its room), and the map has the rest.
@@ -1772,7 +1828,9 @@ impl Session {
                 replay.push(step.clone());
             }
         }
-        // All of it, from the game's start: what a saved game is made of.
+        // All of it, from the game's start: what a saved game is made of
+        // (and the turns' slider goes back through).
+        self.history.push(steps.iter().cloned());
         self.journal.extend(steps);
     }
 
@@ -1793,6 +1851,8 @@ impl Session {
     /// in the past, what is being shown.
     fn replay(&self) -> Option<&(Option<Side>, Replay)> {
         let whose = match &self.past {
+            // (A turn shown as it began is no replay's.)
+            Some(past) if past.turn.is_some() => return None,
             Some(past) => past.whose,
             None if self.screen.game.rounds() => None,
             None => Some(self.viewer()),
@@ -1860,7 +1920,7 @@ impl Session {
             }
             None => {
                 let present = std::mem::replace(&mut self.screen.game, state);
-                self.past = Some(Box::new(Past { present, whose, at, playing: false }));
+                self.past = Some(Box::new(Past { present, whose, at, playing: false, turn: None }));
             }
         }
         self.another_state();
@@ -1923,6 +1983,13 @@ impl Session {
     /// What the line under the stack says in the past: where in what
     /// happened the screen is, and how to get back.
     fn past_line(&self) -> String {
+        if self.past.as_ref().is_some_and(|past| past.turn.is_some()) {
+            return format!(
+                "Your turn of round {} as it began, as you saw it: look, but give no orders. [ ]: a turn back, on; \
+                 Esc: back to now.",
+                self.screen.game.turn()
+            );
+        }
         let (at, steps) = self.replay_at().unwrap_or((0, 0));
         let round = self.past.as_ref().is_some_and(|past| past.whose.is_none());
         let what = if round { "The round as it went" } else { "The others' turns as they went" };
@@ -1960,6 +2027,92 @@ impl Session {
             w.set_limits(cx, 0.0, steps as f64);
             w.set_value_f(cx, at as f64);
         });
+    }
+
+    /// The marks of the turns' slider: those of the person at the screen's
+    /// turns, the first first.
+    fn turn_marks(&self) -> Vec<usize> {
+        let side = self.viewer();
+        self.history.marks().iter().enumerate().filter(|(_, m)| m.side == side).map(|(i, _)| i).collect()
+    }
+
+    /// True if the person at the screen may go back to one of their turns:
+    /// on their turn with nothing in the way (or there already).
+    fn can_look_back(&self) -> bool {
+        let there = self.past.as_ref().is_some_and(|past| past.turn.is_some());
+        there || (self.past.is_none() && self.can_act() && !self.between && !self.turn_marks().is_empty())
+    }
+
+    /// Where among their turns the screen is (as many as there are: now),
+    /// and how many there are; `None` if the person cannot go back.
+    pub fn turn_at(&self) -> Option<(usize, usize)> {
+        if !self.can_look_back() {
+            return None;
+        }
+        let marks = self.turn_marks().len();
+        Some((self.past.as_ref().and_then(|past| past.turn).unwrap_or(marks), marks))
+    }
+
+    /// Go back to the person's `i`th turn (from 0) as it began, as they saw
+    /// it then (fog of war and all); past the last, back to now. The game as
+    /// it is is put by; in the past everything can be looked at, and
+    /// nothing ordered.
+    pub fn go_back_to_turn(&mut self, i: usize) {
+        if !self.can_look_back() {
+            return;
+        }
+        let marks = self.turn_marks();
+        let Some(mark) = marks.get(i).copied() else {
+            self.back_to_now();
+            return;
+        };
+        let Some(mut state) = self.history.state(mark) else { return };
+        state.map.cursor = self.screen.game.map.cursor;
+        match &mut self.past {
+            Some(past) => {
+                (past.turn, past.playing) = (Some(i), false);
+                self.screen.game = state;
+            }
+            None => {
+                let present = std::mem::replace(&mut self.screen.game, state);
+                self.past = Some(Box::new(Past { present, whose: None, at: 0, playing: false, turn: Some(i) }));
+            }
+        }
+        self.another_state();
+    }
+
+    /// A turn back or on (`[` and `]`) from the one shown (from now).
+    pub fn step_turns(&mut self, by: i32) {
+        let Some((at, marks)) = self.turn_at() else { return };
+        self.go_back_to_turn((at as i32 + by).clamp(0, marks as i32) as usize);
+    }
+
+    /// The turns' row in the sidebar: there while the person can go back;
+    /// its words say where the screen is, and its slider is there (moved by
+    /// the person: the screen goes there).
+    fn refresh_history(&mut self) {
+        let shown = self.turn_at().filter(|_| self.cover.is_none());
+        let visibility = if shown.is_some() { Visibility::Visible } else { Visibility::Gone };
+        set_visibility(&mut self.screen, self.history_row, visibility);
+        let Some((at, marks)) = shown else { return };
+        let label = if at < marks { format!("Turn {}", self.screen.game.turn()) } else { "Turns".to_string() };
+        self.history_label.set(&mut self.screen, &label);
+        let slider = self.history_slider;
+        let value = self.screen.ui.value(slider).as_float().round().max(0.0) as usize;
+        let limits = self.screen.ui.with_widget::<Slider, _>(slider, |w, _| w.limits());
+        let moved = value != self.history_at.0 && limits.is_some_and(|(_, max)| max as usize == self.history_at.1);
+        if moved {
+            self.history_at.0 = value.min(marks);
+            self.go_back_to_turn(value);
+            return;
+        }
+        if self.history_at != (at, marks) || limits.is_some_and(|(_, max)| max as usize != marks) {
+            self.history_at = (at, marks);
+            self.screen.ui.with_widget::<Slider, _>(slider, |w, cx| {
+                w.set_limits(cx, 0.0, marks as f64);
+                w.set_value_f(cx, at as f64);
+            });
+        }
     }
 
     /// As `see`, with what happened (`Game::take_happened`) already taken.
@@ -2481,6 +2634,7 @@ impl Session {
         // the past).
         self.screen.ui.set_disabled(self.end_turn.widget, !theirs && self.past.is_none());
         self.refresh_replay();
+        self.refresh_history();
         // The treasury of the person at the screen (none on a map without
         // sides): "34", "+40", "-32"; and its cities of all the map's,
         // "9/24" (the owner's word, 2026-11-24: "my city count/total cities
@@ -5108,6 +5262,8 @@ impl Session {
                 .item(LOG_ID, "Log", "L", true)
                 .item(ORDERS_SHOWN_ID, orders_shown, "V", people && self.screen.game.rounds())
                 .item(REPLAY_ID, "Replay what happened", "W", self.can_replay())
+                .item(TURN_BACK_ID, "Back a turn, as you saw it", "[", self.turn_at().is_some_and(|(at, _)| at > 0))
+                .item(TURN_ON_ID, "On a turn", "]", self.turn_at().is_some_and(|(at, n)| at < n))
                 .separator()
                 .item(CAPITAL_ID, "Your capital", "H", people)
                 .item(ZOOM_IN_ID, "Zoom in", "=", true)
@@ -5391,6 +5547,8 @@ impl Session {
                 RootCommand::Click(id) if id == TbId::new(TASKS_ID) => self.next_needing(false),
                 RootCommand::Click(id) if id == TbId::new(ORDERS_SHOWN_ID) => self.toggle_orders_shown(),
                 RootCommand::Click(id) if id == TbId::new(REPLAY_ID) => self.play_replay(),
+                RootCommand::Click(id) if id == TbId::new(TURN_BACK_ID) => self.step_turns(-1),
+                RootCommand::Click(id) if id == TbId::new(TURN_ON_ID) => self.step_turns(1),
                 RootCommand::Click(id) if id == TbId::new(OPTIONS_ID) => self.toggle_options(),
                 RootCommand::Click(id) if id == TbId::new(RALLY_POINTS_ID) => self.toggle_rally_window(),
                 RootCommand::Click(id) if id == TbId::new(rally_window::RALLY_CLOSE_ID) => {
@@ -5494,6 +5652,8 @@ impl Session {
                         'u' | 'U' => self.toggle_maraud(),
                         'v' | 'V' => self.toggle_orders_shown(),
                         'w' | 'W' => self.play_replay(),
+                        '[' => self.step_turns(-1),
+                        ']' => self.step_turns(1),
                         '0'..='9' => self.go_to_rally_point(ch as usize - '0' as usize),
                         _ => {}
                     }

@@ -34,6 +34,14 @@ pub fn play(game: &mut Game, rounds: u32, log: &mut dyn FnMut(&Game, &str)) -> R
     }
     let mut agents = Agents::for_game(game)?;
     while game.winner().is_none() && game.turn() <= rounds && !game.order().is_empty() {
+        // (While what is done is kept, `Game::record`, a round that is to
+        // play out is played here, a beat at a time.)
+        if game.playing_out() {
+            for event in game.play_out() {
+                log(game, &event_line(game, &event));
+            }
+            continue;
+        }
         let report = agents::play_computers(game, &mut agents);
         for event in &report.events {
             log(game, &event_line(game, event));

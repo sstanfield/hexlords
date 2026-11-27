@@ -25,6 +25,12 @@ red wins in round 23.
   green: 0 cities, 0 units
 ```
 
+`--save <file>` writes the game into a saved game's file
+([saves.md](saves.md)): `hexlords --replay <file>` then shows it in a window,
+round by round (which side took which city, when), the slider going back
+and forth. A game `--players` gives every side of to the computer is watched
+that way live too.
+
 `--log` prints everything that happened on the way, a line each (`round 3:
 green's turn`, `red.4.0 moves from (5, 5) to (10, 4) for 12`, `red attacks
 blue at (22, 11), 5 against 2: red loses 1, blue 2; red wins; blue's Captain

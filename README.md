@@ -183,6 +183,7 @@ it was built from. The most used:
 | T (Shift+T: back), or the list in the sidebar | The sidebar lists what needs orders first, in gold (stacks with no orders, cities that build nothing), then your army (garrisons blue-grey, stacks done with for the turn dimmed). A row selects its stack, or opens its city in production; T goes to the next that needs orders |
 | Log, or L | Your log: every battle you fought, attacking or attacked, with who won and who died on each side (Watch plays it again); the cities you took and lost; who is out. The latest round first |
 | Replay, or W | What happened since your last turn, again (in rounds: the round that played out). W again stops it; the slider beside the button goes back to any moment of it, where the map can be looked over but no orders given; Esc, or the turn's button, comes back to now |
+| `[` / `]`, or the Turns slider | Back to one of your turns as it began, as you saw it then (fog of war and all: nothing you did not know), the first back being this turn's beginning; `]` on again. The map, the panels and your treasury are as they were; no orders are given there; Esc, or the turn's button, comes back to now |
 | The End turn button, or Ctrl+T (Cmd+T) | The side's turn is over ("End turn (3)": three stacks or cities still wait for orders, and it asks first). The others play theirs, and the button says whose turn it waits for |
 | Start turn (the same button, when your turn has come), or Ctrl+T | When your turn comes with news for you, your log opens first: this closes it and you play. With no news your turn starts at once |
 | Point at a unit under the map | A box over it says all about the unit: its side, numbers, and what each terrain costs it to enter |
@@ -252,6 +253,23 @@ until the next one says they are there.
 Under the list of maps a line says how big the map shown is and how many
 cities it has (a random map: once it is made).
 
+**Watching the computer play.** A game nobody plays but the computer (every
+seat Computer on the new game screen, or `--players` giving it every side)
+is a simulation to watch: it plays as fast as it can, nothing shown moving,
+and the map is yours to look over. The sidebar says where the screen is
+("Live: round 34", or "In the past: round 12" while the game goes on), each
+side's cities, units, gold, taxes (+) and upkeep (-), or the round it went
+out in, and which cities changed hands, the last first ("20: Eskerfall,
+green to red"; a click goes to the city). The slider goes back to the
+beginning of any round so far (`[` and `]` a round, `{` and `}` ten), Live
+(L) comes back; Pause (Space or P) stops the game, Go on lets it go. Once it
+is over it says who won, and stays, the slider still working. Keep (Ctrl+S)
+writes it into a file where the games are kept, and again as it goes: the
+new game screen lists it to Watch. `--headless --save <file>` writes one
+without a window, and `--replay <file>` opens one (any saved game) here.
+
+![Watching the computer play: round 7 while the game goes on in round 26, each side's numbers then, the cities taken so far](docs/screenshots/simulation.png)
+
 **Games in progress.** A game that is not over is kept by itself, in a file:
 when it starts, each time a turn passes, when it is left for a new game and
 when the window closes, in the middle of a turn or of a round if that is
@@ -317,8 +335,8 @@ for gold; a city that is taken loses a level.
 hexlords [--map <file.map or map directory>] [--players <side>=<who>,...] [--mode turns|rounds]
         [--order fixed|drawn] [--seed <n>]
         [--chance <0-10>] [--battles lines|strength] [--wounds] [--blows-back]
-        [--cap <n>] [--gold <n>] [--fog | --total-fog] [--headless [--rounds <n>] [--log]]
-        [--saves <dir>] [--script <steps>]
+        [--cap <n>] [--gold <n>] [--fog | --total-fog] [--headless [--rounds <n>] [--log] [--save <file>]]
+        [--saves <dir>] [--replay <file>] [--script <steps>]
         [--assets <dir>] [--frames <n>] [--screenshot <file.png>] [--ui-scale <percent>]
 hexlords --version
 ```
@@ -360,8 +378,13 @@ with `--map`, and without it are not used.
   never seen is black, and shut to its units, until it has seen it.
 - `--headless`: no window: the computer plays every side of `--map` until one
   side is left or `--rounds` (200) have gone by, and says how it went
-  (`--log`: and all that happened). [docs/agents.md](docs/agents.md) says
-  more, and how a program of one's own plays a side.
+  (`--log`: and all that happened; `--save <file>`: and writes the game into
+  a saved game's file, to watch with `--replay`). [docs/agents.md](docs/agents.md) says
+  more, and how a program of one's own plays a side. In a window, a game
+  `--players` gives every side of to the computer is watched (above), for
+  at most `--rounds` (500).
+- `--replay <file>`: watch a saved game (`--save`'s, Keep's, any), from its
+  start: the slider goes back to any of its rounds.
 - `--saves <dir>`: keep the games in progress in this directory. Without it:
   where the system keeps a program's data (above); a run with `--script`,
   `--screenshot` or `--frames` keeps nothing unless it is told where.
@@ -397,6 +420,9 @@ with `--map`, and without it are not used.
 cargo run -- --map assets/maps/continent --screenshot shot.png --script "enter,minus"   # a unit's range, zoomed out
 cargo run -- --map assets/maps/continent --players green=person    # two people, red and green
 cargo run --release -- --headless --map assets/maps/continent --seed 7   # the computer against itself
+cargo run --release -- --headless --map assets/maps/continent --seed 7 --save sim.save   # ... kept
+cargo run --release -- --replay sim.save                           # ... and watched, round by round
+cargo run --release -- --map assets/maps/continent --players red=steady,green=bold,blue=careful,yellow=steady   # watched live
 ```
 
 ## The map editor
