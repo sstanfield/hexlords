@@ -89,7 +89,8 @@ Each turn, order by order, it:
 
 1. keeps its treasury in hand: what its cities build is what it can keep
    (within its taxes, and a twelfth of its gold a turn besides: the
-   treasury is not a hoard) and pay for, and what is worth most under the
+   treasury is not a hoard) and pay for (with what its other cities' work,
+   done first, will cost then counted as spent), and what is worth most under the
    rules of this game; late
    (with two stacks' worth of soldiers, more than it fields at once), while
    its upkeep binds (it could keep fewer than two more of its strongest), the

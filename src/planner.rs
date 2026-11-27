@@ -1612,8 +1612,20 @@ impl Planner {
         let air = flyers < MAX_STACK && !self.targets_across(game, side, sight).is_empty();
         let style = self.style;
         let choose = |city: &crate::state::City| -> Option<usize> {
+            // (What its other cities' work, done before this would be, will
+            // cost then is promised already: each idle city once counted the
+            // whole treasury as its own, and their units waited, done, for
+            // the gold.)
+            let promised = |turns: u32| -> i64 {
+                own()
+                    .filter_map(|c| c.production().map(|p| (p, p.time.saturating_sub(c.progress))))
+                    .filter(|(_, left)| *left <= turns)
+                    .map(|(p, _)| i64::from(p.cost))
+                    .sum()
+            };
             let affordable = |p: &UnitProd| {
-                i64::from(p.upkeep) <= spare && gold + net * i64::from(p.time.max(1)) >= i64::from(p.cost)
+                let turns = p.time.max(1);
+                i64::from(p.upkeep) <= spare && gold - promised(turns) + net * i64::from(turns) >= i64::from(p.cost)
             };
             let score = |p: &UnitProd| production_score(p, game, &style) * if air && flies(p) { AIR_NEED } else { 1.0 };
             // Late, nothing it would send home for the best its cities build:

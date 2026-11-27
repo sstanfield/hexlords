@@ -619,3 +619,31 @@ fn in_rounds_two_ships_on_one_hex_each_sail_with_their_own() {
         }
     }
 }
+
+#[test]
+fn two_idle_cities_do_not_both_count_the_same_gold() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Two cities that build only knights (12 gold, two turns), with 12
+        // gold in the treasury and 2 a turn coming: one starts knights; the
+        // other would wait for the same gold when done.
+        let mut rows = vec!["g".repeat(30); 30];
+        for (r, c) in [(5, 5), (5, 9), (25, 25)] {
+            rows[r].replace_range(c..c + 1, "c");
+        }
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit knights\nname Knights\nstrength 7\nmoves 12\nprice 12\nupkeep 1\nenter grass 2, city 1\n\
+                     unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n";
+        let cities = "city 5 5\nname Redhold\nside red\nincome 1\nproduce knights 2\ngarrison levy\n\
+                      city 5 9\nname Lowtown\nside red\nincome 1\nproduce knights 2\ngarrison levy\n\
+                      city 25 25\nname Bluemoor\nside blue\ngarrison levy\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = Setup::solo(&game.map, None, "passive");
+        setup.set_players("red=steady,blue=passive").unwrap();
+        (setup.mode, setup.gold) = (mode, 12);
+        let mut game = game.with_setup(setup);
+        agents::play_turn(&mut game, &mut Planner::new(STEADY));
+        let building = game.map.cities().iter().filter(|c| c.side == Side::Red && c.building.is_some()).count();
+        assert_eq!(building, 1, "{mode:?}: one city starts knights, not both");
+    }
+}

@@ -207,7 +207,10 @@ fn the_text_protocol_sets_a_queue() {
     ];
     for (line, order) in orders {
         assert_eq!(parse_order(&game, line), Ok(Some(order.clone())), "{line}");
-        assert_eq!(order_line(&game, &order), line, "and back");
+        // (Written back, it reads as the same order: an item that stays may
+        // say so, `@stay`, or not.)
+        let written = order_line(&game, &order);
+        assert_eq!(parse_order(&game, &written), Ok(Some(order.clone())), "and back: {written}");
     }
     assert!(parse_order(&game, "queue 5 5 soldiers").is_err());
 }

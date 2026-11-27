@@ -9,8 +9,8 @@ use crate::agents::{self, Agents};
 use crate::game::Game;
 use crate::orders::{Event, Order};
 use crate::setup::Controller;
+use crate::state::Side;
 use crate::state::scenario::side_name;
-use crate::state::{QueueEnd, Sends, Side};
 
 /// How a game without a window ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -143,86 +143,8 @@ fn names(units: &[crate::state::UnitId]) -> String {
 }
 
 /// The order an agent gave, in its text form (for logs and tests).
-/// A route's stops in the protocol's words: rows and columns in pairs, the
-/// last where it ends.
-fn stops(via: &[crate::state::Hex], to: crate::state::Hex) -> String {
-    via.iter().chain([&to]).map(|h| format!("{} {}", h.row, h.col)).collect::<Vec<_>>().join(" ")
-}
-
 pub fn order_line(game: &Game, order: &Order) -> String {
-    match order {
-        Order::Move { units, to } => format!("move {} {} {}", names(units), to.row, to.col),
-        Order::Toward { units, to } => format!("toward {} {} {}", names(units), to.row, to.col),
-        Order::Onward { units, to } => format!("onward {} {} {}", names(units), to.row, to.col),
-        Order::Build { city, what } => {
-            let at = game.map.cities().get(*city).map_or((0, 0), |c| (c.pos.row, c.pos.col));
-            let what = what.map_or("none".to_string(), |i| i.to_string());
-            format!("build {} {} {what}", at.0, at.1)
-        }
-        Order::Undo => "undo".to_string(),
-        Order::GoTo { units, to, via } => format!("goto {} {}", names(units), stops(via, *to)),
-        Order::Done { units } => format!("done {}", names(units)),
-        Order::Defend { units, on: true } => format!("defend {}", names(units)),
-        Order::Defend { units, on: false } => format!("undefend {}", names(units)),
-        Order::Bless { units } => format!("bless {}", names(units)),
-        Order::Disband { units } => format!("disband {}", names(units)),
-        Order::Walls { city } => {
-            let at = game.map.cities().get(*city).map_or((0, 0), |c| (c.pos.row, c.pos.col));
-            format!("walls {} {}", at.0, at.1)
-        }
-        Order::Rally { city, to } => {
-            let at = game.map.cities().get(*city).map_or((0, 0), |c| (c.pos.row, c.pos.col));
-            let to = match to {
-                Sends::Stay => "none".to_string(),
-                Sends::Defend => "defend".to_string(),
-                Sends::Route(route) => {
-                    route.iter().map(|h| format!("{} {}", h.row, h.col)).collect::<Vec<_>>().join(" ")
-                }
-                Sends::Point { n, bless: false } => format!("point {n}"),
-                Sends::Point { n, bless: true } => format!("point {n} bless"),
-            };
-            format!("rally {} {} {to}", at.0, at.1)
-        }
-        Order::Queue { city, items, end } => {
-            let at = game.map.cities().get(*city).map_or((0, 0), |c| (c.pos.row, c.pos.col));
-            if items.is_empty() {
-                return format!("queue {} {} none", at.0, at.1);
-            }
-            let mut words = vec![format!("queue {} {}", at.0, at.1)];
-            for item in items {
-                let to = match &item.sends {
-                    Sends::Stay => String::new(),
-                    Sends::Defend => "@defend".to_string(),
-                    Sends::Point { n, bless: false } => format!("@point{n}"),
-                    Sends::Point { n, bless: true } => format!("@point{n}+bless"),
-                    Sends::Route(route) => {
-                        format!(
-                            "@{}",
-                            route.iter().map(|h| format!("{}.{}", h.row, h.col)).collect::<Vec<_>>().join(",")
-                        )
-                    }
-                };
-                words.push(format!("{}x{}{to}", item.what, item.count));
-            }
-            match end {
-                QueueEnd::Stop => {}
-                QueueEnd::Repeat { from, times: None } => words.push(format!("repeat {from}")),
-                QueueEnd::Repeat { from, times: Some(t) } => words.push(format!("repeat {from} {t}")),
-            }
-            words.join(" ")
-        }
-        Order::RallyPoint { n, point: None } => format!("point {n} none"),
-        Order::RallyPoint { n, point: Some(p) } => {
-            format!("point {n} {} {}{}", p.at.row, p.at.col, if p.defend { " defend" } else { "" })
-        }
-        Order::EndTurn => "end".to_string(),
-        Order::Patrol { units, waypoints, attack } => {
-            let places: Vec<String> = waypoints.iter().map(|h| format!("{} {}", h.row, h.col)).collect();
-            let attack = attack.map_or(String::new(), |odds| format!(" attack {odds}"));
-            format!("patrol {} {}{attack}", names(units), places.join(" "))
-        }
-        Order::Maraud { units, on: true } => format!("maraud {}", names(units)),
-        Order::Maraud { units, on: false } => format!("unmaraud {}", names(units)),
-        Order::Roam { units, to } => format!("roam {} {} {}", names(units), to.row, to.col),
-    }
+    // (One writer of orders: `agents::order_text`, which a program reads
+    // back; this once kept its own, and wrote an empty unit list as nothing.)
+    crate::agents::order_text(game, order)
 }
