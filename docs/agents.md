@@ -251,7 +251,15 @@ Each turn, order by order, it:
      turn). What it is doing a ship's hex says (riders aboard, at sea or
      in port), so a reload loses only how long it has loaded;
    - a ship of another side with riders, a turn from the water beside one
-     of its cities, is a threat to it as much as the riders are worth.
+     of its cities, is a threat to it as much as the riders are worth;
+   - and it fights at sea (`src/planner/navy.rs`): its warships (sea units
+     that carry fewer than two) attack another side's units on the water
+     they can reach at the odds it attacks at, the hex most worth sinking
+     first (riders count); else go with the nearest of its ships at sea
+     with riders, an escort; else keep its home waters, by its nearest
+     port. A side with ships that carry, or that has seen another side's
+     ships, builds warships, one for every two of its ferries (at least
+     one, at most four). (They went with the ferries and fought nobody.)
 
    On a map with nothing across, it plays as it did (the same game, seed
    for seed: the continent's, checked in turns and rounds).

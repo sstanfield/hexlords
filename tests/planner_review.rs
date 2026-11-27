@@ -669,3 +669,74 @@ fn a_commander_stays_out_of_an_attack_its_soldiers_win_without_it() {
         assert!(attacked, "{mode:?}: the militia go for it");
     }
 }
+
+/// A strait: red's Redport in the west, blue's Bluemoor in the east, the
+/// sea between; red's warship by Redport. With `prey`, a blue transport
+/// with two soldiers aboard in the middle of the strait.
+fn strait(mode: Mode, prey: bool) -> Game {
+    let mut rows = vec![format!("{}{}{}", "g".repeat(8), "w".repeat(12), "g".repeat(10)); 30];
+    rows[15].replace_range(7..8, "c");
+    rows[15].replace_range(25..26, "c");
+    let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+    let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 6\nupkeep 1\nenter grass 2, city 1\n\
+                 unit transport\nname Transport\nstrength 1\nmoves 16\nprice 8\nupkeep 1\ntravels sea\ncarries 4\n\
+                 enter water 2, city 2\n\
+                 unit warship\nname Warship\nstrength 6\nmoves 18\nprice 14\nupkeep 1\ntravels sea\ncarries 1\n\
+                 enter water 2, city 2\n";
+    let cities = "city 15 7\nname Redport\nside red\nincome 40\nproduce warship 2\nproduce transport 2\ngarrison soldiers 2\n\
+                  city 15 25\nname Bluemoor\nside blue\nwalls 5\ngarrison soldiers 8\n";
+    let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    let mut setup = Setup::solo(&game.map, None, "passive");
+    setup.set_players("red=steady,blue=passive").unwrap();
+    (setup.mode, setup.gold) = (mode, 100);
+    let mut game = game.with_setup(setup);
+    place(&mut game, Side::Red, "warship", Hex::new(15, 8), 1);
+    if prey {
+        place(&mut game, Side::Blue, "transport", Hex::new(15, 13), 1);
+        place(&mut game, Side::Blue, "soldiers", Hex::new(15, 13), 2);
+    }
+    game
+}
+
+#[test]
+fn a_warship_goes_for_a_loaded_transport_it_can_reach() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        let mut game = strait(mode, true);
+        let warship = game.map.units_at(Hex::new(15, 8))[0];
+        let rep = agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        let attacked = match mode {
+            Mode::Turns => rep
+                .events
+                .iter()
+                .any(|e| matches!(e, hexlords::orders::Event::Battle { at, .. } if *at == Hex::new(15, 13))),
+            Mode::Rounds => {
+                game.map.units().get(warship).and_then(|u| u.route.last().copied()) == Some(Hex::new(15, 13))
+            }
+        };
+        assert!(attacked, "{mode:?}: the warship goes for the transport");
+    }
+}
+
+#[test]
+fn a_side_with_a_ferry_builds_a_warship() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Red has a transport, and its warship is gone: Redport builds one.
+        let mut game = strait(mode, false);
+        let warship = game.map.units_at(Hex::new(15, 8))[0];
+        game.map.kill_unit(warship);
+        place(&mut game, Side::Red, "transport", Hex::new(15, 8), 1);
+        let mut p = Planner::new(Style { opening: 0, ..STEADY });
+        for _ in 0..10 {
+            let view = game.view_for(Side::Red);
+            let o = hexlords::agents::Agent::next_order(&mut p, &view, Side::Red);
+            println!("ORDER {o:?} -> {:?}", game.apply(o.clone()).map(|_| ()));
+            if o == hexlords::orders::Order::EndTurn {
+                break;
+            }
+        }
+        let port = game.map.city_at(Hex::new(15, 7)).unwrap();
+        let building = port.production().map(|p| p.basename.clone());
+        assert_eq!(building.as_deref(), Some("warship"), "{mode:?}");
+    }
+}

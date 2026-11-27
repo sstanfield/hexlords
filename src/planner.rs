@@ -37,6 +37,7 @@ use crate::state::{
 };
 
 mod memo;
+mod navy;
 mod overseas;
 mod rounds;
 mod wary;
@@ -764,6 +765,10 @@ impl Planner {
         // Its ships, and those aboard them, first (`overseas`): the other
         // orders leave them be.
         if let Some(order) = self.ferry(game, (side, &sight), &staying) {
+            return order;
+        }
+        // Its warships (`navy`).
+        if let Some(order) = self.navy(game, (side, &sight)) {
             return order;
         }
         // A game of rounds is another game (`rounds`).
@@ -1698,6 +1703,10 @@ impl Planner {
         // all game, and it never crossed).
         if let Some(order) = self.room_for_ship(game, side) {
             return Some(order);
+        }
+        // A warship, where it has ferries or has seen another side's ships.
+        if let Some((city, i)) = self.wants_warship(game, (side, sight), &can) {
+            return Some(Order::Build { city, what: Some(i) });
         }
         match self.wants_ship(game, (side, sight), &can) {
             Some(Ok((city, i))) => return Some(Order::Build { city, what: Some(i) }),

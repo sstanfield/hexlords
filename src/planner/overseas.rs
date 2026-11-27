@@ -466,7 +466,9 @@ impl Planner {
         let ships: Vec<&Unit> = map
             .units()
             .of_side(side)
-            .filter(|u| map.contains(u.pos()) && map.carries(u.id()) > 0 && !self.done.contains(&u.id()))
+            // (Ships that carry an army: the warships are `navy`'s.)
+            .filter(|u| map.contains(u.pos()) && !super::navy::warship(game, u.id()) && map.carries(u.id()) > 0)
+            .filter(|u| !self.done.contains(&u.id()))
             .collect();
         if ships.is_empty() {
             return None;
@@ -1068,8 +1070,13 @@ impl Planner {
     pub(super) fn ship_surplus(&mut self, game: &Game, (side, sight): (Side, &Sight)) -> Option<CityId> {
         let map = &game.map;
         let units = map.units();
+        // (A ferry: a warship is `navy`'s, and was stopped as soon as it
+        // was begun, round after round.)
         let sea = |p: &crate::state::UnitProd| {
-            units.kind_named(&p.basename).and_then(|k| units.kind(k)).is_some_and(|k| k.travel == Travel::Sea)
+            units
+                .kind_named(&p.basename)
+                .and_then(|k| units.kind(k))
+                .is_some_and(|k| k.travel == Travel::Sea && k.carries > 1)
         };
         let building: Vec<&City> =
             map.cities().iter().filter(|c| c.side == side && c.production().is_some_and(sea)).collect();
@@ -1196,6 +1203,17 @@ fn sea_joins(map: &Map, port: Hex, shore: &dyn Fn(Hex) -> bool) -> bool {
         }
     }
     false
+}
+
+/// [`sail`], for the warships (`navy`).
+pub(super) fn sail_to(
+    game: &Game,
+    (side, sight): (Side, &Sight),
+    ship: &Unit,
+    riders: &[UnitId],
+    to: Hex,
+) -> Option<Order> {
+    sail(game, (side, sight), ship, riders, to)
 }
 
 /// The ship's step this turn toward `to` (open water, or a port), with
