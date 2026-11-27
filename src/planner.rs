@@ -298,6 +298,11 @@ const WALLS_GOAL: u32 = 3;
 /// How much further (in hexes) a city another of its stacks goes for may
 /// be than its own choice, for a stack to go there instead.
 const SHARED_GOAL: u32 = 6;
+/// A threatened city is sent help only if all it could send makes up this
+/// share of what it lacks at the least (`rescue`).
+const FUTILE: f64 = 0.5;
+/// With this many cities or fewer, a side holds them all to the end.
+const LAST_CITIES: usize = 4;
 /// Under fog of war, how near another side's city one of its own is a
 /// border city (`Style::border`): about a turn's march on roads.
 const FRONTIER: u32 = 15;
@@ -1151,6 +1156,20 @@ impl Planner {
                 .filter(|u| u.pos() != *city && !map.is_commander(u.id()))
                 .filter_map(|u| arrive(u, *city).map(|at| (at, *u)))
                 .collect();
+            // (Not into a city it could not hold with all it could send: a
+            // fat stack would only kill them there, one stack after another.
+            // Its garrison and walls make it bleed; the rest stay to fight
+            // another day.)
+            let mut best: Vec<f64> =
+                able.iter().map(|(_, u)| worth(u.fighting_power() + walls_bonus(walls), game)).collect();
+            best.sort_by(|a, b| b.total_cmp(a));
+            let could: f64 = best.iter().take(room).sum();
+            // (Its capital, and its last few cities, it holds to the end.)
+            let held = map.cities().iter().filter(|c| c.side == side).count();
+            let home = map.city_at(*city).is_some_and(|c| Some(c.id) == capital(game, side)) || held <= LAST_CITIES;
+            if *missing > 0.0 && could < *missing * FUTILE && !home {
+                continue;
+            }
             able.sort_by_key(|(at, u)| (*at, std::cmp::Reverse(u.fighting_power()), u.id().index));
             let mut coming = Vec::new();
             let mut sent = 0.0;

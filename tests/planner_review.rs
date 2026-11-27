@@ -22,7 +22,8 @@ fn field(red: &str, mode: Mode) -> Game {
     let terrain = format!("30\n30\n{}\n", rows.join("\n"));
     let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n\
                  unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n\
-                 unit captain\nname Captain\nstrength 2\nmoves 20\ncommander 1\nenter grass 2, city 1\n";
+                 unit captain\nname Captain\nstrength 2\nmoves 20\ncommander 1\nenter grass 2, city 1\n\
+                 unit giants\nname Giants\nstrength 9\nmoves 10\nenter grass 2, city 1\n";
     let cities = format!(
         "city 5 5\nname Redhold\nside red\nincome 30\nproduce militia 1\n{red}\
          city 25 25\nname Bluemoor\nside blue\ngarrison levy\n"
@@ -327,5 +328,47 @@ fn under_fog_a_city_near_the_enemy_keeps_four() {
         } else {
             assert!(home < 4, "{mode:?}: without fog it sees what comes: its usual two ({home})");
         }
+    }
+}
+
+#[test]
+fn a_city_it_could_not_hold_is_not_fed_its_army_one_stack_at_a_time() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Red holds six cities; Eastwick, not its capital, a levy, with
+        // eight blue giants five hexes off; three red militia near, who
+        // could not hold it with all of them.
+        let mut rows = vec!["g".repeat(30); 30];
+        let at = [(5, 5), (5, 15), (25, 5), (25, 9), (20, 5), (15, 2)];
+        for (r, c) in at {
+            rows[r].replace_range(c..c + 1, "c");
+        }
+        rows[28].replace_range(28..29, "c");
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n\
+                     unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n\
+                     unit giants\nname Giants\nstrength 9\nmoves 10\nenter grass 2, city 1\n";
+        let mut cities = String::new();
+        for (i, (r, c)) in at.iter().enumerate() {
+            cities.push_str(&format!("city {r} {c}\nname Red{i}\nside red\nincome 10\ngarrison levy\n"));
+        }
+        cities.push_str("city 28 28\nname Bluemoor\nside blue\ngarrison levy\n");
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(&cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = Setup::solo(&game.map, None, "steady");
+        setup.set_players("red=steady,blue=passive").unwrap();
+        setup.mode = mode;
+        let mut game = game.with_setup(setup);
+        let eastwick = Hex::new(5, 15);
+        place(&mut game, Side::Blue, "giants", Hex::new(5, 20), 8);
+        place(&mut game, Side::Red, "militia", Hex::new(8, 14), 3);
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        let militia = game.map.units().kind_named("militia");
+        let sent = game
+            .map
+            .units()
+            .of_side(Side::Red)
+            .filter(|u| u.kind == militia && u.route.last().copied().unwrap_or(u.pos()) == eastwick)
+            .count();
+        assert_eq!(sent, 0, "{mode:?}: the militia stay out of it");
     }
 }

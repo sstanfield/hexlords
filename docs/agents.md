@@ -113,7 +113,11 @@ Each turn, order by order, it:
    or of another side's stack it saw, keeps four at the least, its style's
    `border`: it cannot see a threat coming, and one unit fell to any
    stack), and free units that can get in come, the first
-   there first, as many as it lacks (and has room for) and no more (in
+   there first, as many as it lacks (and has room for) and no more, and
+   none to a city all it could send would not make up half of what it
+   lacks (a fat stack would only kill them there, one stack after
+   another: its garrison and walls make it bleed), but for its capital
+   and its last four cities, which it holds to the end (in
    rounds, those sent before in the round count as there: every order once
    sent it more, and they came in one after the other to a city the enemy
    was in first); its capital keeps one more;
