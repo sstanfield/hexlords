@@ -117,7 +117,9 @@ cities' work weighs). Each turn, order by order, it:
    raises the defenders' levels), and takes on stacks in the field near its
    cities and units; a threatened city it holds with too few (but someone),
    behind walls under 3, raises them a level a turn when its treasury has twice the
-   price;
+   price; and, its treasury ten times the price, the walls of the
+   city most in danger that it holds, before it is short (gold it has no
+   use for in units: ondaril's sides sat on thousands);
 4. gathers the rest around its commander (where it stood at the turn's
    start; a commander left alone in the field where another side's stack
    could come and beat it goes to the nearest of its cities instead: it

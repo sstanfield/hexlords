@@ -236,6 +236,9 @@ const MAX_DISBANDS: usize = 4;
 /// level at a time, up to this (where they make its defenders 2 stronger,
 /// `walls_bonus`), if its treasury has twice the price.
 const WALLS_GOAL: u32 = 3;
+/// With this many times a wall's price in its treasury, it raises the walls
+/// of a city in danger before it is short of defenders.
+const RICH_WALLS: u32 = 10;
 
 /// How much a unit is worth in battle under the rules in effect, against
 /// one of strength 1: in lines a unit fights its duels alone, and its odds go
@@ -961,6 +964,25 @@ impl Planner {
                         return Err(Order::Walls { city: city.id });
                     }
                 }
+            }
+        }
+        // Rich (a treasury of `RICH_WALLS` times the price), it raises the
+        // walls of the city most in danger that it holds, before it has to:
+        // gold it cannot spend on units is worth walls (ondaril's sides sat
+        // on thousands, and lost cities behind walls of 1).
+        let rich = |price: u32| game.gold(side) >= RICH_WALLS * price;
+        let mut endangered: Vec<(CityId, f64)> = threats
+            .iter()
+            .filter(|(id, danger)| {
+                *danger > 0.0
+                    && map.cities().get(*id).is_some_and(|c| c.walls < WALLS_GOAL && !map.units_at(c.pos).is_empty())
+            })
+            .map(|(id, danger)| (*id, *danger))
+            .collect();
+        endangered.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.0.cmp(&b.0.0)));
+        if let Some((city, _)) = endangered.first() {
+            if game.walls_price(side, *city).is_ok_and(rich) {
+                return Err(Order::Walls { city: *city });
             }
         }
         let capital = capital(game, side);

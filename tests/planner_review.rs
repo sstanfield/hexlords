@@ -141,3 +141,20 @@ fn a_commander_left_alone_where_it_would_be_beaten_goes_home() {
         assert_eq!(goes, Some(redhold), "{mode:?}: the captain goes home, not waits for its army there");
     }
 }
+
+#[test]
+fn a_rich_side_raises_the_walls_of_a_city_in_danger() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Redhold held by four militia, three blue militia near: no need,
+        // but gold it has no other use for.
+        let mut game = field("garrison militia 4\n", mode);
+        place(&mut game, Side::Blue, "militia", Hex::new(5, 10), 3);
+        let mut setup = game.setup().clone();
+        setup.gold = 3000;
+        let mut game = game.with_setup(setup);
+        let before = game.map.city_at(Hex::new(5, 5)).unwrap().walls;
+        agents::play_turn(&mut game, &mut Planner::new(STEADY));
+        let after = game.map.city_at(Hex::new(5, 5)).unwrap().walls;
+        assert_eq!(after, before + 1, "{mode:?}: the walls go up a level");
+    }
+}
