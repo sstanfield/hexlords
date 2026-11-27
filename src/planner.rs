@@ -1858,8 +1858,16 @@ impl Planner {
         among: &dyn Fn(&crate::state::City) -> bool,
     ) -> Option<Hex> {
         let map = &game.map;
-        let mut scored: Vec<(i64, usize, Hex)> = Vec::new();
+        // Each city's worth and the trouble of the fight, and at the least
+        // what the way there costs (so many hexes, the cheapest step each):
+        // the most its score can be. The way itself is searched for as far
+        // as it must be (`Ways`), the most promising first, and no further
+        // once no other could do better.
         let room = |hex: Hex| map.has_room(hex, lead.id());
+        let (mut ways, cheapest) = game.known_ways(lead, sight)?;
+        let step = map.units().move_cost(lead.move_cost).map_or(2, |c| u32::from(c.grass.max(1)));
+        let score = |value: i64, fight: i64, cost: u32| value * 100 / (10 + i64::from(cost / step) + fight.max(0));
+        let mut bounds: Vec<(i64, usize, Hex, i64, i64)> = Vec::new();
         let known =
             |c: &&crate::state::City| c.side != side && sight.knows(c.pos) && !self.is_blocked(c.pos, game) && among(c);
         for (i, city) in map.cities().iter().filter(known).enumerate() {
@@ -1875,20 +1883,34 @@ impl Planner {
             // went past a city beside it to one as good far off.)
             let fight =
                 3 * (defenders + walls) - 2 * size as i64 + if self.style.name == BOLD.name { -walls * 2 } else { 0 };
-            let trouble = i64::from(here.distance(city.pos)) + fight.max(0);
-            scored.push((value * 100 / (10 + trouble), i, city.pos));
+            // (The way there as it walks it, roads, hills and the long way
+            // round a mountain range, in hexes of open ground: by the crow,
+            // a barrier between it and a city made it no further, and it
+            // went the long way round for it.)
+            let least = here.distance(city.pos) * cheapest;
+            bounds.push((score(value, fight, least), i, city.pos, value, fight));
         }
-        // The best it has a way to (of two as good, the first): the best
-        // first, so that one search is most often all it takes (each is a
-        // search of the whole map).
-        scored.sort_by_key(|(score, i, _)| (std::cmp::Reverse(*score), *i));
-        // (Those it has no way to at all, known in one search: the cities
-        // across the water were a whole-map search each, every order.)
-        // (Searched only as far as it must: the best is most often near.)
-        let reach = std::cell::RefCell::new(game.known_reacher(lead, sight));
-        let way = |h: Hex| reach.borrow_mut().as_mut().is_some_and(|r| r.has(h));
-        let best =
-            scored.iter().find(|(_, _, to)| way(*to) && game.known_step_toward(lead, *to, &room, sight).is_some());
+        bounds.sort_by_key(|(bound, i, ..)| (std::cmp::Reverse(*bound), *i));
+        // The best it has a way to (of two as good, the first), checked in
+        // turn: a city is scored when no other could still beat its score.
+        let mut scored: std::collections::BinaryHeap<(i64, std::cmp::Reverse<usize>, (u16, u16))> =
+            std::collections::BinaryHeap::new();
+        let mut next = bounds.into_iter().peekable();
+        let best = loop {
+            let ready = scored.peek().is_some_and(|(s, ..)| next.peek().is_none_or(|(bound, ..)| s >= bound));
+            if ready {
+                let Some((s, i, (row, col))) = scored.pop() else { break None };
+                let to = Hex::new(row, col);
+                if game.known_step_toward(lead, to, &room, sight).is_some() {
+                    break Some((s, i, to));
+                }
+                continue;
+            }
+            let Some((_, i, at, value, fight)) = next.next() else { break None };
+            if let Some(cost) = ways.cost(at) {
+                scored.push((score(value, fight, cost), std::cmp::Reverse(i), (at.row, at.col)));
+            }
+        };
         if best.is_none() {
             // No way to any city it knows of: another side's stack stands in
             // the only way (on a bridge, in a pass), and a way never goes
@@ -1904,9 +1926,11 @@ impl Planner {
                 .collect();
             stacks.sort_by_key(|h| (h.distance(here), h.row, h.col));
             stacks.dedup();
-            return stacks.into_iter().find(|h| way(*h) && game.known_step_toward(lead, *h, &room, sight).is_some());
+            return stacks
+                .into_iter()
+                .find(|h| ways.cost(*h).is_some() && game.known_step_toward(lead, *h, &room, sight).is_some());
         }
-        best.map(|(_, _, h)| *h)
+        best.map(|(_, _, h)| h)
     }
 }
 

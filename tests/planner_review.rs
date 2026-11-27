@@ -867,3 +867,40 @@ fn in_the_opening_the_whole_army_marches_and_the_capital_builds_its_garrison() {
         assert!(held >= 3, "{mode:?}: Redhold holds a garrison it built ({held})");
     }
 }
+
+#[test]
+fn a_city_behind_a_mountain_wall_is_as_far_as_the_way_round() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // A wall of mountains east of red's stack, open only at the top:
+        // Eastford, seven hexes off by the crow, is thirty round the wall;
+        // Southford, thirteen off, is thirteen straight down. It goes for
+        // Southford (by the crow it went for Eastford, the long way round).
+        let mut rows = vec!["g".repeat(30); 30];
+        for row in rows.iter_mut().skip(2) {
+            row.replace_range(8..9, "m");
+        }
+        for (r, c) in [(15, 10), (28, 3), (2, 26), (15, 1)] {
+            rows[r].replace_range(c..c + 1, "c");
+        }
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n\
+                     unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n";
+        let cities = "city 15 1\nname Redhold\nside red\nincome 10\ngarrison levy\n\
+                      city 15 10\nname Eastford\nincome 10\ngarrison levy\n\
+                      city 28 3\nname Southford\nincome 10\ngarrison levy\n\
+                      city 2 26\nname Bluemoor\nside blue\nwalls 5\ngarrison levy 8\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = Setup::solo(&game.map, None, "passive");
+        setup.set_players("red=steady,blue=passive").unwrap();
+        setup.mode = mode;
+        let mut game = game.with_setup(setup);
+        let camp = Hex::new(15, 3);
+        place(&mut game, Side::Red, "militia", camp, 4);
+        let first = game.map.units_at(camp)[0];
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        let unit = game.map.units().get(first).unwrap();
+        let goes = if mode == Mode::Rounds { unit.route.last().copied().unwrap_or(unit.pos()) } else { unit.pos() };
+        assert!(goes.row > camp.row, "{mode:?}: south, for Southford, not north round the wall: to {goes}");
+    }
+}

@@ -3442,11 +3442,26 @@ impl Game {
         crate::state::movement::reach_by(&self.map, unit, (&pass, &steps))
     }
 
-    /// [`Game::known_reach`] searched as it is asked (`Reach::has`).
-    pub fn known_reacher<'a>(&'a self, unit: &'a Unit, sight: &'a Sight) -> Option<crate::state::movement::Reach<'a>> {
+    /// The costs of `unit`'s ways as its side knows the map, however far,
+    /// searched as they are asked (`Ways::cost`); and the cheapest step it
+    /// makes (for a bound on what a way can cost: so many hexes, at the
+    /// least so much each).
+    pub fn known_ways<'a>(
+        &'a self,
+        unit: &'a Unit,
+        sight: &'a Sight,
+    ) -> Option<(crate::state::movement::Ways<'a>, u32)> {
         let costs = self.map.units().move_cost(unit.move_cost)?;
+        let all = [costs.grass, costs.forest, costs.swamp, costs.desert, costs.hill, costs.mountain, costs.water];
+        let cheapest = all
+            .into_iter()
+            .chain([costs.shore, costs.city, costs.road, costs.bridge, costs.city.max(1)])
+            .filter(|c| *c > 0)
+            .min()
+            .map_or(1, u32::from)
+            .min(u32::from(ATTACK_COST));
         let (pass, steps) = self.ground(unit, costs, sight);
-        Some(crate::state::movement::Reach::new(&self.map, unit.pos(), Box::new(pass), Box::new(steps)))
+        Some((crate::state::movement::Ways::new(&self.map, unit.pos(), Box::new(pass), Box::new(steps)), cheapest))
     }
 
     /// [`Game::known_step_toward`] at the prices of `table`.

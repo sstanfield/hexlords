@@ -254,58 +254,80 @@ pub fn reach_by(map: &Map, unit: &Unit, (open, steps): (&dyn Fn(Hex) -> Passage,
     seen
 }
 
-/// [`reach_by`] as it goes: it searches only as far as it must to say if
-/// a hex is in the reach (all of it, for one that is not), and keeps what it
-/// found for the next. The same answers.
-pub struct Reach<'a> {
+/// [`reach_with`] with no limit, as it goes: it searches only as far as it
+/// must to give the cost of the way to a hex (the whole of the reach, for
+/// one it has no way to), and keeps what it found for the next. The same
+/// costs.
+pub struct Ways<'a> {
     map: &'a Map,
     open: Box<dyn Fn(Hex) -> Passage + 'a>,
     steps: Box<dyn Fn(Hex, Hex) -> Option<u16> + 'a>,
     origin: Hex,
-    seen: Vec<bool>,
-    todo: Vec<Hex>,
+    best: Vec<Option<u32>>,
+    done: Vec<bool>,
+    queue: BinaryHeap<Reverse<(u32, Hex)>>,
 }
 
-impl<'a> Reach<'a> {
+impl<'a> Ways<'a> {
     pub fn new(
         map: &'a Map,
         origin: Hex,
         open: Box<dyn Fn(Hex) -> Passage + 'a>,
         steps: Box<dyn Fn(Hex, Hex) -> Option<u16> + 'a>,
-    ) -> Reach<'a> {
-        let mut seen = vec![false; usize::from(map.rows()) * usize::from(map.cols())];
-        let mut todo = Vec::new();
+    ) -> Ways<'a> {
+        let size = usize::from(map.rows()) * usize::from(map.cols());
+        let mut ways = Ways {
+            map,
+            open,
+            steps,
+            origin,
+            best: vec![None; size],
+            done: vec![false; size],
+            queue: BinaryHeap::new(),
+        };
         if map.contains(origin) {
-            seen[usize::from(origin.row) * usize::from(map.cols()) + usize::from(origin.col)] = true;
-            todo.push(origin);
+            let i = ways.index(origin);
+            ways.best[i] = Some(0);
+            ways.queue.push(Reverse((0, origin)));
         }
-        Reach { map, open, steps, origin, seen, todo }
+        ways
     }
 
     fn index(&self, h: Hex) -> usize {
         usize::from(h.row) * usize::from(self.map.cols()) + usize::from(h.col)
     }
 
-    /// True if `target` is in the reach.
-    pub fn has(&mut self, target: Hex) -> bool {
-        if !self.map.contains(target) {
-            return false;
+    /// What the way to `target` costs, if there is one (none to where it
+    /// stands).
+    pub fn cost(&mut self, target: Hex) -> Option<u32> {
+        if !self.map.contains(target) || target == self.origin {
+            return None;
         }
-        while !self.seen[self.index(target)] {
-            let Some(hex) = self.todo.pop() else { return false };
+        let t = self.index(target);
+        while !self.done[t] {
+            let Some(Reverse((spent, hex))) = self.queue.pop() else { break };
+            let i = self.index(hex);
+            if self.done[i] || self.best[i] != Some(spent) {
+                continue;
+            }
+            self.done[i] = true;
             if hex != self.origin && (self.open)(hex) == Passage::Stop {
                 continue;
             }
             for next in self.map.neighbours(hex) {
-                let i = self.index(next);
-                if self.seen[i] || (self.open)(next) == Passage::Blocked || (self.steps)(hex, next).is_none() {
+                if (self.open)(next) == Passage::Blocked {
                     continue;
                 }
-                self.seen[i] = true;
-                self.todo.push(next);
+                let Some(step) = (self.steps)(hex, next) else { continue };
+                let total = spent + u32::from(step);
+                let n = self.index(next);
+                if self.best[n].is_none_or(|old| total < old) {
+                    self.best[n] = Some(total);
+                    self.queue.push(Reverse((total, next)));
+                }
             }
         }
-        true
+        if self.done[t] { self.best[t] } else { None }
     }
 }
 

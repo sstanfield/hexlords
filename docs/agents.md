@@ -160,8 +160,10 @@ Each turn, order by order, it:
    likely to take as it is, it goes for), stops at temples on the way that
    have a blessing for half of the stack or more (free of others, with
    room) and seeks it there, and sends each army toward the city most
-   worth the trouble (its taxes against the way there and what defends
-   it), a step at a time as far as it knows the way (never into a stack it
+   worth the trouble (its taxes against the way there, as it walks it,
+   roads and hills and the long way round a mountain range, and what
+   defends it: by the crow, a barrier between it and a city made it no
+   further, and armies went the long way round for it), a step at a time as far as it knows the way (never into a stack it
    has not chosen to attack); and **masses** (the owner, 2026-11-27:
    "powerful stacks is a key part of the game"): a stack that is not full
    joins a bigger one of its side it can get to this turn, all of it or
