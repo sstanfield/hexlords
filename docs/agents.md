@@ -176,7 +176,9 @@ Each turn, order by order, it:
    2026-11-25: "other maps (including random) will require the AI to
    handle sea and air attacks"). Its walkers' land is in pieces (the hexes
    one of its kinds that walk can go between); its main piece is the one
-   with most of its cities, and a city on another is *across*. Its own
+   with most of its cities (and stays its main piece until another has two
+   more: on even islands one city changing hands made its home armies ones
+   across, and back the next round), and a city on another is *across*. Its own
    land comes first: a city across counts only when it is as near one of
    its cities as the nearest to take on its own land is, with six hexes
    for the crossing (an island's side once sent its flyers and ships to
@@ -231,7 +233,8 @@ Each turn, order by order, it:
      or where they stand, until the next waves make them more; they
      strike only at good odds. A city it took across that holds fewer than
      five, by the shore, is where its ships go first: they sail into it,
-     and those aboard are its garrison. Those it sends to a ship are its
+     and those aboard are its garrison. Two ships on one hex each take their own riders, as many as each
+     carries. Those it sends to a ship are its
      ship's (counted against its room on their way, so that each ship gets
      its share). The empty ship goes back to its port for more; with
      riders at sea, it goes on even when a raid on its own land gives it

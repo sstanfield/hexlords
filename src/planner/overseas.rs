@@ -60,6 +60,9 @@ const COMMANDER_ABOARD: usize = 4;
 /// be for an empty ship to go there to load (`stage`): about a turn's
 /// sailing.
 const STAGE_SLACK: u32 = 8;
+/// How many cities more another piece of land must hold for its main piece
+/// to change (`across`).
+const HOME_MARGIN: usize = 2;
 /// How many soldiers a stack ashore across the water waits to be before it
 /// goes on by itself (`Planner::hold_across`): a shipload.
 const GATHER: usize = 6;
@@ -219,7 +222,20 @@ impl Planner {
         } else {
             own.iter().for_each(|h| add(lands.of(*h)));
         }
-        let main = count.iter().max_by_key(|(p, n)| (*n, std::cmp::Reverse(*p))).map_or(0, |(p, _)| *p);
+        let most = count.iter().max_by_key(|(p, n)| (*n, std::cmp::Reverse(*p))).map_or(0, |(p, _)| *p);
+        // (The one it had stays its main piece until another has
+        // `HOME_MARGIN` cities more: two islands that a city changing hands
+        // made even turned its home armies into ones across, which held,
+        // and sent its loading ships home empty; and back the next round.)
+        let was = match &self.lands {
+            Some((_, known, _, main)) if *known == key => Some(*main),
+            _ => None,
+        };
+        let cities_on = |piece: u32| count.iter().find(|(p, _)| *p == piece).map_or(0, |(_, n)| *n);
+        let main = match was {
+            Some(old) if cities_on(old) > 0 && cities_on(most) < cities_on(old) + HOME_MARGIN => old,
+            _ => most,
+        };
         self.lands = Some((now, key, lands.clone(), main));
         Across { lands, main }
     }
@@ -468,14 +484,21 @@ impl Planner {
             let here = ship.pos();
             self.done.push(ship.id());
             let at_sea = map.city_at(here).is_none();
-            let aboard: Vec<UnitId> = map
+            // (Not those another ship on its hex has taken: each its own,
+            // as many as it carries, and a commander.)
+            let mut aboard: Vec<UnitId> = map
                 .units_at(here)
                 .iter()
                 .copied()
-                .filter(|id| *id != ship.id() && map.travel(*id) == Travel::Land)
+                .filter(|id| *id != ship.id() && map.travel(*id) == Travel::Land && !self.done.contains(id))
                 .filter(|id| at_sea || !staying.contains(id))
                 .collect();
             if at_sea {
+                let carries = map.carries(ship.id()) as usize;
+                let soldiers: Vec<UnitId> =
+                    aboard.iter().copied().filter(|id| !map.is_commander(*id)).take(carries).collect();
+                let leader = aboard.iter().copied().find(|id| map.is_commander(*id));
+                aboard = soldiers.into_iter().chain(leader).collect();
                 self.done.extend(aboard.iter().copied());
             }
             // In a port of its across (a city it took there): those aboard
@@ -1226,5 +1249,50 @@ mod tests {
         let more: Vec<UnitId> = (0..4).map(|_| put(&mut game, "soldiers")).collect();
         let staying: Vec<UnitId> = garrison.iter().chain(&more).copied().collect();
         assert_eq!(room_to_load(&game.map, &at(&game), &staying), 0, "a full hex: no room");
+    }
+
+    /// Two islands, red's cities even on them: one city more on the other
+    /// does not make it red's home (its main piece); two more do. (Even
+    /// islands, a city changing hands turned its home armies into ones
+    /// across, and back the next round.)
+    #[test]
+    fn its_home_island_changes_only_when_another_clearly_outgrows_it() {
+        let mut rows = vec![format!("{}{}{}", "g".repeat(9), "w".repeat(3), "g".repeat(9)); 21];
+        let at = [(2, 2), (8, 2), (14, 2), (2, 18), (8, 18), (14, 18), (18, 14), (18, 16)];
+        for (r, c) in at {
+            rows[r].replace_range(c..c + 1, "c");
+        }
+        let terrain = format!("21\n21\n{}\n", rows.join("\n"));
+        let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nenter grass 2, city 1\n";
+        let mut cities = String::new();
+        for (i, (r, c)) in at.iter().enumerate() {
+            let side = if i < 6 { "side red\n" } else { "" };
+            cities.push_str(&format!("city {r} {c}\nname C{i}\n{side}produce soldiers 1\n"));
+        }
+        cities.push_str("city 20 8\nname Bluemoor\nside blue\n");
+        let mut rows2 = rows.clone();
+        rows2[20].replace_range(8..9, "c");
+        let terrain = terrain.replace(&rows[20], &rows2[20]);
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(&cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = crate::setup::Setup::solo(&game.map, None, "passive");
+        setup.set_players("red=passive,blue=passive").unwrap();
+        let mut game = game.with_setup(setup);
+        let mut planner = Planner::new(crate::planner::STEADY);
+        let home = |planner: &mut Planner, game: &Game| {
+            let across = planner.across(game, Side::Red, &game.sight(Side::Red));
+            across.piece(Hex::new(2, 2)) == across.main()
+        };
+        assert!(home(&mut planner, &game), "even: the first, the west");
+        let next = |game: &mut Game, city: usize| {
+            let id = game.map.city_at(Hex::new(at[city].0 as u16, at[city].1 as u16)).unwrap().id;
+            game.map.city_mut(id).unwrap().side = Side::Red;
+            game.apply(Order::EndTurn).unwrap();
+            game.apply(Order::EndTurn).unwrap();
+        };
+        next(&mut game, 6);
+        assert!(home(&mut planner, &game), "one city more in the east: the west is home still");
+        next(&mut game, 7);
+        assert!(!home(&mut planner, &game), "two more: the east is home now");
     }
 }

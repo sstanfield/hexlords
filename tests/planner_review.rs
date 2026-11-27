@@ -588,3 +588,34 @@ fn ships_go_for_land_the_sea_joins_not_an_island_in_a_lake() {
         assert!(log.iter().any(|l| l.starts_with(&ship_moves)), "{mode:?}: the ship sails, for Seaholm");
     }
 }
+
+#[test]
+fn in_rounds_two_ships_on_one_hex_each_sail_with_their_own() {
+    // Two transports at sea far from the shore across, six soldiers aboard
+    // them (a hex holds eight, the ships too): each ship sails with its own,
+    // no rider given to both (in rounds nothing moves while orders are
+    // given, and the second ship took the first's riders).
+    let (mut game, _) = landing(Mode::Rounds, false);
+    let (old, sea) = (Hex::new(8, 19), Hex::new(16, 10));
+    let all: Vec<UnitId> = game.map.units_at(old).to_vec();
+    for id in all {
+        game.map.move_unit(id, sea).unwrap();
+    }
+    place(&mut game, Side::Red, "transport", sea, 1);
+    place(&mut game, Side::Red, "soldiers", sea, 4);
+    let mut planner = Planner::new(Style { opening: 0, ..STEADY });
+    let mut given: Vec<UnitId> = Vec::new();
+    for _ in 0..20 {
+        let view = game.view_for(Side::Red);
+        let order = hexlords::agents::Agent::next_order(&mut planner, &view, Side::Red);
+        if let hexlords::orders::Order::Move { units, .. } = &order {
+            for id in units {
+                assert!(!given.contains(id), "{id:?} is given two orders: {order:?}");
+            }
+            given.extend(units.iter().copied());
+        }
+        if order == hexlords::orders::Order::EndTurn || game.apply(order).is_err() {
+            break;
+        }
+    }
+}
