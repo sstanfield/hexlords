@@ -113,9 +113,11 @@ Each turn, order by order, it:
    a whole turn's moves, roads and all) keeps defenders for the threat,
    weighed by worth too (its strongest, the fewest that hold it; a city
    nothing threatens keeps its weakest, and the strong march: a person
-   keeps the levy home; and in the opening, its style's first rounds, it
-   keeps nobody, and the whole starting army takes the field: what the
-   cities build after keeps them, the owner's way; under fog of war a city
+   keeps the levy home; its capital keeps its strongest; and in the
+   opening, its style's first rounds, a city keeps nobody, and the whole
+   starting army takes the field: what the cities build after keeps them,
+   the owner's way; but not its capital, which keeps its garrison (green
+   came for blue's, empty, in round 13, and blue never recovered); under fog of war a city
    within fifteen hexes of another side's city, of one it has never seen,
    or of another side's stack it saw, keeps four at the least, its style's
    `border`: it cannot see a threat coming, and one unit fell to any

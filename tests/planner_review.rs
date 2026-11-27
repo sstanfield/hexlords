@@ -16,9 +16,18 @@ use hexlords::state::{Hex, Side, UnitId};
 /// (25, 25); `red` is the rest of Redhold's record. Red's militia go 10, two
 /// hexes of grass a point each.
 fn field(red: &str, mode: Mode) -> Game {
+    field_with(red, "", mode)
+}
+
+/// [`field`], with `more` cities (records, each on a hex of its own).
+fn field_with(red: &str, more: &str, mode: Mode) -> Game {
     let mut rows = vec!["g".repeat(30); 30];
     rows[5] = format!("{}c{}", "g".repeat(5), "g".repeat(24));
     rows[25] = format!("{}c{}", "g".repeat(25), "g".repeat(4));
+    for line in more.lines().filter(|l| l.starts_with("city ")) {
+        let at: Vec<usize> = line.split_whitespace().skip(1).filter_map(|w| w.parse().ok()).collect();
+        rows[at[0]].replace_range(at[1]..at[1] + 1, "c");
+    }
     let terrain = format!("30\n30\n{}\n", rows.join("\n"));
     let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n\
                  unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n\
@@ -26,7 +35,7 @@ fn field(red: &str, mode: Mode) -> Game {
                  unit giants\nname Giants\nstrength 9\nmoves 10\nenter grass 2, city 1\n";
     let cities = format!(
         "city 5 5\nname Redhold\nside red\nincome 30\nproduce militia 1\n{red}\
-         city 25 25\nname Bluemoor\nside blue\ngarrison levy\n"
+         city 25 25\nname Bluemoor\nside blue\ngarrison levy\n{more}"
     );
     let (map, warnings) = scenario::parse(&terrain, Some(units), Some(&cities)).unwrap();
     let game = Game::from_scenario(Scenario { map, assets: None, warnings });
@@ -255,7 +264,12 @@ fn with_no_threat_the_weakest_keep_the_city_and_the_strong_march() {
     for mode in [Mode::Turns, Mode::Rounds] {
         // Redhold, its capital (two stay), with a levy and four militia;
         // nobody near.
-        let mut game = field("garrison levy\ngarrison militia 4\n", mode);
+        // (Redhold not its capital: Redcap, which builds captains, is.)
+        let mut game = field_with(
+            "garrison levy\ngarrison militia 4\n",
+            "city 25 5\nname Redcap\nside red\nproduce captain 3\ngarrison militia\n",
+            mode,
+        );
         let redhold = Hex::new(5, 5);
         // (Past the opening, when a city keeps its garrison.)
         agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
@@ -281,8 +295,13 @@ fn with_no_threat_the_weakest_keep_the_city_and_the_strong_march() {
 #[test]
 fn in_the_opening_the_starting_army_takes_the_field_whole() {
     for mode in [Mode::Turns, Mode::Rounds] {
-        // Redhold, its capital, with four militia; nobody near.
-        let mut game = field("garrison militia 4\n", mode);
+        // Redhold with four militia (its capital is Redcap, which builds
+        // captains); nobody near.
+        let mut game = field_with(
+            "garrison militia 4\n",
+            "city 25 5\nname Redcap\nside red\nproduce captain 3\ngarrison militia\n",
+            mode,
+        );
         let redhold = Hex::new(5, 5);
         agents::play_turn(&mut game, &mut Planner::new(STEADY));
         let home = game
@@ -512,12 +531,14 @@ fn a_commander_does_not_sail_with_a_landing_of_two() {
         rows[15].replace_range(7..8, "c");
         rows[8].replace_range(20..21, "c");
         rows[15].replace_range(27..28, "c");
+        rows[20].replace_range(3..4, "c");
         let terrain = format!("30\n30\n{}\n", rows.join("\n"));
         let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 6\nupkeep 1\nenter grass 2, city 1\n\
                      unit transport\nname Transport\nstrength 1\nmoves 16\nprice 8\nupkeep 1\ntravels sea\ncarries 4\n\
                      enter water 2, city 2\n\
                      unit captain\nname Captain\nstrength 2\nmoves 12\ncommander 1\nenter grass 2, city 1\n";
         let cities = "city 15 7\nname Redport\nside red\nincome 20\n\
+                      city 20 3\nname Redcap\nside red\nincome 10\nproduce captain 6\ngarrison soldiers 2\n\
                       city 8 20\nname Eastwick\nwalls 2\ngarrison soldiers 2\n\
                       city 15 27\nname Bluemoor\nside blue\nwalls 5\ngarrison soldiers 8\n";
         let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
@@ -752,12 +773,15 @@ fn a_transport_in_its_port_does_not_hold_the_army_standing_there() {
         rows[15].replace_range(9..10, "c");
         rows[15].replace_range(3..4, "c");
         rows[15].replace_range(25..26, "c");
+        rows[25].replace_range(5..6, "c");
         let terrain = format!("30\n30\n{}\n", rows.join("\n"));
         let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 6\nupkeep 1\nenter grass 2, city 1\n\
                      unit transport\nname Transport\nstrength 1\nmoves 16\nprice 8\nupkeep 1\ntravels sea\ncarries 6\n\
-                     enter water 2, city 2\n";
+                     enter water 2, city 2\n\
+                     unit captain\nname Captain\nstrength 2\nmoves 12\ncommander 1\nenter grass 2, city 1\n";
         let cities = "city 15 9\nname Redport\nside red\nincome 20\ngarrison soldiers 4\ngarrison transport\n\
                       city 15 3\nname Westwick\nincome 10\ngarrison soldiers\n\
+                      city 25 5\nname Redcap\nside red\nincome 10\nproduce captain 3\ngarrison soldiers\n\
                       city 15 25\nname Bluemoor\nside blue\nwalls 5\ngarrison soldiers 8\n";
         let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
         let game = Game::from_scenario(Scenario { map, assets: None, warnings });
@@ -816,5 +840,26 @@ fn a_city_far_along_its_own_coast_is_gone_for_by_sea() {
         headless::play(&mut game, 8, &mut |_, line| log.push(line.to_string())).unwrap();
         let carried = log.iter().filter(|l| l.ends_with("for 0")).count();
         assert!(log.iter().any(|l| l.starts_with(&ship_moves)) && carried > 0, "{mode:?}: the ship sails with them");
+    }
+}
+
+#[test]
+fn in_the_opening_its_capital_keeps_its_garrison_and_its_strongest() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Redhold, its capital (it builds a commander), with a levy and four
+        // militia; nobody near: in the opening the others' cities keep
+        // nobody, its capital keeps two, its strongest.
+        let mut game = field("produce captain 3\ngarrison levy\ngarrison militia 4\n", mode);
+        let redhold = Hex::new(5, 5);
+        agents::play_turn(&mut game, &mut Planner::new(STEADY));
+        let home: Vec<&hexlords::state::Unit> = game
+            .map
+            .units()
+            .of_side(Side::Red)
+            .filter(|u| u.route.last().copied().unwrap_or(u.pos()) == redhold)
+            .collect();
+        let militia = game.map.units().kind_named("militia");
+        assert!(home.len() >= 2, "{mode:?}: two stay ({})", home.len());
+        assert!(home.iter().all(|u| u.kind == militia), "{mode:?}: its strongest, not the levy");
     }
 }

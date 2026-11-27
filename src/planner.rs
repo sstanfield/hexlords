@@ -1381,8 +1381,11 @@ impl Planner {
             let guard = daring(&style, game).2;
             let danger =
                 threats.iter().find(|(id, _)| *id == city.id).map_or(0.0, |(_, t)| *t) * f64::from(guard) / 100.0;
-            // (Early, nothing near: nobody, and the army goes out whole.)
-            let opening = danger <= 0.0 && game.turn() <= style.opening;
+            // (Early, nothing near: nobody, and the army goes out whole; but
+            // its capital keeps its garrison: green came for blue's, empty,
+            // in round 13, and blue never recovered.)
+            let is_capital = Some(city.id) == capital;
+            let opening = danger <= 0.0 && game.turn() <= style.opening && !is_capital;
             let keep = if opening { 0 } else { style.keep + usize::from(Some(city.id) == capital) };
             // (Under fog, near another side's city, at least `border`.)
             // (Another side's city as far as it knows, one it has never seen,
@@ -1411,7 +1414,7 @@ impl Planner {
             // siege engine, wanted elsewhere, while there is another.)
             let wanted =
                 |u: &Unit| map.travel(u.id()) != Travel::Land || map.units().kind_of(u).is_some_and(|k| k.siege > 0);
-            if danger > 0.0 {
+            if danger > 0.0 || is_capital {
                 here.sort_by_key(|u| std::cmp::Reverse(u.fighting_power()));
             } else {
                 here.sort_by_key(|u| (wanted(u), u.fighting_power()));
