@@ -302,11 +302,23 @@ impl Planner {
 
     /// How many ships that carry it wants: one, two from `TWO_FERRIES`
     /// cities; with nothing left to take on its own land, one for every
-    /// eight of its cities, up to four (a wave lands where the last did).
+    /// eight of its cities or every twelve soldiers on its land, whichever
+    /// is more, up to `MAX_FERRIES` (a wave lands where the last did).
     pub(super) fn ferries_wanted(&mut self, game: &Game, side: Side, sight: &Sight) -> usize {
-        let own = game.map.cities().iter().filter(|c| c.side == side).count();
+        let map = &game.map;
+        let own = map.cities().iter().filter(|c| c.side == side).count();
         if self.home_left(game, side, sight).is_none() {
-            (own / 8).clamp(1, MAX_FERRIES)
+            // (And one for every twelve soldiers on its land: an island's
+            // side of eight cities had one ship, four aboard, and forty
+            // units at home; its first city across fell forty rounds in.)
+            let across = self.across(game, side, sight);
+            let soldiers = map
+                .units()
+                .of_side(side)
+                .filter(|u| map.contains(u.pos()) && map.travel(u.id()) == Travel::Land && !map.is_commander(u.id()))
+                .filter(|u| across.piece(u.pos()) == across.main())
+                .count();
+            (own / 8).max(soldiers / 12).clamp(1, MAX_FERRIES)
         } else if own >= TWO_FERRIES {
             2
         } else {
@@ -881,6 +893,38 @@ impl Planner {
         self.objective_of(game, (side, sight), (here, lead, size), among)
     }
 
+    /// A city of its whose ship is done and waits for room (the city full):
+    /// the weakest walker there steps out onto a hex beside it that has room
+    /// and nobody else's, or, if none has, goes home for good.
+    pub(super) fn room_for_ship(&self, game: &Game, side: Side) -> Option<Order> {
+        let map = &game.map;
+        let units = map.units();
+        let sea = |p: &crate::state::UnitProd| {
+            units.kind_named(&p.basename).and_then(|k| units.kind(k)).is_some_and(|k| k.travel == Travel::Sea)
+        };
+        let city = map.cities().iter().find(|c| {
+            c.side == side
+                && c.production().is_some_and(sea)
+                && crate::game::CityState::of(c) == crate::game::CityState::Waiting
+                && map.units_at(c.pos).iter().filter(|id| !map.is_commander(**id)).count() >= MAX_STACK
+        })?;
+        let weakest = map
+            .units_at(city.pos)
+            .iter()
+            .filter_map(|id| units.get(*id))
+            .filter(|u| map.travel(u.id()) == Travel::Land && !map.is_commander(u.id()) && u.movement > 0)
+            .min_by_key(|u| (u.power(), u.id().index))?;
+        let out = map
+            .neighbours(city.pos)
+            .filter(|h| !map.open_water(*h) && !hostile(map, side, *h))
+            .filter(|h| map.units_at(*h).iter().all(|id| id.side == side) && map.units_at(*h).len() < MAX_STACK)
+            .find(|h| game.known_range(weakest, &game.sight(side)).cost(*h).is_some());
+        Some(match out {
+            Some(to) => Order::Move { units: vec![weakest.id()], to },
+            None => Order::Disband { units: vec![weakest.id()] },
+        })
+    }
+
     /// A city of its that builds a ship it no longer wants (it has as many
     /// as it wants, or nothing is across), and has not begun the next.
     pub(super) fn ship_surplus(&mut self, game: &Game, (side, sight): (Side, &Sight)) -> Option<CityId> {
@@ -949,8 +993,10 @@ impl Planner {
             // build the one it was building, a thousand times a turn, and
             // the turn ran out before any ship sailed.)
             .filter(|c| c.production().is_none_or(|p| carrier(p) == 0))
-            // (Room on its hex for the ship and a few aboard.)
-            .filter(|c| MAX_STACK.saturating_sub(map.units_at(c.pos).len()) > LEAST_ABOARD)
+            // (Full or not: a ship done in a full port steps out onto the
+            // water beside it, and loads from the shore there. Only ports
+            // with room built them, and an island's ports were all full: it
+            // built none in forty rounds.)
             .filter(|c| sea_joins(map, c.pos, &|h| pieces.contains(&across.piece(h))))
             .collect();
         if ports.is_empty() {

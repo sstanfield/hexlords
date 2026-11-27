@@ -148,13 +148,18 @@ cities' work weighs). Each turn, order by order, it:
      it has fewer than a stack of them;
    - a port of its main piece that the sea joins to the land across builds
      a ship that carries (one; two from twelve cities; with nothing left to
-     take on its own land, one for every eight cities, up to six; in the
-     port nearest to what is across, never one building a ship already),
-     and no more once
+     take on its own land, one for every eight cities or every twelve
+     soldiers on its land, whichever is more, up to six; in the port
+     nearest to what is across, never one building a ship already, full
+     or not), and no more once
      it has them; when it can keep none (its taxes spent on upkeep), or one
      is done and waits for the gold, it stops its other work and builds
      nothing else until it has the ship, and with no work left to stop
-     sends home its weakest walkers, a few a turn, to make room. In port the ship takes on its free walkers of that land
+     sends home its weakest walkers, a few a turn, to make room. A ship
+     being built is never the work it stops when the upkeep is more than
+     the taxes; and one done in a full port, where it would wait for room
+     for ever, is let out: the weakest there steps out beside the city, or
+     goes home. In port the ship takes on its free walkers of that land
      nearest to it (within 15 hexes), and sails when it is full, or after
      three turns with two aboard, to the water beside the city across most
      worth it (soonest there, and nearest to the city): every ship, and the

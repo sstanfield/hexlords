@@ -280,3 +280,67 @@ fn a_port_building_a_ship_is_not_told_again() {
         assert!(given < 200, "{mode:?}: {given} orders in a turn");
     }
 }
+
+/// A ship being built is not stopped when the upkeep is more than the
+/// taxes: the planner stopped its dearest work then, and that was the ship,
+/// which it started again the turn after as wanted, and never got done (an
+/// island's side never crossed in forty rounds).
+#[test]
+fn a_ship_being_built_is_not_stopped_for_the_upkeep() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Red's Redport alone, with two dear ogres (their upkeep twice its
+        // taxes) and a ship on the way; across the water a city of nobody's.
+        let mut rows = vec!["w".repeat(30); 30];
+        for row in rows.iter_mut().take(20).skip(10) {
+            *row = format!("{}{}{}", "g".repeat(8), "w".repeat(12), "g".repeat(10));
+        }
+        rows[15] = format!("{}c{}gc{}", "g".repeat(7), "w".repeat(12), "g".repeat(8));
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit ogres\nname Ogres\nstrength 6\nmoves 12\nprice 6\nupkeep 12\nenter grass 2, city 1\n\
+                     unit transport\nname Transport\nstrength 1\nmoves 16\nprice 4\nupkeep 2\ntravels sea\ncarries 4\n\
+                     enter water 2, city 2\n";
+        let cities = "city 15 7\nname Redport\nside red\nincome 10\nproduce transport 3\ngarrison ogres 2\n\
+                      city 15 21\nname Farhold\nincome 10\ngarrison ogres\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = Setup::solo(&game.map, None, "passive");
+        setup.set_players("red=steady").unwrap();
+        (setup.mode, setup.gold) = (mode, 30);
+        let mut game = game.with_setup(setup);
+        assert!(game.upkeep(Side::Red) > game.income(Side::Red));
+        let port = game.map.city_at(Hex::new(15, 7)).unwrap().id;
+        game.apply(hexlords::orders::Order::Build { city: port, what: Some(0) }).unwrap();
+        let log = play(&mut game, 8);
+        assert!(log.iter().any(|l| l.contains("(Transport)")), "{mode:?}: the ship got done:\n{}", tail(&log));
+    }
+}
+
+/// A ship done in a full port does not wait there for ever: what a city
+/// keeps steps out only when it sends it elsewhere, so the weakest there
+/// steps out to make room (an island's ports were all full).
+#[test]
+fn a_ship_done_in_a_full_port_gets_out() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        let mut rows = vec!["w".repeat(30); 30];
+        for row in rows.iter_mut().take(20).skip(10) {
+            *row = format!("{}{}{}", "g".repeat(8), "w".repeat(12), "g".repeat(10));
+        }
+        rows[15] = format!("{}c{}gc{}", "g".repeat(7), "w".repeat(12), "g".repeat(8));
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit levy\nname Levy\nstrength 1\nmoves 12\nprice 1\nenter grass 2, city 1\n\
+                     unit transport\nname Transport\nstrength 1\nmoves 16\nprice 4\nupkeep 1\ntravels sea\ncarries 4\n\
+                     enter water 2, city 2\n";
+        let cities = "city 15 7\nname Redport\nside red\nincome 20\nproduce transport 1\ngarrison levy 8\n\
+                      city 15 21\nname Farhold\nincome 10\ngarrison levy\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = Setup::solo(&game.map, None, "passive");
+        setup.set_players("red=steady").unwrap();
+        (setup.mode, setup.gold) = (mode, 60);
+        let mut game = game.with_setup(setup);
+        let port = game.map.city_at(Hex::new(15, 7)).unwrap().id;
+        game.apply(hexlords::orders::Order::Build { city: port, what: Some(0) }).unwrap();
+        let log = play(&mut game, 6);
+        assert!(log.iter().any(|l| l.contains("(Transport)")), "{mode:?}: the ship got out:\n{}", tail(&log));
+    }
+}

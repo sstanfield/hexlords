@@ -1056,7 +1056,12 @@ impl Planner {
             }
         }
         if spare < 0 {
-            let dearest = own().filter(|c| c.production().is_some()).max_by_key(|c| c.production().map(|p| p.upkeep));
+            // (Not a ship: it was stopped as the dearest, and started again
+            // as wanted the turn after, and never got done; an island's side
+            // never crossed.)
+            let dearest = own()
+                .filter(|c| c.production().is_some_and(|p| !ship(p)))
+                .max_by_key(|c| c.production().map(|p| p.upkeep));
             if let Some(city) = dearest {
                 return Some(Order::Build { city: city.id, what: None });
             }
@@ -1118,6 +1123,13 @@ impl Planner {
         // more of them than it wants.
         let can =
             |p: &UnitProd| i64::from(p.upkeep) <= spare && gold + net * i64::from(p.time.max(1)) >= i64::from(p.cost);
+        // A ship done in a full port waits for room there for ever (what a
+        // city keeps steps out only when it sends it somewhere): the weakest
+        // there steps out, or goes home (an island's side's ship waited so
+        // all game, and it never crossed).
+        if let Some(order) = self.room_for_ship(game, side) {
+            return Some(order);
+        }
         match self.wants_ship(game, (side, sight), &can) {
             Some(Ok((city, i))) => return Some(Order::Build { city, what: Some(i) }),
             // (No port can keep one, or the one done waits for the gold: it
