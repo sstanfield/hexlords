@@ -647,3 +647,25 @@ fn two_idle_cities_do_not_both_count_the_same_gold() {
         assert_eq!(building, 1, "{mode:?}: one city starts knights, not both");
     }
 }
+
+#[test]
+fn a_commander_stays_out_of_an_attack_its_soldiers_win_without_it() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Four militia and a captain near a lone blue levy: the militia go.
+        let mut game = field("garrison militia\n", mode);
+        let (camp, levy) = (Hex::new(12, 8), Hex::new(12, 11));
+        place(&mut game, Side::Blue, "levy", levy, 1);
+        place(&mut game, Side::Red, "militia", camp, 4);
+        place(&mut game, Side::Red, "captain", camp, 1);
+        let captain = game.map.units_at(camp).iter().copied().find(|id| game.map.is_commander(*id)).unwrap();
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        let unit = game.map.units().get(captain).unwrap();
+        let goes = if mode == Mode::Rounds { unit.route.last().copied().unwrap_or(unit.pos()) } else { unit.pos() };
+        assert_ne!(goes, levy, "{mode:?}: the captain is not risked for a levy");
+        let attacked = game.map.units().of_side(Side::Red).any(|u| {
+            let goes = if mode == Mode::Rounds { u.route.last().copied().unwrap_or(u.pos()) } else { u.pos() };
+            goes == levy
+        });
+        assert!(attacked, "{mode:?}: the militia go for it");
+    }
+}

@@ -194,20 +194,26 @@ fn pause_stops_it_until_it_goes_on() {
 fn once_over_it_says_who_won_and_stays() {
     let mut sim = watch(continent(STEADY));
     to_the_end(&mut sim);
+    // (Whoever wins: the computer's play changes, and with it the game.)
     let winner = sim.live().winner().expect("a winner");
     let round = sim.live().turn();
-    assert_eq!(winner, Side::Red);
-    assert_eq!(sim.game_line(), format!("Over: Red won in round {round}"));
-    assert!(sim.side_lines()[0].contains("the winner"), "{:?}", sim.side_lines());
+    let name = hexlords::state::scenario::side_name(winner);
+    let title = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
+    assert_eq!(sim.game_line(), format!("Over: {title} won in round {round}"));
+    assert!(
+        sim.side_lines().iter().any(|l| l.starts_with(&title) && l.contains("the winner")),
+        "{:?}",
+        sim.side_lines()
+    );
     assert!(disabled(&sim, PAUSE_ID));
-    assert!(sim.event_lines()[0].ends_with("red wins"), "{:?}", sim.event_lines());
+    assert!(sim.event_lines()[0].ends_with(&format!("{name} wins")), "{:?}", sim.event_lines());
     // Frames go by: nothing more happens, and the slider still goes back.
     let steps = sim.timeline().steps().len();
     sim.frame(100);
     assert_eq!(sim.timeline().steps().len(), steps);
     sim.go_to(5);
     assert_eq!((sim.round_shown(), sim.when_line()), (6, "In the past: round 6"));
-    assert_eq!(sim.game_line(), format!("Over: Red won in round {round}"));
+    assert_eq!(sim.game_line(), format!("Over: {title} won in round {round}"));
 }
 
 #[test]
@@ -244,7 +250,7 @@ fn a_game_kept_opens_again_with_all_its_rounds() {
     let again = Simulation::from_save(&assets(), Size::new(1024, 768), 96, loaded).unwrap();
     assert_eq!(again.timeline().marks(), sim.timeline().marks());
     assert_eq!(again.timeline().state(10).unwrap().digest(), sim.timeline().state(10).unwrap().digest());
-    assert!(again.game_line().starts_with("Over: Red won"), "{}", again.game_line());
+    assert_eq!(again.game_line(), sim.game_line());
     // The new game screen lists it to watch, and opens it here.
     let mut shell = Shell::new_game(&assets(), Size::new(1024, 768), 96, None).unwrap();
     shell.keep_games_in(dir.clone());

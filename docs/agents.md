@@ -129,7 +129,10 @@ Each turn, order by order, it:
    sent it more, and they came in one after the other to a city the enemy
    was in first); its capital keeps one more;
 3. strikes where the game's own odds (`Game::battle_forecast`, with the
-   rules in them) are good enough for its style (against walls, a siege
+   rules in them) are good enough for its style (its commander stays out
+   of an attack its soldiers make without it, and goes into one they
+   cannot only at 15 in 100 better: a hero fell taking a village; a
+   siege, to finish a side, goes as it is) (against walls, a siege
    engine leads its stack), waves at a city's walls when half a stack or
    more can follow it (not one more unit), lays siege to the cities of a side it
    outnumbers three times in units and cities (waves at 5 in 100 or better,

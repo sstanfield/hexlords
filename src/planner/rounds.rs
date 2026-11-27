@@ -41,7 +41,7 @@
 //! Not a port: the C++ had no players.
 
 use super::wary::{Foe, room};
-use super::{Planner, Short, advance, daring, strongest_stack};
+use super::{Planner, Short, advance, daring, spare_leader, strongest_stack};
 use crate::game::{Game, ROUND, Sight};
 use crate::orders::Order;
 use crate::state::{Hex, MAX_STACK, MoveRange, Side, TileType, Travel, Unit, UnitId};
@@ -157,10 +157,10 @@ impl Planner {
             // (A stack in the field may have gone: they stand where it was,
             // and not where what else is near would beat them.)
             let enough = enough.filter(|(stack, _)| city.is_some() || self.safe_at(game, foes, stack, *target));
-            if let Some((stack, _)) = enough {
+            if let Some(stack) = enough.and_then(|(stack, _)| spare_leader(game, stack.clone(), *target, need)) {
                 self.done.extend(stack.iter().copied());
                 self.aimed.push(*target);
-                return Order::Move { units: stack.clone(), to: *target };
+                return Order::Move { units: stack, to: *target };
             }
             // A city they could take together, from hexes the game cannot
             // make one stack of this round: they gather on the one of
@@ -197,12 +197,19 @@ impl Planner {
                 let forecast = game.battle_forecast(stack, *target);
                 // (With half a stack or more still to follow.)
                 let more = 2 * able.len().saturating_sub(stack.len()) >= stack.len();
-                if (more && forecast.map_or(100, |f| f.odds) >= wear)
-                    || crate::agents::siege(game, side, *target, forecast)
-                {
+                let odds = forecast.map_or(100, |f| f.odds);
+                let siege = crate::agents::siege(game, side, *target, forecast);
+                if (more && odds >= wear) || siege {
+                    // (A siege, to finish a side it outnumbers, goes as it is.)
+                    let stack = if siege {
+                        Some(stack.clone())
+                    } else {
+                        spare_leader(game, stack.clone(), *target, wear.min(odds))
+                    };
+                    let Some(stack) = stack else { continue };
                     self.done.extend(stack.iter().copied());
                     self.aimed.push(*target);
-                    return Order::Move { units: stack.clone(), to: *target };
+                    return Order::Move { units: stack, to: *target };
                 }
             }
         }

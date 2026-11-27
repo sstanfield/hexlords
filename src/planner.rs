@@ -302,6 +302,9 @@ const WALLS_GOAL: u32 = 3;
 /// How much further (in hexes) a city another of its stacks goes for may
 /// be than its own choice, for a stack to go there instead.
 const SHARED_GOAL: u32 = 6;
+/// How much better (in 100) the odds must be for a commander to go into an
+/// attack its stack could not make without it (`spare_leader`).
+const LEADER_RISK: u32 = 15;
 /// How much stronger a unit is than a full stack's weakest for the two to
 /// change places (`swap_with`).
 const SWAP_GAP: u32 = 2;
@@ -454,6 +457,23 @@ const FLIGHT: f64 = 2.5;
 /// How much more a flyer is worth to build while there is a city across the
 /// water and it has fewer than a stack of them (`overseas`).
 const AIR_NEED: f64 = 2.0;
+/// `stack`, going for `target`, at `need` the odds it attacks at: without
+/// its commander when it is enough without; with it, only at
+/// `LEADER_RISK` in 100 better; else not (`None`). (Black's hero went at a
+/// walled city with two skeletons at the odds the stack needed, and fell;
+/// its side lost its leader for a village.)
+pub(super) fn spare_leader(game: &Game, stack: Vec<UnitId>, target: Hex, need: u32) -> Option<Vec<UnitId>> {
+    let map = &game.map;
+    if !stack.iter().any(|id| map.is_commander(*id)) {
+        return Some(stack);
+    }
+    let odds = |ids: &[UnitId]| game.battle_forecast(ids, target).map_or(100, |f| f.odds);
+    let without: Vec<UnitId> = stack.iter().copied().filter(|id| !map.is_commander(*id)).collect();
+    if !without.is_empty() && odds(&without) >= need {
+        return Some(without);
+    }
+    (odds(&stack) >= (need + LEADER_RISK).min(100)).then_some(stack)
+}
 
 /// Of these units, as many as attack together (a hex's worth: the strongest
 /// [`MAX_STACK`] and a commander), the strongest first; against a city with
@@ -810,7 +830,12 @@ impl Planner {
             // (A wave: at a city's walls, and with half a stack or more
             // still to follow, not one more unit.)
             let waves = map.city_at(*target).is_some() && 2 * more.saturating_sub(able.len()) >= able.len();
-            if odds >= dare || (waves && odds >= wear) || crate::agents::siege(game, side, *target, forecast) {
+            let siege = crate::agents::siege(game, side, *target, forecast);
+            if odds >= dare || (waves && odds >= wear) || siege {
+                // (A siege, to finish a side it outnumbers, goes as it is.)
+                let need = if odds >= dare { dare } else { wear.min(odds) };
+                let able = if siege && odds < dare { Some(able) } else { spare_leader(game, able, *target, need) };
+                let Some(able) = able else { continue };
                 self.done.extend(able.iter().copied());
                 return Order::Move { units: able, to: *target };
             }
