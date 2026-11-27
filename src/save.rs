@@ -75,9 +75,11 @@ impl Summary {
 
 /// A saved game, loaded: the game as it was, what was done to it from its
 /// start (to go on keeping it), and what each person at the screen had seen
-/// of its history (`Session`).
+/// of its history (`Session`); and the game as it began, to look back on
+/// (`replay::Timeline`).
 pub struct Loaded {
     pub game: Game,
+    pub start: Game,
     pub steps: Vec<Step>,
     pub seen: Vec<(Side, usize)>,
 }
@@ -289,6 +291,7 @@ pub fn load(text: &str) -> Result<Loaded, String> {
     // (Kept, as it was when it was played: a round then plays out a beat
     // at a time, each a step of the file's.)
     game.record(true);
+    let start = game.clone();
     let other = "this game was saved under other rules, and cannot be played on";
     let mut steps = Vec::with_capacity(lines.len());
     for (n, line) in lines {
@@ -300,7 +303,7 @@ pub fn load(text: &str) -> Result<Loaded, String> {
     if game.digest() != check {
         return Err(format!("{other} (it came out another way)"));
     }
-    Ok(Loaded { game, steps, seen })
+    Ok(Loaded { game, start, steps, seen })
 }
 
 /// A map's name as part of a file's: its letters and digits, `_` for the
