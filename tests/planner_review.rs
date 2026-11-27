@@ -777,3 +777,44 @@ fn a_transport_in_its_port_does_not_hold_the_army_standing_there() {
         assert!(out >= 3, "{mode:?}: the army goes for Westwick ({out} of 4)");
     }
 }
+
+#[test]
+fn a_city_far_along_its_own_coast_is_gone_for_by_sea() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Red's land is a U: the west edge, the top, the east edge. Its port
+        // at the bottom of the west arm, a transport and six soldiers in it;
+        // nobody's Farcoast at the bottom of the east arm, seventy steps by
+        // land, twenty-two by sea.
+        let mut rows = vec![format!("{}{}{}", "g".repeat(4), "w".repeat(22), "g".repeat(4)); 30];
+        for row in rows.iter_mut().take(3) {
+            *row = "g".repeat(30);
+        }
+        rows[27].replace_range(3..4, "c");
+        rows[27].replace_range(26..27, "c");
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 6\nupkeep 1\nenter grass 2, city 1\n\
+                     unit transport\nname Transport\nstrength 1\nmoves 16\nprice 8\nupkeep 1\ntravels sea\ncarries 6\n\
+                     enter water 2, city 2\n";
+        let cities = "city 27 3\nname Redport\nside red\nincome 20\ngarrison soldiers 6\ngarrison transport\n\
+                      city 27 26\nname Farcoast\nincome 20\ngarrison soldiers\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = Setup::solo(&game.map, None, "passive");
+        setup.set_players("red=steady").unwrap();
+        setup.mode = mode;
+        let mut game = game.with_setup(setup);
+        let port = Hex::new(27, 3);
+        let ship = game
+            .map
+            .units_at(port)
+            .iter()
+            .copied()
+            .find(|id| game.map.travel(*id) == hexlords::state::Travel::Sea)
+            .unwrap();
+        let ship_moves = format!("red.{}.{} moves", ship.index, ship.generation);
+        let mut log = Vec::new();
+        headless::play(&mut game, 8, &mut |_, line| log.push(line.to_string())).unwrap();
+        let carried = log.iter().filter(|l| l.ends_with("for 0")).count();
+        assert!(log.iter().any(|l| l.starts_with(&ship_moves)) && carried > 0, "{mode:?}: the ship sails with them");
+    }
+}

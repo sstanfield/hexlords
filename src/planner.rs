@@ -162,6 +162,9 @@ pub struct Planner {
     /// The cities its stacks went for this turn: another goes for one of
     /// them rather than one of its own not much nearer (`shared_target`).
     goals: Vec<Hex>,
+    /// The cities of its own land its ships go for, the sea way being much
+    /// the shorter (`overseas::coastal`), worked out once a turn.
+    coast: Option<((u32, Side), Vec<CityId>)>,
     /// The second half of a swap between two of its stacks (`swap_with`),
     /// given as its next order.
     swap: Option<Order>,
@@ -220,6 +223,7 @@ impl Planner {
             aimed: Vec::new(),
             goals: Vec::new(),
             swap: None,
+            coast: None,
             threats: None,
             hub: None,
             blocked: Vec::new(),

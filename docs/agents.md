@@ -254,14 +254,26 @@ Each turn, order by order, it:
      in port), so a reload loses only how long it has loaded;
    - a ship of another side with riders, a turn from the water beside one
      of its cities, is a threat to it as much as the riders are worth;
+   - its ships go along its own coast too: a city of its own land, by the
+     shore, fifteen steps or more by land from the nearest of its cities
+     and two thirds of that at the most by sea from one of its ports, is
+     one its ships go for, as for one across, once nothing of its land is
+     within fifteen steps by land or its army there is two stacks or more
+     (the owner, 2026-11-27: "so blue can be a naval power"; first, it
+     shipped its army off while the cities beside it were nobody's, and
+     lost its capital). A ship at sea goes on only for the city it set out
+     for; without it, those aboard land at home (any city across once sent
+     an army to the far end of the map);
    - and it fights at sea (`src/planner/navy.rs`): its warships (sea units
      that carry fewer than two) attack another side's units on the water
      they can reach at the odds it attacks at, the hex most worth sinking
      first (riders count); else go with the nearest of its ships at sea
      with riders, an escort; else keep its home waters, by its nearest
-     port. A side with ships that carry, or that has seen another side's
-     ships, builds warships, one for every two of its ferries (at least
-     one, at most four). (They went with the ferries and fought nobody.)
+     port. A side with a crossing to go with (ferries, and a city they go for),
+     or with another side's ships seen within fifteen hexes of its cities,
+     builds warships, one for every two of its ferries (at least one, at
+     most four), at a port nothing threatens (a transport idle in port had
+     blue build eight a game, each lost in a port that fell). (They went with the ferries and fought nobody.)
 
    On a map with nothing across, it plays as it did (the same game, seed
    for seed: the continent's, checked in turns and rounds).

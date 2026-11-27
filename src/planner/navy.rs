@@ -25,6 +25,9 @@ use crate::state::{CityId, Hex, Side, Travel, Unit, UnitId, UnitProd, hostile};
 const MAX_WARSHIPS: usize = 4;
 /// What a ferry carries at the least (fewer: a warship).
 const FERRY: u32 = 2;
+/// How near one of its cities another side's ship is, at the most, for it
+/// to want warships against it.
+const NEAR_COAST: u32 = 15;
 
 /// True if `unit` is a warship: it goes by sea and carries fewer than a
 /// ferry.
@@ -140,7 +143,7 @@ impl Planner {
     /// `MAX_WARSHIPS`), built or being built; at a port that can build one
     /// and keep it (`can`), and builds no ship now.
     pub(super) fn wants_warship(
-        &self,
+        &mut self,
         game: &Game,
         (side, sight): (Side, &Sight),
         can: &dyn Fn(&UnitProd) -> bool,
@@ -155,10 +158,19 @@ impl Planner {
             .of_side(side)
             .filter(|u| map.contains(u.pos()) && map.travel(u.id()) == Travel::Sea && map.carries(u.id()) >= FERRY)
             .count();
+        // (Another side's ships near its cities; or a crossing of its own to
+        // go with. Not for a transport idle in port: blue built eight a game
+        // for one, and lost each in a port that fell.)
+        let mine: Vec<Hex> = own().map(|c| c.pos).collect();
         let theirs = map.units().iter().any(|u| {
-            u.side() != side && u.side() != Side::Grey && map.travel(u.id()) == Travel::Sea && sight.sees(u.pos())
+            u.side() != side
+                && u.side() != Side::Grey
+                && map.travel(u.id()) == Travel::Sea
+                && sight.sees(u.pos())
+                && mine.iter().any(|h| h.distance(u.pos()) <= NEAR_COAST)
         });
-        if ferries == 0 && !theirs {
+        let crossing = ferries > 0 && !self.targets_across(game, side, sight).is_empty();
+        if !theirs && !crossing {
             return None;
         }
         let have = units.of_side(side).filter(|u| map.contains(u.pos()) && warship(game, u.id())).count()
@@ -167,8 +179,11 @@ impl Planner {
         if have >= wanted {
             return None;
         }
+        // (Not in a port another side could take next turn: the ship goes
+        // down with it.)
         own()
             .filter(|c| c.production().is_none_or(|p| !sea(p)))
+            .filter(|c| super::threat(game, side, c.pos, sight) <= 0.0)
             .find_map(|c| c.units.iter().position(|p| war(p) && can(p)).map(|i| (c.id, i)))
     }
 }

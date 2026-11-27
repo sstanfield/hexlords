@@ -63,6 +63,9 @@ const STAGE_SLACK: u32 = 8;
 /// How many cities more another piece of land must hold for its main piece
 /// to change (`across`).
 const HOME_MARGIN: usize = 2;
+/// How many steps by land a city of its own land is from the nearest of its
+/// cities at the least for its ships to go for it (`coastal`).
+const COAST_LAND: u32 = 15;
 /// How many soldiers a stack ashore across the water waits to be before it
 /// goes on by itself (`Planner::hold_across`): a shipload.
 const GATHER: usize = 6;
@@ -253,13 +256,91 @@ impl Planner {
         let own: Vec<Hex> = map.cities().iter().filter(|c| c.side == side).map(|c| c.pos).collect();
         let near = |h: Hex| own.iter().map(|o| o.distance(h)).min().unwrap_or(0);
         let home = self.home_left(game, side, sight);
+        let coast = self.coastal(game, side, sight);
         let open = |c: &&City| c.side != side && sight.knows(c.pos) && !self.is_blocked(c.pos, game);
         map.cities()
             .iter()
             .filter(open)
-            .filter(|c| across.far(c.pos))
-            .filter(|c| home.is_none_or(|home| near(c.pos) + CROSSING <= home))
+            .filter(|c| {
+                (across.far(c.pos) && home.is_none_or(|home| near(c.pos) + CROSSING <= home)) || coast.contains(&c.id)
+            })
             .collect()
+    }
+
+    /// The cities of its own land, not its own, that its ships go for: by
+    /// the shore, a long way by land (`COAST_LAND` steps or more) from the
+    /// nearest of its cities, and much the shorter way by sea from one of
+    /// its ports (two thirds of it at the most). Its ships carried armies
+    /// only across the water: a side whose land was a long coast walked it,
+    /// its ships idle in port (the owner, 2026-11-27: "so blue can be a naval
+    /// power"). Worked out once a turn.
+    pub(super) fn coastal(&mut self, game: &Game, side: Side, sight: &Sight) -> Vec<CityId> {
+        let now = (game.turn(), side);
+        if let Some((when, cities)) = &self.coast {
+            if *when == now {
+                return cities.clone();
+            }
+        }
+        let across = self.across(game, side, sight);
+        let map = &game.map;
+        let cols = usize::from(map.cols());
+        let size = usize::from(map.rows()) * cols;
+        let index = |h: Hex| usize::from(h.row) * cols + usize::from(h.col);
+        let main = across.main();
+        let own: Vec<Hex> =
+            map.cities().iter().filter(|c| c.side == side && across.piece(c.pos) == main).map(|c| c.pos).collect();
+        let ports: Vec<Hex> = own.iter().copied().filter(|h| map.neighbours(*h).any(|n| map.open_water(n))).collect();
+        let mut found = Vec::new();
+        if !ports.is_empty() {
+            // Steps by land from its cities, and by sea from its ports.
+            let search = |starts: Vec<Hex>, open: &dyn Fn(Hex) -> bool| {
+                let mut steps: Vec<u32> = vec![u32::MAX; size];
+                let mut todo = std::collections::VecDeque::new();
+                for h in starts {
+                    steps[index(h)] = 0;
+                    todo.push_back(h);
+                }
+                while let Some(h) = todo.pop_front() {
+                    let next = steps[index(h)] + 1;
+                    for n in map.neighbours(h) {
+                        if steps[index(n)] == u32::MAX && open(n) {
+                            steps[index(n)] = next;
+                            todo.push_back(n);
+                        }
+                    }
+                }
+                steps
+            };
+            let land = search(own.clone(), &|h| across.piece(h) == main);
+            let water: Vec<Hex> =
+                ports.iter().flat_map(|p| map.neighbours(*p)).filter(|h| map.open_water(*h)).collect();
+            let sea = search(water, &|h| map.open_water(h));
+            // (What is near by land first: a side that shipped its army off
+            // to a far coast while the cities beside it were nobody's lost
+            // its capital.)
+            let open = |c: &&City| c.side != side && across.piece(c.pos) == main && sight.knows(c.pos);
+            let nearest = map.cities().iter().filter(open).map(|c| land[index(c.pos)]).min().unwrap_or(u32::MAX);
+            // (Or an army big enough for both: two stacks' worth on its land.)
+            let soldiers = map
+                .units()
+                .of_side(side)
+                .filter(|u| map.contains(u.pos()) && across.piece(u.pos()) == main && !map.is_commander(u.id()))
+                .filter(|u| map.travel(u.id()) == Travel::Land)
+                .count();
+            let free_to = nearest >= COAST_LAND || soldiers >= 2 * crate::state::MAX_STACK;
+            for city in map.cities().iter().filter(|c| free_to && open(c)) {
+                if self.is_blocked(city.pos, game) {
+                    continue;
+                }
+                let by_land = land[index(city.pos)];
+                let by_sea = map.neighbours(city.pos).map(|h| sea[index(h)]).min().unwrap_or(u32::MAX);
+                if by_land != u32::MAX && by_land >= COAST_LAND && by_sea != u32::MAX && by_sea * 3 <= by_land * 2 {
+                    found.push(city.id);
+                }
+            }
+        }
+        self.coast = Some((now, found.clone()));
+        found
     }
 
     /// True if there is any city across it knows of that is not its own,
@@ -268,6 +349,7 @@ impl Planner {
     pub(super) fn anything_across(&mut self, game: &Game, side: Side, sight: &Sight) -> bool {
         let across = self.across(game, side, sight);
         game.map.cities().iter().any(|c| c.side != side && sight.knows(c.pos) && across.far(c.pos))
+            || !self.coastal(game, side, sight).is_empty()
     }
 
     /// How near to one of its cities the nearest city to take on its main
@@ -523,13 +605,20 @@ impl Planner {
                     .filter(|c| c.side != side && sight.knows(c.pos) && across.far(c.pos))
                     .map(|c| c.id)
                     .collect();
-                let going: Vec<CityId> = match self.beachhead.or(went_for).filter(|b| any.contains(b)) {
-                    Some(b) => vec![b],
-                    None => any,
-                };
+                // (The city it set out for, only: when that was a coast of its
+                // own land, now taken or near by land again, any city across
+                // sent its army to the far end of the map while its own land
+                // fell. Without one, they land at home.)
+                let going: Vec<CityId> = self.beachhead.or(went_for).filter(|b| any.contains(b)).into_iter().collect();
                 let riders: Vec<UnitId> = aboard.iter().copied().take(map.carries(ship.id()) as usize).collect();
                 if at_sea && !riders.is_empty() {
-                    if let Some(order) = self.sail_or_land(game, (side, sight), ship, &riders, &going, &across) {
+                    let order = if going.is_empty() {
+                        self.land(game, (side, sight), &riders, None)
+                            .or_else(|| self.home_waters(game, (side, sight), (ship, &riders), &across))
+                    } else {
+                        self.sail_or_land(game, (side, sight), ship, &riders, &going, &across)
+                    };
+                    if let Some(order) = order {
                         return Some(order);
                     }
                 }
