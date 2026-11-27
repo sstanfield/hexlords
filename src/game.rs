@@ -3519,6 +3519,52 @@ impl Game {
         }
     }
 
+    /// A copy of the game without what a view leaves out anyway: its
+    /// history, the battles kept for the screen, what is watched, and the
+    /// journal of every step since the start. (`view_for` is made for
+    /// every order an agent gives, and copying those, which grow all game,
+    /// was much of a long game's time.)
+    fn bare(&self) -> Game {
+        Game {
+            map: self.map.clone(),
+            selected: self.selected.clone(),
+            range: self.range.clone(),
+            range_revision: self.range_revision,
+            onward: self.onward,
+            assets: self.assets.clone(),
+            setup: self.setup.clone(),
+            order: self.order.clone(),
+            stepping: self.stepping.clone(),
+            current: self.current,
+            round: self.round,
+            rng: self.rng.clone(),
+            undo: None,
+            undo_mark: self.undo_mark,
+            history: Vec::new(),
+            treasury: self.treasury,
+            fights: Vec::new(),
+            fought: Vec::new(),
+            watched: None,
+            emerging: self.emerging,
+            promoted: self.promoted.clone(),
+            trail: self.trail.clone(),
+            memory: self.memory.clone(),
+            held: self.held.clone(),
+            first_walls: self.first_walls.clone(),
+            explored: self.explored.clone(),
+            raised: self.raised.clone(),
+            eased: self.eased,
+            rally_points: self.rally_points.clone(),
+            out: self.out.clone(),
+            winner: self.winner,
+            playing: self.playing.clone(),
+            parties: self.parties,
+            journal: None,
+            source: self.source.clone(),
+            frozen: self.frozen,
+        }
+    }
+
     /// The game as `side` knows it: what the computer's players are given
     /// (`agents::play_turn`), so that they know what a person in their place
     /// is told. With fog of war, the other sides' units out of its sight are
@@ -3535,7 +3581,7 @@ impl Game {
     /// (What it does keep of the other sides' units in sight, their kinds
     /// and strengths, is what the odds before an attack tell a person.)
     pub fn view_for(&self, side: Side) -> Game {
-        let mut view = self.clone();
+        let mut view = self.bare();
         (view.history, view.fights, view.fought, view.undo) = (Vec::new(), Vec::new(), Vec::new(), None);
         view.journal = None;
         (view.watched, view.journal, view.frozen) = (None, None, false);

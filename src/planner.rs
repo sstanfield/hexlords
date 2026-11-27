@@ -1350,11 +1350,11 @@ impl Planner {
         among: &dyn Fn(&crate::state::City) -> bool,
     ) -> Option<Hex> {
         let map = &game.map;
-        let mut best: Option<(i64, Hex)> = None;
+        let mut scored: Vec<(i64, usize, Hex)> = Vec::new();
         let room = |hex: Hex| map.has_room(hex, lead.id());
         let known =
             |c: &&crate::state::City| c.side != side && sight.knows(c.pos) && !self.is_blocked(c.pos, game) && among(c);
-        for city in map.cities().iter().filter(known) {
+        for (i, city) in map.cities().iter().filter(known).enumerate() {
             // In the fog: as many as it saw there last, or a guess.
             let defenders = if sight.sees(city.pos) {
                 map.units_at(city.pos).len() as i64
@@ -1368,11 +1368,13 @@ impl Planner {
             let fight =
                 3 * (defenders + walls) - 2 * size as i64 + if self.style.name == BOLD.name { -walls * 2 } else { 0 };
             let trouble = i64::from(here.distance(city.pos)) + fight.max(0);
-            let score = value * 100 / (10 + trouble);
-            if best.is_none_or(|(s, _)| score > s) && game.known_step_toward(lead, city.pos, &room, sight).is_some() {
-                best = Some((score, city.pos));
-            }
+            scored.push((value * 100 / (10 + trouble), i, city.pos));
         }
+        // The best it has a way to (of two as good, the first): the best
+        // first, so that one search is most often all it takes (each is a
+        // search of the whole map).
+        scored.sort_by_key(|(score, i, _)| (std::cmp::Reverse(*score), *i));
+        let best = scored.iter().find(|(_, _, to)| game.known_step_toward(lead, *to, &room, sight).is_some());
         if best.is_none() {
             // No way to any city it knows of: another side's stack stands in
             // the only way (on a bridge, in a pass), and a way never goes
@@ -1390,7 +1392,7 @@ impl Planner {
             stacks.dedup();
             return stacks.into_iter().find(|h| game.known_step_toward(lead, *h, &room, sight).is_some());
         }
-        best.map(|(_, h)| h)
+        best.map(|(_, _, h)| *h)
     }
 }
 
