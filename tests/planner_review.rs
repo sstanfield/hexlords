@@ -1,0 +1,127 @@
+//! What a review of the planner found (2026-11-27), each held to: in rounds,
+//! nothing moves while orders are given, so a city it sent defenders to,
+//! or a target it sent a stack at, looked as it was, and order after order
+//! went to it; a ship counted room on a hex a unit too many, and the game
+//! refused the same order every turn.
+
+use hexlords::agents;
+use hexlords::game::Game;
+use hexlords::headless;
+use hexlords::planner::{Planner, STEADY};
+use hexlords::setup::{Mode, Setup};
+use hexlords::state::scenario::{self, Scenario};
+use hexlords::state::{Hex, Side};
+
+/// 30 x 30 grass: red's Redhold at (5, 5), blue's Bluemoor far off at
+/// (25, 25); `red` is the rest of Redhold's record. Red's militia go 10, two
+/// hexes of grass a point each.
+fn field(red: &str, mode: Mode) -> Game {
+    let mut rows = vec!["g".repeat(30); 30];
+    rows[5] = format!("{}c{}", "g".repeat(5), "g".repeat(24));
+    rows[25] = format!("{}c{}", "g".repeat(25), "g".repeat(4));
+    let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+    let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n\
+                 unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n";
+    let cities = format!(
+        "city 5 5\nname Redhold\nside red\nincome 30\nproduce militia 1\n{red}\
+         city 25 25\nname Bluemoor\nside blue\ngarrison levy\n"
+    );
+    let (map, warnings) = scenario::parse(&terrain, Some(units), Some(&cities)).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    let mut s = Setup::solo(&game.map, None, "steady");
+    s.set_players("red=steady,blue=passive").unwrap();
+    s.mode = mode;
+    game.with_setup(s)
+}
+
+fn place(game: &mut Game, side: Side, kind: &str, at: Hex, n: usize) {
+    let kind = game.map.units().kind_named(kind).unwrap();
+    for _ in 0..n {
+        let id = game.map.new_unit_of(side, kind).unwrap();
+        game.map.place_unit(id, at).unwrap();
+    }
+}
+
+/// The hexes red's units sent to `to` this round set off from.
+fn sent_from(game: &Game, to: Hex) -> Vec<Hex> {
+    let mut from: Vec<Hex> =
+        game.joining(Side::Red, to).iter().filter_map(|id| game.map.units().get(*id)).map(|u| u.pos()).collect();
+    from.sort_by_key(|h| (h.row, h.col));
+    from.dedup();
+    from
+}
+
+#[test]
+fn in_rounds_one_stack_goes_for_a_target_not_every_stack_that_could() {
+    // A lone blue levy in the field, and three stacks of red militia, each
+    // enough for it, around it.
+    let mut game = field("garrison militia\n", Mode::Rounds);
+    let levy = Hex::new(12, 12);
+    place(&mut game, Side::Blue, "levy", levy, 1);
+    for at in [Hex::new(12, 9), Hex::new(9, 12), Hex::new(14, 14)] {
+        place(&mut game, Side::Red, "militia", at, 2);
+    }
+    agents::play_turn(&mut game, &mut Planner::new(STEADY));
+    let from = sent_from(&game, levy);
+    assert_eq!(from.len(), 1, "one stack goes for the levy, not each of them: {from:?}");
+}
+
+#[test]
+fn a_threatened_city_is_sent_what_it_lacks_and_room_is_left_for() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Redhold holds a levy; eight blue militia five hexes off; twelve
+        // red militia in reach, on three hexes.
+        let mut game = field("garrison levy\n", mode);
+        let redhold = Hex::new(5, 5);
+        place(&mut game, Side::Blue, "militia", Hex::new(5, 10), 8);
+        for at in [Hex::new(3, 3), Hex::new(8, 4), Hex::new(7, 7)] {
+            place(&mut game, Side::Red, "militia", at, 4);
+        }
+        agents::play_turn(&mut game, &mut Planner::new(STEADY));
+        // In rounds those sent are on their way; in turns, there.
+        let there = game.map.units_at(redhold).len() + game.joining(Side::Red, redhold).len();
+        assert!(there <= 8, "{mode:?}: {there} for a city that holds eight");
+        assert!(there >= 2, "{mode:?}: it was sent defenders ({there})");
+    }
+}
+
+/// Red's land in the west (columns 0 to 7) with Redhold and Redport; the
+/// sea; the east (columns 20 to 29) with Farport, red's, on its shore, and
+/// blue's Bluemoor inland. Red's transport carries four.
+fn across(mode: Mode) -> Game {
+    let mut rows = vec!["w".repeat(30); 30];
+    for row in rows.iter_mut().take(25).skip(5) {
+        *row = format!("{}{}{}", "g".repeat(8), "w".repeat(12), "g".repeat(10));
+    }
+    rows[15] = format!("gggcgggc{}cggggggcgg", "w".repeat(12));
+    let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+    let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 6\nupkeep 1\nenter grass 2, city 1\n\
+                 unit transport\nname Transport\nstrength 1\nmoves 16\nprice 8\nupkeep 1\ntravels sea\ncarries 4\n\
+                 enter water 2, city 2\n";
+    let cities = "city 15 3\nname Redhold\nside red\nincome 30\ngarrison soldiers 2\n\
+                  city 15 7\nname Redport\nside red\nincome 20\ngarrison soldiers\n\
+                  city 15 20\nname Farport\nside red\nincome 10\ngarrison soldiers 4\n\
+                  city 15 27\nname Bluemoor\nside blue\nincome 10\ngarrison soldiers 3\n";
+    let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    let mut setup = Setup::solo(&game.map, None, "passive");
+    setup.set_players("red=steady,blue=passive").unwrap();
+    (setup.mode, setup.gold) = (mode, 60);
+    game.with_setup(setup)
+}
+
+#[test]
+fn a_ship_counts_itself_in_the_room_of_a_port_it_sails_into() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // A loaded ship near Farport, which holds four: four and four and
+        // the ship are nine, a unit too many.
+        let mut game = across(mode);
+        let sea = Hex::new(15, 17);
+        place(&mut game, Side::Red, "transport", sea, 1);
+        place(&mut game, Side::Red, "soldiers", sea, 4);
+        let mut log = Vec::new();
+        headless::play(&mut game, 3, &mut |_, line| log.push(line.to_string())).unwrap();
+        let refused: Vec<&String> = log.iter().filter(|l| l.starts_with("refused")).collect();
+        assert!(refused.is_empty(), "{mode:?}: {refused:#?}");
+    }
+}

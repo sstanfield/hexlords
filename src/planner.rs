@@ -102,6 +102,10 @@ pub struct Planner {
     /// order this turn (or kept back).
     turn: Option<(u32, Side)>,
     done: Vec<UnitId>,
+    /// In rounds, the hexes it has sent an attack (or gathered for one) at
+    /// this round: nothing has moved yet, so each looks untouched, and
+    /// stack after stack went for it, to come in one after the other.
+    aimed: Vec<Hex>,
     /// What threatens each of its cities, worked out once a turn.
     threats: Option<((u32, Side), Threats)>,
     /// Where its armies gather this turn: its commander's hex at the start
@@ -152,6 +156,7 @@ impl Planner {
             style,
             turn: None,
             done: Vec::new(),
+            aimed: Vec::new(),
             threats: None,
             hub: None,
             blocked: Vec::new(),
@@ -197,6 +202,9 @@ impl Planner {
         self.blocked.iter().any(|(h, until)| *h == hex && game.turn() <= *until)
     }
 }
+
+/// A city of its short of defenders, and how much worth it lacks.
+pub(super) type Short = (Hex, f64);
 
 /// How many rounds it leaves a hex be after the game refused to send it
 /// there.
@@ -532,6 +540,7 @@ impl Planner {
         if self.turn != Some((game.turn(), side)) {
             self.turn = Some((game.turn(), side));
             self.done.clear();
+            self.aimed.clear();
             self.refusals = 0;
             self.pilgrims.clear();
             self.scouted.clear();
@@ -585,17 +594,11 @@ impl Planner {
         let reaches = |id: UnitId, hex: Hex| ranges.iter().any(|(u, r)| *u == id && r.cost(hex).is_some());
 
         // A threatened city first: free units that can get in this turn do.
-        for city in short.iter().filter(|c| !self.is_blocked(**c, game)) {
-            let coming: Vec<UnitId> = free
-                .iter()
-                .filter(|u| u.pos() != *city && reaches(u.id(), *city) && !map.is_commander(u.id()))
-                .map(|u| u.id())
-                .take(MAX_STACK.saturating_sub(map.units_at(*city).len()))
-                .collect();
-            if !coming.is_empty() {
-                self.done.extend(coming.iter().copied());
-                return Order::Move { units: coming, to: *city };
-            }
+        let cost = |unit: &Unit, hex: Hex| {
+            ranges.iter().find(|(u, _)| *u == unit.id()).and_then(|(_, r)| r.cost(hex)).map(u64::from)
+        };
+        if let Some(order) = self.rescue(game, side, &free, &short, &cost) {
+            return order;
         }
 
         // Strikes: the other sides' stacks near its cities, then the cities
@@ -631,10 +634,10 @@ impl Planner {
             let forecast = game.battle_forecast(&able, *target);
             let odds = forecast.map_or(100, |f| f.odds);
             let (dare, wear, _) = daring(&style, game);
-            if odds >= dare
-                || (more > able.len() && odds >= wear)
-                || crate::agents::siege(game, side, *target, forecast)
-            {
+            // (A wave: at a city's walls, and with half a stack or more
+            // still to follow, not one more unit.)
+            let waves = map.city_at(*target).is_some() && 2 * more.saturating_sub(able.len()) >= able.len();
+            if odds >= dare || (waves && odds >= wear) || crate::agents::siege(game, side, *target, forecast) {
                 self.done.extend(able.iter().copied());
                 return Order::Move { units: able, to: *target };
             }
@@ -666,7 +669,8 @@ impl Planner {
         // While there is land it has not seen, one unit goes on looking: its
         // fastest that is free and no commander (another when it is lost).
         if !frontier.is_empty() && !lost {
-            if self.scout.is_none_or(|id| map.units().get(id).is_none()) {
+            // (Another if it is gone, or stays in a city now.)
+            if self.scout.is_none_or(|id| map.units().get(id).is_none() || staying.contains(&id)) {
                 let fastest = free.iter().filter(|u| !map.is_commander(u.id())).max_by_key(|u| u.base_move_points);
                 self.scout = fastest.map(|u| u.id());
             }
@@ -675,6 +679,10 @@ impl Planner {
                 if let Some(order) = self.explore(game, (side, &sight), (&[scout.id()], scout), &frontier) {
                     return order;
                 }
+                // (Nowhere it can get to see more: it goes back to the
+                // army, not to idle there all game.)
+                self.done.retain(|id| *id != scout.id());
+                self.scout = None;
             }
         }
         let mut seen_hexes: Vec<Hex> = Vec::new();
@@ -813,12 +821,57 @@ impl Planner {
         Order::EndTurn
     }
 
+    /// A threatened city (`short`, with what it lacks) is sent the free
+    /// units that can get in this turn (`arrive`: when, or `None`), the
+    /// first there first, as many as it lacks and room is left for (those
+    /// sent before in a round count as there), at least one: not every
+    /// unit in reach, which left the field to the enemy and, in rounds,
+    /// came in one after the other to a city the enemy was in first.
+    fn rescue(
+        &mut self,
+        game: &Game,
+        side: Side,
+        free: &[&Unit],
+        short: &[Short],
+        arrive: &dyn Fn(&Unit, Hex) -> Option<u64>,
+    ) -> Option<Order> {
+        let map = &game.map;
+        for (city, missing) in short.iter().filter(|(c, _)| !self.is_blocked(*c, game)) {
+            let walls = map.city_at(*city).map_or(0, |c| c.walls);
+            let soldiers = |hex: Hex| {
+                let there = map.units_at(hex).iter().filter(|id| !map.is_commander(**id)).count();
+                there + game.joining(side, hex).len()
+            };
+            let room = MAX_STACK.saturating_sub(soldiers(*city));
+            let mut able: Vec<(u64, &Unit)> = free
+                .iter()
+                .filter(|u| u.pos() != *city && !map.is_commander(u.id()))
+                .filter_map(|u| arrive(u, *city).map(|at| (at, *u)))
+                .collect();
+            able.sort_by_key(|(at, u)| (*at, std::cmp::Reverse(u.fighting_power()), u.id().index));
+            let mut coming = Vec::new();
+            let mut sent = 0.0;
+            for (_, unit) in able {
+                if coming.len() >= room || (!coming.is_empty() && sent >= *missing) {
+                    break;
+                }
+                sent += worth(unit.fighting_power() + walls_bonus(walls), game);
+                coming.push(unit.id());
+            }
+            if !coming.is_empty() {
+                self.done.extend(coming.iter().copied());
+                return Some(Order::Move { units: coming, to: *city });
+            }
+        }
+        None
+    }
+
     /// Its cities, before anything else: who stays home (in each city, its
     /// strongest, as many as its threat calls for and at least `keep`, one
     /// more in its capital), and the cities that are short of defenders. Or
     /// an order first: a threatened city, held by too few, behind low
     /// walls, raises them.
-    fn homes(&mut self, game: &Game, side: Side, sight: &Sight) -> Result<(Vec<UnitId>, Vec<Hex>), Order> {
+    fn homes(&mut self, game: &Game, side: Side, sight: &Sight) -> Result<(Vec<UnitId>, Vec<Short>), Order> {
         let map = &game.map;
         let style = self.style;
         // Who stays home: in each city, its strongest, as many as its threat
@@ -846,7 +899,8 @@ impl Planner {
                 .map(|u| worth(u.fighting_power() + walls_bonus(city.walls), game))
                 .sum();
             let danger = danger * f64::from(daring(&style, game).2) / 100.0;
-            if danger > 0.0 && held < danger {
+            // (Not an empty one: walls fight for nobody.)
+            if danger > 0.0 && held > 0.0 && held < danger {
                 if let Ok(price) = game.walls_price(side, city.id) {
                     if game.gold(side) >= 2 * price {
                         return Err(Order::Walls { city: city.id });
@@ -856,7 +910,7 @@ impl Planner {
         }
         let capital = capital(game, side);
         let mut staying: Vec<UnitId> = Vec::new();
-        let mut short: Vec<Hex> = Vec::new();
+        let mut short: Vec<Short> = Vec::new();
         for city in map.cities().iter().filter(|c| c.side == side) {
             let guard = daring(&style, game).2;
             let danger =
@@ -878,8 +932,15 @@ impl Planner {
                 count += 1;
                 staying.push(unit.id());
             }
+            // (In rounds, those already sent in this round are as good as
+            // there: else every order sent it more, past what it needs and
+            // what fits, and they came in one by one after the enemy.)
+            for unit in game.joining(side, city.pos).iter().filter_map(|id| map.units().get(*id)) {
+                held += worth(unit.fighting_power() + walls_bonus(city.walls), game);
+                count += 1;
+            }
             if held < danger || count == 0 {
-                short.push(city.pos);
+                short.push((city.pos, (danger - held).max(0.0)));
             }
         }
         Ok((staying, short))
@@ -1045,7 +1106,17 @@ impl Planner {
             own().flat_map(|c| c.units.iter()).filter(|p| !leads(p) && !ship(p)).map(|p| p.strength).max().unwrap_or(0);
         let breaks_walls =
             |p: &UnitProd| units.kind_named(&p.basename).and_then(|k| units.kind(k)).is_some_and(|k| k.siege > 0);
-        if late {
+        // (Only while its upkeep binds: with taxes to keep more, a city that
+        // builds the weaker still builds. Ondaril's sides sat on a thousand
+        // gold and more by round 15, half their cities idle, late with
+        // their first two stacks.)
+        let strongest_upkeep = own()
+            .flat_map(|c| c.units.iter())
+            .filter(|p| !leads(p) && !ship(p))
+            .max_by_key(|p| (p.strength, std::cmp::Reverse(p.upkeep)))
+            .map_or(0, |p| i64::from(p.upkeep));
+        let tight = spare < 2 * strongest_upkeep;
+        if late && tight {
             let junk_work = own().find(|c| {
                 c.production().is_some_and(|p| {
                     !leads(p) && !ship(p) && !breaks_walls(p) && p.strength + DISBAND_GAP <= best_of_all
@@ -1089,7 +1160,7 @@ impl Planner {
             // another sent militia home for knights, again and again; built
             // when there was room, they were sent home a few hundred times a
             // game, for few more wins).
-            let worth_keeping = |p: &UnitProd| !late || p.strength + DISBAND_GAP > side_best;
+            let worth_keeping = |p: &UnitProd| !late || !tight || p.strength + DISBAND_GAP > side_best;
             city.units
                 .iter()
                 .enumerate()
@@ -1215,9 +1286,12 @@ impl Planner {
             };
             let value = 20 + i64::from(city.income) * 3 + if city.side == Side::Grey { 0 } else { 10 };
             let walls = i64::from(2 * walls_bonus(city.walls));
-            let trouble = i64::from(here.distance(city.pos)) + 3 * (defenders + walls) - 2 * size as i64
-                + if self.style.name == BOLD.name { -walls * 2 } else { 0 };
-            let score = value * 100 / (10 + trouble.max(0));
+            // (The way there counts whatever the stack: a full stack once
+            // went past a city beside it to one as good far off.)
+            let fight =
+                3 * (defenders + walls) - 2 * size as i64 + if self.style.name == BOLD.name { -walls * 2 } else { 0 };
+            let trouble = i64::from(here.distance(city.pos)) + fight.max(0);
+            let score = value * 100 / (10 + trouble);
             if best.is_none_or(|(s, _)| score > s) && game.known_step_toward(lead, city.pos, &room, sight).is_some() {
                 best = Some((score, city.pos));
             }

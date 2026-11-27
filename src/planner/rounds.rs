@@ -41,7 +41,7 @@
 //! Not a port: the C++ had no players.
 
 use super::wary::{Foe, room};
-use super::{Planner, advance, daring, strongest_stack};
+use super::{Planner, Short, advance, daring, strongest_stack};
 use crate::game::{Game, ROUND, Sight};
 use crate::orders::Order;
 use crate::state::{Hex, MAX_STACK, MoveRange, Side, TileType, Unit, UnitId};
@@ -57,7 +57,7 @@ impl Planner {
         &mut self,
         game: &Game,
         (side, sight): (Side, &Sight),
-        (staying, short): (&[UnitId], &[Hex]),
+        (staying, short): (&[UnitId], &[Short]),
     ) -> Order {
         let foes = self.spot(game, side);
         self.plan(game, (side, sight), (staying, short), &foes)
@@ -67,7 +67,7 @@ impl Planner {
         &mut self,
         game: &Game,
         (side, sight): (Side, &Sight),
-        (staying, short): (&[UnitId], &[Hex]),
+        (staying, short): (&[UnitId], &[Short]),
         foes: &[Foe],
     ) -> Order {
         let map = &game.map;
@@ -88,17 +88,8 @@ impl Planner {
         let when = |unit: &Unit, hex: Hex| cost(unit.id(), hex).map(|c| u64::from(c) * ROUND / u64::from(unit.speed()));
 
         // A threatened city first: free units that can get in this round do.
-        for city in short.iter().filter(|c| !self.is_blocked(**c, game)) {
-            let coming: Vec<UnitId> = free
-                .iter()
-                .filter(|u| u.pos() != *city && reaches(u.id(), *city) && !map.is_commander(u.id()))
-                .map(|u| u.id())
-                .take(MAX_STACK.saturating_sub(map.units_at(*city).len()))
-                .collect();
-            if !coming.is_empty() {
-                self.done.extend(coming.iter().copied());
-                return Order::Move { units: coming, to: *city };
-            }
+        if let Some(order) = self.rescue(game, side, &free, short, &when) {
+            return order;
         }
 
         // Attacks: the cities most worth taking, the other sides' stacks
@@ -122,7 +113,7 @@ impl Planner {
         targets.sort_by_key(|(h, value)| (std::cmp::Reverse(*value), h.row, h.col));
         targets.dedup_by_key(|(h, _)| *h);
         // (A city it cannot see may hold anyone: it goes to look first.)
-        targets.retain(|(h, _)| sight.sees(*h) && !self.is_blocked(*h, game));
+        targets.retain(|(h, _)| sight.sees(*h) && !self.is_blocked(*h, game) && !self.aimed.contains(h));
         let (dare, wear, _) = daring(&style, game);
         for (target, _) in &targets {
             let able: Vec<&Unit> = free.iter().copied().filter(|u| reaches(u.id(), *target)).collect();
@@ -159,8 +150,12 @@ impl Planner {
             let odds_of = |stack: &[UnitId]| game.battle_forecast(stack, *target).map_or(100, |f| f.odds);
             // One stack that is enough, the first there.
             let enough = options.iter().find(|(stack, _)| !stack.is_empty() && odds_of(stack) >= need);
+            // (A stack in the field may have gone: they stand where it was,
+            // and not where what else is near would beat them.)
+            let enough = enough.filter(|(stack, _)| city.is_some() || self.safe_at(game, foes, stack, *target));
             if let Some((stack, _)) = enough {
                 self.done.extend(stack.iter().copied());
+                self.aimed.push(*target);
                 return Order::Move { units: stack.clone(), to: *target };
             }
             // A city they could take together, from hexes the game cannot
@@ -179,9 +174,16 @@ impl Planner {
                         all.iter().copied().filter(|id| !there.contains(id) && reaches(*id, at)).collect();
                     (!coming.is_empty() && room(game, side, &coming, at)).then_some((there, coming, at))
                 });
+                // (Not where what else is near could beat those who come,
+                // waiting there for the round.)
+                let gather = gather.filter(|(_, coming, at)| {
+                    let order = Order::Move { units: coming.clone(), to: *at };
+                    self.wary(game, (side, sight), foes, order.clone()).is_some_and(|o| o == order)
+                });
                 if let (true, Some((there, coming, at))) = (odds >= dare, gather) {
                     self.done.extend(there);
                     self.done.extend(coming.iter().copied());
+                    self.aimed.push(*target);
                     return Order::Move { units: coming, to: at };
                 }
             }
@@ -189,11 +191,13 @@ impl Planner {
             // siege (as in turns), by the first there.
             if let Some((stack, _)) = options.first().filter(|(stack, _)| city.is_some() && !stack.is_empty()) {
                 let forecast = game.battle_forecast(stack, *target);
-                let more = able.len() > stack.len();
+                // (With half a stack or more still to follow.)
+                let more = 2 * able.len().saturating_sub(stack.len()) >= stack.len();
                 if (more && forecast.map_or(100, |f| f.odds) >= wear)
                     || crate::agents::siege(game, side, *target, forecast)
                 {
                     self.done.extend(stack.iter().copied());
+                    self.aimed.push(*target);
                     return Order::Move { units: stack.clone(), to: *target };
                 }
             }
@@ -224,7 +228,7 @@ impl Planner {
         // fastest that is free and no commander (another when it is lost).
         // It goes where it goes: it is there to see.
         if !frontier.is_empty() && !lost {
-            if self.scout.is_none_or(|id| map.units().get(id).is_none()) {
+            if self.scout.is_none_or(|id| map.units().get(id).is_none() || staying.contains(&id)) {
                 let fastest = free.iter().filter(|u| !map.is_commander(u.id())).max_by_key(|u| u.base_move_points);
                 self.scout = fastest.map(|u| u.id());
             }
@@ -233,6 +237,8 @@ impl Planner {
                 if let Some(order) = self.explore(game, (side, sight), (&[scout.id()], scout), &frontier) {
                     return order;
                 }
+                self.done.retain(|id| *id != scout.id());
+                self.scout = None;
             }
         }
         let mut seen_hexes: Vec<Hex> = Vec::new();

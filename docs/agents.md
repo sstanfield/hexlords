@@ -83,8 +83,11 @@ cities' work weighs). Each turn, order by order, it:
    (within its taxes, and a twelfth of its gold a turn besides: the
    treasury is not a hoard) and pay for, and what is worth most under the
    rules of this game; late
-   (with two stacks' worth of soldiers, more than it fields at once) the
-   strongest it can keep (a city that builds only what it would send home
+   (with two stacks' worth of soldiers, more than it fields at once), while
+   its upkeep binds (it could keep fewer than two more of its strongest), the
+   strongest it can keep (with taxes to spare, every city builds: ondaril's
+   sides once sat on a thousand gold by round 15, half their cities idle;
+   a city that builds only what it would send home
    for the best waits, and one that was building it stops: its order went
    on, turn after turn, while what it built was sent home, a thousand and
    more a game on ondaril), and it disbands its weakest (never a siege
@@ -99,18 +102,21 @@ cities' work weighs). Each turn, order by order, it:
    up); and it keeps a commander;
 2. defends: a city that the other sides' units could reach next turn (with
    a whole turn's moves, roads and all) keeps defenders for the threat,
-   weighed by worth too, and free units near it come in; its capital keeps
-   one more;
+   weighed by worth too, and free units that can get in come, the first
+   there first, as many as it lacks (and has room for) and no more (in
+   rounds, those sent before in the round count as there: every order once
+   sent it more, and they came in one after the other to a city the enemy
+   was in first); its capital keeps one more;
 3. strikes where the game's own odds (`Game::battle_forecast`, with the
    rules in them) are good enough for its style (against walls, a siege
-   engine leads its stack), waves at walls when more
-   than a stack can follow, lays siege to the cities of a side it
+   engine leads its stack), waves at a city's walls when half a stack or
+   more can follow it (not one more unit), lays siege to the cities of a side it
    outnumbers three times in units and cities (waves at 5 in 100 or better,
    or likely to kill a defender: a last city held by a full stack behind
    high walls fell to nobody before, and a wave that kills nobody only
    raises the defenders' levels), and takes on stacks in the field near its
-   cities and units; a threatened city it holds with too few, behind walls
-   under 3, raises them a level a turn when its treasury has twice the
+   cities and units; a threatened city it holds with too few (but someone),
+   behind walls under 3, raises them a level a turn when its treasury has twice the
    price;
 4. gathers the rest around its commander (where it stood at the turn's
    start), sends small stacks to the army or keeps them home until there is
@@ -128,7 +134,8 @@ cities' work weighs). Each turn, order by order, it:
    move where one it fears could come to it, unless where it stands is no
    better (it fears a stack worth more than its own, by its style: careful
    80 in 100 of its own worth, steady 100, bold 130; more as a long game
-   goes on). An attack is another matter: that, it means.
+   goes on, two in 100 a round from round 40, up to 80 more: with no end
+   to it, it feared nothing in the long games). An attack is another matter: that, it means.
 6. and goes **across the water** (`src/planner/overseas.rs`; the owner,
    2026-11-25: "other maps (including random) will require the AI to
    handle sea and air attacks"). Its walkers' land is in pieces (the hexes
@@ -180,7 +187,12 @@ cities' work weighs). Each turn, order by order, it:
      its share). The empty ship goes back to its port for more; with
      riders at sea, it goes on even when a raid on its own land gives it
      something nearer to take; with nothing at all across, it is sent home
-     for good. What it is doing a ship's hex says (riders aboard, at sea or
+     for good (and a ship being built is stopped, however far along: one
+     was finished, paid for, and sent home the round it was), and riders
+     at sea with no shore beside them go home with it. Room on a hex is
+     counted as the game counts it (eight and a commander, the ship one of
+     the eight: a unit too many once had the same order refused every
+     turn). What it is doing a ship's hex says (riders aboard, at sea or
      in port), so a reload loses only how long it has loaded;
    - a ship of another side with riders, a turn from the water beside one
      of its cities, is a threat to it as much as the riders are worth.
@@ -226,7 +238,9 @@ total fog it goes by the land it has seen: while it knows of no city to go
 for, every stack goes to see more, a few steps a turn, toward the nearest
 edge of that land that all of it can get to (riders do not climb where
 foot does) and away from where its others went; and while there is land it
-has not seen, its fastest spare unit goes on looking. In rounds, where a
+has not seen, its fastest spare unit goes on looking (another, if it
+comes to stay in a city; and one with nowhere to go to see more goes back
+to the army, not to idle there all game). In rounds, where a
 stack has one plan a round, it is sent on past an edge it gets to that
 round, into the land not seen, if its way there is by the edge; else to
 the edge itself, along the way it knows (`planner::outward`). (It was sent
@@ -287,9 +301,16 @@ they keep clear of are as in turns):
   hex that gets them there first), units of several hexes only where the
   game makes one stack of them (they gather on the way). Stacks around a
   city that could take it together but not as one stack this round **join
-  first**, and attack as one the round after.
+  first** (not where what else is near could beat those who come, waiting
+  there for the round), and attack as one the round after.
 - A stack in the field has moved on by the time anyone gets to it: it is
-  attacked only at odds 15 in 100 above those a city is attacked at.
+  attacked only at odds 15 in 100 above those a city is attacked at, and
+  not where what else is near could beat the stack that goes, standing
+  where it was.
+- **One attack a target a round**: nothing has moved while it gives its
+  orders, so a target it has sent a stack at (or gathered for) still looks
+  untouched, and stack after stack went for it, to come in one after the
+  other (on ondaril a lone horseman rode at seven, again and again).
 
 `steady/turns`, `bold/turns` and `careful/turns` play a game of rounds
 without these, as the planner plays turns. Measured on the continent

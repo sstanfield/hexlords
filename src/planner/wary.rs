@@ -30,6 +30,9 @@ use crate::state::{Hex, MAX_STACK, MoveRange, Side, Unit, UnitId, compute_range}
 /// after `LATE`: two that fear each other would wait for ever.
 const LATE: u32 = 40;
 const LATE_NERVE: u32 = 2;
+/// And no braver than this, in percent (from round 80): with no end to it,
+/// it feared nothing by the long games' end, three times its stack's worth.
+const LATE_NERVE_MAX: u32 = 80;
 
 /// The other sides' stacks it sees, as last worked out, and when that was
 /// (`Planner::spot`: the round, the side, and in turns the map's revision).
@@ -118,7 +121,7 @@ impl Planner {
     /// own stack's worth, for that stack to go where the other could meet
     /// it: its style's nerve, and more as a long game goes on.
     pub(super) fn nerve(&self, game: &Game) -> f64 {
-        let late = game.turn().saturating_sub(LATE) * LATE_NERVE;
+        let late = (game.turn().saturating_sub(LATE) * LATE_NERVE).min(LATE_NERVE_MAX);
         f64::from(self.style.nerve + late)
     }
 
@@ -146,6 +149,15 @@ impl Planner {
     /// where such a stack could be by the time it gets there (it would run
     /// into it; in turns nobody else moves while it does). `None` if it
     /// had better stay where it is.
+    /// True if `units` could stand on `hex` (where they go to attack who is
+    /// there) without fear of the others that could come to it: those on
+    /// `hex` are the ones they attack, and do not count.
+    pub(super) fn safe_at(&self, game: &Game, foes: &[Foe], units: &[UnitId], hex: Hex) -> bool {
+        let others: Vec<&Foe> = foes.iter().filter(|f| f.at != hex).collect();
+        let near = others.iter().filter(|foe| foe.there_by(hex).is_some()).map(|foe| foe.worth).fold(0.0, f64::max);
+        near * 100.0 <= force(game, units) * self.nerve(game)
+    }
+
     pub(super) fn wary(&self, game: &Game, (side, sight): (Side, &Sight), foes: &[Foe], order: Order) -> Option<Order> {
         let Order::Move { units, to } = order else { return Some(order) };
         let map = &game.map;
@@ -159,7 +171,7 @@ impl Planner {
         let mut stop = None;
         for (hex, cost) in &way {
             let by = u64::from(*cost) * ROUND / pace.max(1);
-            if game.rounds() && fears(menace(foes, *hex, Some(by))) {
+            if self.in_rounds(game) && fears(menace(foes, *hex, Some(by))) {
                 break;
             }
             let standing = menace(foes, *hex, None);
