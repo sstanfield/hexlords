@@ -3118,6 +3118,19 @@ impl Game {
         Some(reach_together(&self.map, from, &walkers))
     }
 
+    /// True if `ids`, on one hex, can all go to `to` this turn one way
+    /// together, as a move of them asks: flyers with units that walk take a
+    /// way all of them can go (`reach_together`); units of one kind of going
+    /// each its own. For an agent, before it gives the order.
+    pub fn go_together(&self, ids: &[UnitId], to: Hex) -> bool {
+        let Some(side) = ids.first().and_then(|id| self.map.units().get(*id)).map(|u| u.side()) else { return false };
+        let Ok(group) = self.group(ids) else { return false };
+        if !group.mixed() {
+            return true;
+        }
+        self.reach_from_here(&group, &self.sight(side)).is_some_and(|together| together.way(to).is_some())
+    }
+
     /// `reach_together` for a stack on one hex, each with the movement it
     /// has. `None` if its units stand on several hexes.
     fn reach_from_here(&self, group: &Group, sight: &Sight) -> Option<Together> {

@@ -7,7 +7,7 @@
 use hexlords::agents;
 use hexlords::game::Game;
 use hexlords::headless;
-use hexlords::planner::{Planner, STEADY};
+use hexlords::planner::{Planner, STEADY, Style};
 use hexlords::setup::{Mode, Setup};
 use hexlords::state::scenario::{self, Scenario};
 use hexlords::state::{Hex, Side};
@@ -184,4 +184,111 @@ fn the_reach_of_one_search_is_where_a_way_is_found() {
         }
     }
     assert!(ways > 50 && !reach[15 * cols + 27], "it walks its land, and has no way across the water");
+}
+
+#[test]
+fn stacks_near_each_other_go_on_as_one() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Three militia and five, two hexes apart, far from anyone.
+        let mut game = field("garrison militia\n", mode);
+        let (three, five) = (Hex::new(14, 12), Hex::new(14, 14));
+        place(&mut game, Side::Red, "militia", three, 3);
+        place(&mut game, Side::Red, "militia", five, 5);
+        let mut log = Vec::new();
+        headless::play(&mut game, 2, &mut |_, line| log.push(line.to_string())).unwrap();
+        let mut hexes: Vec<Hex> = game
+            .map
+            .units()
+            .of_side(Side::Red)
+            .filter(|u| game.map.contains(u.pos()) && game.map.city_at(u.pos()).is_none())
+            .map(|u| u.pos())
+            .collect();
+        hexes.sort_by_key(|h| (h.row, h.col));
+        hexes.dedup();
+        assert_eq!(hexes.len(), 1, "{mode:?}: the eight in the field go as one stack: {hexes:?}\n{}", log.join("\n"));
+    }
+}
+
+#[test]
+fn a_stack_goes_for_the_city_another_of_its_stacks_goes_for() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Two neutral cities, each held by three militia behind walls: A's
+        // three militia are nearest Northwick, B's nearest Southwick, which
+        // is not six hexes nearer to them than Northwick.
+        let mut rows = vec!["g".repeat(30); 30];
+        let put = |rows: &mut Vec<String>, r: usize, c: usize| rows[r].replace_range(c..c + 1, "c");
+        put(&mut rows, 5, 5);
+        put(&mut rows, 25, 25);
+        let (north, south) = (Hex::new(10, 20), Hex::new(20, 12));
+        put(&mut rows, 10, 20);
+        put(&mut rows, 20, 12);
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n";
+        let cities = "city 5 5\nname Redhold\nside red\nincome 30\ngarrison militia\n\
+                      city 25 25\nname Bluemoor\nside blue\nwalls 5\ngarrison militia 8\n\
+                      city 10 20\nname Northwick\nwalls 2\ngarrison militia 3\n\
+                      city 20 12\nname Southwick\nwalls 2\ngarrison militia 3\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut s = Setup::solo(&game.map, None, "steady");
+        s.set_players("red=steady,blue=passive").unwrap();
+        s.mode = mode;
+        let mut game = game.with_setup(s);
+        let (a, b) = (Hex::new(10, 13), Hex::new(16, 12));
+        place(&mut game, Side::Red, "militia", a, 3);
+        place(&mut game, Side::Red, "militia", b, 3);
+        let first_b = game.map.units_at(b)[0];
+        agents::play_turn(&mut game, &mut Planner::new(STEADY));
+        let unit = game.map.units().get(first_b).unwrap();
+        let goes = if mode == Mode::Rounds { *unit.route.last().unwrap_or(&unit.pos()) } else { unit.pos() };
+        assert!(
+            goes.distance(north) < b.distance(north) && goes.distance(south) >= b.distance(south),
+            "{mode:?}: B goes toward Northwick with A, not to Southwick alone: to {goes}"
+        );
+    }
+}
+
+#[test]
+fn with_no_threat_the_weakest_keep_the_city_and_the_strong_march() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Redhold, its capital (two stay), with a levy and four militia;
+        // nobody near.
+        let mut game = field("garrison levy\ngarrison militia 4\n", mode);
+        let redhold = Hex::new(5, 5);
+        // (Past the opening, when a city keeps its garrison.)
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        let levy = game.map.units().kind_named("levy");
+        let levies: Vec<Hex> = game
+            .map
+            .units()
+            .of_side(Side::Red)
+            .filter(|u| u.kind == levy)
+            .map(|u| *u.route.last().unwrap_or(&u.pos()))
+            .collect();
+        assert_eq!(levies, vec![redhold], "{mode:?}: the levy stays home");
+        let out = game
+            .map
+            .units()
+            .of_side(Side::Red)
+            .filter(|u| u.kind != levy && u.route.last().copied().unwrap_or(u.pos()) != redhold)
+            .count();
+        assert!(out >= 3, "{mode:?}: three militia go out ({out})");
+    }
+}
+
+#[test]
+fn in_the_opening_the_starting_army_takes_the_field_whole() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Redhold, its capital, with four militia; nobody near.
+        let mut game = field("garrison militia 4\n", mode);
+        let redhold = Hex::new(5, 5);
+        agents::play_turn(&mut game, &mut Planner::new(STEADY));
+        let home = game
+            .map
+            .units()
+            .of_side(Side::Red)
+            .filter(|u| u.route.last().copied().unwrap_or(u.pos()) == redhold)
+            .count();
+        assert_eq!(home, 0, "{mode:?}: all four go out, and what Redhold builds keeps it");
+    }
 }

@@ -67,19 +67,62 @@ pub struct Style {
     /// stack's worth, for that stack to go where the other could come to
     /// it (`wary`).
     pub nerve: u32,
+    /// Whether its stacks mass: one not full joins a bigger it can get to,
+    /// and goes for a city another goes for (`join_mates`,
+    /// `shared_target`). (A knob for a weaker player, one day.)
+    pub masses: bool,
+    /// For how many rounds of the game's start a city nothing threatens
+    /// keeps nobody: the whole starting army takes the field, and what the
+    /// cities build after keeps them (the owner's way, 2026-11-27: "send
+    /// the entire starting stack into the field and then backfill a
+    /// garrison").
+    pub opening: u32,
 }
 
 /// Balanced: armies around a commander, cities defended as they are
 /// threatened, attacks at fair odds.
-pub const STEADY: Style =
-    Style { name: "steady", keep: 1, dare: 60, wear: 25, guard: 100, muster: 3, speed: 30, thrift: 100, nerve: 100 };
+pub const STEADY: Style = Style {
+    name: "steady",
+    keep: 1,
+    dare: 60,
+    wear: 25,
+    guard: 100,
+    muster: 3,
+    speed: 30,
+    thrift: 100,
+    nerve: 100,
+    masses: true,
+    opening: 10,
+};
 /// Fast and many: grabs the empty and weak cities first, few defenders,
 /// attacks at lower odds.
-pub const BOLD: Style =
-    Style { name: "bold", keep: 1, dare: 55, wear: 18, guard: 70, muster: 3, speed: 20, thrift: 140, nerve: 130 };
+pub const BOLD: Style = Style {
+    name: "bold",
+    keep: 1,
+    dare: 55,
+    wear: 18,
+    guard: 70,
+    muster: 3,
+    speed: 20,
+    thrift: 140,
+    nerve: 130,
+    masses: true,
+    opening: 12,
+};
 /// Slow and sure: strong defenders, big armies, high odds.
-pub const CAREFUL: Style =
-    Style { name: "careful", keep: 1, dare: 68, wear: 30, guard: 150, muster: 4, speed: 10, thrift: 70, nerve: 80 };
+pub const CAREFUL: Style = Style {
+    name: "careful",
+    keep: 1,
+    dare: 68,
+    wear: 30,
+    guard: 150,
+    muster: 4,
+    speed: 10,
+    thrift: 70,
+    nerve: 80,
+    masses: true,
+    opening: 6,
+};
 
 pub const STYLES: [Style; 3] = [STEADY, BOLD, CAREFUL];
 
@@ -107,6 +150,9 @@ pub struct Planner {
     /// this round: nothing has moved yet, so each looks untouched, and
     /// stack after stack went for it, to come in one after the other.
     aimed: Vec<Hex>,
+    /// The cities its stacks went for this turn: another goes for one of
+    /// them rather than one of its own not much nearer (`shared_target`).
+    goals: Vec<Hex>,
     /// What threatens each of its cities, worked out once a turn.
     threats: Option<((u32, Side), Threats)>,
     /// Where its armies gather this turn: its commander's hex at the start
@@ -160,6 +206,7 @@ impl Planner {
             turn: None,
             done: Vec::new(),
             aimed: Vec::new(),
+            goals: Vec::new(),
             threats: None,
             hub: None,
             blocked: Vec::new(),
@@ -240,6 +287,9 @@ const MAX_DISBANDS: usize = 4;
 /// level at a time, up to this (where they make its defenders 2 stronger,
 /// `walls_bonus`), if its treasury has twice the price.
 const WALLS_GOAL: u32 = 3;
+/// How much further (in hexes) a city another of its stacks goes for may
+/// be than its own choice, for a stack to go there instead.
+const SHARED_GOAL: u32 = 6;
 /// With this many times a wall's price in its treasury, it raises the walls
 /// of a city in danger before it is short of defenders.
 const RICH_WALLS: u32 = 10;
@@ -549,6 +599,7 @@ impl Planner {
             self.turn = Some((game.turn(), side));
             self.done.clear();
             self.aimed.clear();
+            self.goals.clear();
             self.refusals = 0;
             self.pilgrims.clear();
             self.scouted.clear();
@@ -694,7 +745,12 @@ impl Planner {
             }
         }
         let mut seen_hexes: Vec<Hex> = Vec::new();
-        for unit in &free {
+        // The smallest stacks first: they join the bigger, which wait for
+        // them the turn they come (`join_mates`).
+        let mut by_size: Vec<&Unit> = free.clone();
+        let size = |h: Hex| free.iter().filter(|u| u.pos() == h && !self.done.contains(&u.id())).count();
+        by_size.sort_by_key(|u| size(u.pos()));
+        for unit in by_size {
             let here = unit.pos();
             if seen_hexes.contains(&here) {
                 continue;
@@ -707,6 +763,11 @@ impl Planner {
                 continue;
             }
             let ids: Vec<UnitId> = stack.iter().map(|u| u.id()).collect();
+            // (Those of its side that came to it this turn, to go on with it:
+            // it waits for them, and they go on as one the next.)
+            let joined = map.units_at(here).iter().any(|id| {
+                id.side == side && self.done.contains(id) && !staying.contains(id) && !self.pilgrims.contains(id)
+            });
             self.done.extend(ids.iter().copied());
             let all_reach = |hex: Hex| ids.iter().all(|id| reaches(*id, hex));
             // A temple this turn that has not blessed some of them: they go,
@@ -753,6 +814,7 @@ impl Planner {
             // by a few: that, it goes and takes; every neutral city has a
             // garrison, and the armies waited while others took them.)
             let target = self.objective(game, (side, &sight), here, lead, ids.len());
+            let target = self.shared_target(game, &sight, (here, lead), target);
             let takes = |t: Hex| {
                 map.city_at(t).is_some_and(|c| c.side == Side::Grey)
                     && (map.units_at(t).is_empty()
@@ -775,6 +837,17 @@ impl Planner {
                 {
                     return order;
                 }
+            }
+            // Not full: it joins a bigger stack it can get to; one that was
+            // joined waits for them.
+            if let Some(order) = self.join_mates(game, (side, &sight), &foes, (&ids, here), (&all_reach, &staying)) {
+                if let Order::Move { units, .. } = &order {
+                    self.done.retain(|id| !ids.contains(id) || units.contains(id));
+                }
+                return order;
+            }
+            if joined {
+                continue;
             }
             // Too few to go alone: in one of its cities, they wait for more.
             if small && map.city_at(here).is_some_and(|c| c.side == side) {
@@ -830,6 +903,108 @@ impl Planner {
             }
         }
         Order::EndTurn
+    }
+
+    /// A stack that is not full joins a bigger one of its side it can get
+    /// to this turn (of two as big, the one on the hex first in the map's
+    /// order), where there is room for them together and they could stand:
+    /// stacks went each for its own target, and a person who massed beat
+    /// them one at a time. The smaller stacks are ordered first, and the one
+    /// they come to waits for them that turn (in rounds, those sent to it
+    /// this round); the next they go on as one. `staying`: who keeps the
+    /// cities, and does not count.
+    fn join_mates(
+        &self,
+        game: &Game,
+        (side, sight): (Side, &Sight),
+        foes: &[wary::Foe],
+        (ids, here): (&[UnitId], Hex),
+        (reach, staying): (&dyn Fn(Hex) -> bool, &[UnitId]),
+    ) -> Option<Order> {
+        let map = &game.map;
+        let soldiers = |units: &[UnitId]| units.iter().filter(|id| !map.is_commander(**id)).count();
+        let size = soldiers(ids);
+        // (Not at sea, nor with ships: those are the ferries' (`overseas`).)
+        let afloat = map.open_water(here) || ids.iter().any(|id| map.travel(*id) == Travel::Sea);
+        if !self.style.masses || size == 0 || size >= MAX_STACK || afloat {
+            return None;
+        }
+        let rounds = self.in_rounds(game);
+        let mut hexes: Vec<Hex> =
+            map.units().of_side(side).filter(|u| map.contains(u.pos()) && u.pos() != here).map(|u| u.pos()).collect();
+        hexes.sort_by_key(|h| (h.row, h.col));
+        hexes.dedup();
+        let mate = hexes
+            .into_iter()
+            .filter_map(|h| {
+                let there: Vec<UnitId> = map.units_at(h).to_vec();
+                let mates: Vec<UnitId> = there.iter().copied().filter(|id| !staying.contains(id)).collect();
+                let count = soldiers(&mates);
+                // (In rounds: not a stack that has gone somewhere else this
+                // round; those already sent to it count.)
+                let leaves = there
+                    .iter()
+                    .filter_map(|id| map.units().get(*id))
+                    .any(|u| u.planned && u.route.last().is_some_and(|end| *end != h));
+                let coming = if rounds { game.joining(side, h) } else { Vec::new() };
+                let bigger = count > size || (count == size && (h.row, h.col) < (here.row, here.col));
+                // (All of them, or the strongest of them that fit: a stack
+                // made whole with its best.)
+                let room = MAX_STACK.saturating_sub(soldiers(&mates) + soldiers(&coming));
+                let led = there.iter().chain(&coming).any(|id| map.is_commander(*id));
+                let mut going: Vec<&Unit> = ids.iter().filter_map(|id| map.units().get(*id)).collect();
+                going.sort_by_key(|u| std::cmp::Reverse(u.fighting_power()));
+                let mut sent: Vec<UnitId> =
+                    going.iter().filter(|u| !map.is_commander(u.id())).take(room).map(|u| u.id()).collect();
+                if !led {
+                    sent.extend(going.iter().filter(|u| map.is_commander(u.id())).take(1).map(|u| u.id()));
+                }
+                let mut all = sent.clone();
+                all.extend(coming.iter().copied());
+                let fits =
+                    room > 0 && soldiers(&sent) > 0 && wary::room(game, side, &all, h) && game.go_together(&sent, h);
+                (count > 0 && bigger && fits && !leaves && !map.open_water(h) && reach(h) && !self.is_blocked(h, game))
+                    .then_some((count, h, sent))
+            })
+            .max_by_key(|(count, h, _)| {
+                (*count, std::cmp::Reverse(h.distance(here)), std::cmp::Reverse((h.row, h.col)))
+            });
+        let (_, to, sent) = mate?;
+        let order = Order::Move { units: sent, to };
+        self.wary(game, (side, sight), foes, order.clone()).filter(|o| *o == order)
+    }
+
+    /// The city a stack on `here` goes for, of `target` (its own choice) and
+    /// those its other stacks went for this turn: one of theirs, if it is
+    /// no more than `SHARED_GOAL` hexes further and it has a way there, so
+    /// that they come to it together (each went for its own, and was beaten
+    /// alone). Noted for those after it.
+    fn shared_target(
+        &mut self,
+        game: &Game,
+        sight: &Sight,
+        (here, lead): (Hex, &Unit),
+        target: Option<Hex>,
+    ) -> Option<Hex> {
+        let own = target?;
+        if !self.style.masses {
+            return Some(own);
+        }
+        let map = &game.map;
+        let room = |hex: Hex| map.has_room(hex, lead.id());
+        let shared = self
+            .goals
+            .iter()
+            .copied()
+            .filter(|g| *g != own && g.distance(here) <= own.distance(here) + SHARED_GOAL)
+            .filter(|g| map.city_at(*g).is_some_and(|c| c.side != lead.side()) && !self.is_blocked(*g, game))
+            .min_by_key(|g| (g.distance(here), g.row, g.col))
+            .filter(|g| game.known_step_toward(lead, *g, &room, sight).is_some());
+        let goal = shared.unwrap_or(own);
+        if !self.goals.contains(&goal) {
+            self.goals.push(goal);
+        }
+        Some(goal)
     }
 
     /// A stack of commanders alone in the field, where another side's stack
@@ -997,14 +1172,26 @@ impl Planner {
             let guard = daring(&style, game).2;
             let danger =
                 threats.iter().find(|(id, _)| *id == city.id).map_or(0.0, |(_, t)| *t) * f64::from(guard) / 100.0;
-            let keep = style.keep + usize::from(Some(city.id) == capital);
+            // (Early, nothing near: nobody, and the army goes out whole.)
+            let opening = danger <= 0.0 && game.turn() <= style.opening;
+            let keep = if opening { 0 } else { style.keep + usize::from(Some(city.id) == capital) };
             let mut here: Vec<&Unit> = map
                 .units_at(city.pos)
                 .iter()
                 .filter_map(|id| map.units().get(*id))
                 .filter(|u| !map.is_commander(u.id()))
                 .collect();
-            here.sort_by_key(|u| std::cmp::Reverse(u.fighting_power()));
+            // (Threatened, its strongest stay, the fewest that hold it;
+            // else its weakest, and the strong go to the army: a person
+            // keeps the levy home and marches the knights. Not a ship or a
+            // siege engine, wanted elsewhere, while there is another.)
+            let wanted =
+                |u: &Unit| map.travel(u.id()) != Travel::Land || map.units().kind_of(u).is_some_and(|k| k.siege > 0);
+            if danger > 0.0 {
+                here.sort_by_key(|u| std::cmp::Reverse(u.fighting_power()));
+            } else {
+                here.sort_by_key(|u| (wanted(u), u.fighting_power()));
+            }
             let (mut held, mut count) = (0.0, 0);
             for unit in here {
                 if count >= keep && held >= danger {
@@ -1021,7 +1208,7 @@ impl Planner {
                 held += worth(unit.fighting_power() + walls_bonus(city.walls), game);
                 count += 1;
             }
-            if held < danger || count == 0 {
+            if held < danger || (count == 0 && !opening) {
                 short.push((city.pos, (danger - held).max(0.0)));
             }
         }

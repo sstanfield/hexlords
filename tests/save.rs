@@ -109,7 +109,9 @@ fn a_game_the_agents_played_is_loaded_as_it_was() {
             game.play_out();
         }
         let steps = game.take_steps();
-        assert!(steps.len() > 200, "{mode:?}: {} steps", steps.len());
+        // (Enough of a game to hold something of everything: fewer orders since
+        // the stacks mass.)
+        assert!(steps.len() > 150, "{mode:?}: {} steps", steps.len());
         assert_eq!(steps.contains(&Step::Beat), mode == Mode::Rounds);
         assert!(game.history().iter().any(|r| matches!(r.event, hexlords::orders::Event::Battle { .. })));
         let text = save::text(&game, &steps, &[], 0).unwrap();

@@ -243,7 +243,12 @@ impl Planner {
             }
         }
         let mut seen_hexes: Vec<Hex> = Vec::new();
-        for unit in &free {
+        // The smallest stacks first: they are sent to the bigger ones, which
+        // wait for them this round (`join_mates`).
+        let mut by_size: Vec<&Unit> = free.clone();
+        let size = |h: Hex| free.iter().filter(|u| u.pos() == h && !self.done.contains(&u.id())).count();
+        by_size.sort_by_key(|u| size(u.pos()));
+        for unit in by_size {
             let here = unit.pos();
             if seen_hexes.contains(&here) {
                 continue;
@@ -300,6 +305,7 @@ impl Planner {
             // army's own, while small, waits for them. (Not for a city of
             // nobody's it sees and is likely to take as it is.)
             let target = self.objective(game, (side, sight), here, lead, ids.len());
+            let target = self.shared_target(game, sight, (here, lead), target);
             let takes = |t: Hex| {
                 map.city_at(t).is_some_and(|c| c.side == Side::Grey)
                     && (map.units_at(t).is_empty() || game.battle_forecast(&ids, t).is_some_and(|f| f.odds >= dare))
@@ -318,6 +324,17 @@ impl Planner {
                 if let Some(order) = order.and_then(|order| wary(self, order)) {
                     return order;
                 }
+            }
+            // Not full: it joins a bigger stack it can get to this round; one
+            // that others were sent to waits for them.
+            if let Some(order) = self.join_mates(game, (side, sight), foes, (&ids, here), (&all_reach, staying)) {
+                if let Order::Move { units, .. } = &order {
+                    self.done.retain(|id| !ids.contains(id) || units.contains(id));
+                }
+                return order;
+            }
+            if !game.joining(side, here).is_empty() {
+                continue;
             }
             // Too few to go alone: in one of its cities, they wait for more.
             if small && map.city_at(here).is_some_and(|c| c.side == side) {
@@ -371,6 +388,10 @@ mod tests {
     use crate::setup::{Mode, Setup};
     use crate::state::combat::System;
     use crate::state::scenario::{self, Scenario};
+
+    /// Steady, past the opening: its capital keeps a garrison (these are
+    /// of other things).
+    const LATER: super::super::Style = super::super::Style { opening: 0, ..STEADY };
 
     const REDHOLD: Hex = Hex::new(15, 5);
     const MIDWAY: Hex = Hex::new(15, 15);
@@ -462,7 +483,7 @@ mod tests {
             put(&mut game, Side::Blue, kind, foe, foes);
             // (Whichever three of the five it sends.)
             let all = game.map.units_at(REDHOLD).to_vec();
-            let given = orders(&mut game, &mut Planner::new(STEADY));
+            let given = orders(&mut game, &mut Planner::new(LATER));
             let ends: Vec<Hex> = match mode {
                 Mode::Rounds => all.iter().filter_map(|id| bound(&game, *id)).collect(),
                 Mode::Turns => {
@@ -506,7 +527,7 @@ mod tests {
         // nearer to the city, and nobody attacks yet.
         let mut game = world(Mode::Rounds);
         let (a, b) = set(&mut game);
-        let mut planner = Planner::new(STEADY);
+        let mut planner = Planner::new(LATER);
         let given = orders(&mut game, &mut planner);
         assert_eq!(given, [Order::Move { units: b.clone(), to: west }], "{given:?}");
         assert!(a.iter().all(|id| bound(&game, *id).is_none()), "those they join wait for them");
@@ -537,14 +558,14 @@ mod tests {
         let far = put(&mut game, Side::Red, "soldiers", Hex::new(15, 11), 2);
         let all: Vec<UnitId> = near.iter().chain(&far).copied().collect();
         assert!(game.goes_as_one(Side::Red, &all, MIDWAY));
-        let given = orders(&mut game, &mut Planner::new(STEADY));
+        let given = orders(&mut game, &mut Planner::new(LATER));
         assert_eq!(given, [Order::Move { units: all, to: MIDWAY }]);
         // Enough on one hex: they go, and the others are not held up for it.
         let mut game = world(Mode::Rounds);
         put(&mut game, Side::Grey, "levy", MIDWAY, 1);
         let near = put(&mut game, Side::Red, "soldiers", Hex::new(15, 13), 2);
         put(&mut game, Side::Red, "soldiers", Hex::new(15, 11), 2);
-        let given = orders(&mut game, &mut Planner::new(STEADY));
+        let given = orders(&mut game, &mut Planner::new(LATER));
         assert_eq!(given.first(), Some(&Order::Move { units: near, to: MIDWAY }), "{given:?}");
     }
 
@@ -559,7 +580,7 @@ mod tests {
             for id in &army[..blessed] {
                 game.map.unit_mut(*id).unwrap().blessings.push((temple, crate::state::Blessing::Strength));
             }
-            let given = orders(&mut game, &mut Planner::new(STEADY));
+            let given = orders(&mut game, &mut Planner::new(LATER));
             given.iter().any(|order| matches!(order, Order::Move { to, .. } if *to == temple))
         };
         for mode in [Mode::Rounds, Mode::Turns] {
@@ -578,7 +599,7 @@ mod tests {
             let game = world(mode);
             let gold = i64::from(game.gold(Side::Red));
             assert!(gold >= 24, "{gold}");
-            assert_eq!(Planner::new(STEADY).reserve(&game, Side::Red), gold / 12, "{mode:?}");
+            assert_eq!(Planner::new(LATER).reserve(&game, Side::Red), gold / 12, "{mode:?}");
             assert_eq!(Planner::turnwise(STEADY).reserve(&game, Side::Red), gold / 12);
         }
         // The agents' names: a planner, and a planner that plays rounds as

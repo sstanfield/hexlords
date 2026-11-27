@@ -77,7 +77,9 @@ Computer button again takes the next (`new_game::COMPUTERS`).
 `steady`, `bold` and `careful` are one agent, `planner::Planner`, in three
 styles (`planner::Style`: how many it keeps home, the odds it attacks at,
 how much of a threat it answers, how big an army it gathers, what its
-cities' work weighs). Each turn, order by order, it:
+cities' work weighs, whether its stacks mass, how long its opening is:
+knobs, so that one day a weaker player for beginners is a style too).
+Each turn, order by order, it:
 
 1. keeps its treasury in hand: what its cities build is what it can keep
    (within its taxes, and a twelfth of its gold a turn besides: the
@@ -102,7 +104,11 @@ cities' work weighs). Each turn, order by order, it:
    up); and it keeps a commander;
 2. defends: a city that the other sides' units could reach next turn (with
    a whole turn's moves, roads and all) keeps defenders for the threat,
-   weighed by worth too, and free units that can get in come, the first
+   weighed by worth too (its strongest, the fewest that hold it; a city
+   nothing threatens keeps its weakest, and the strong march: a person
+   keeps the levy home; and in the opening, its style's first rounds, it
+   keeps nobody, and the whole starting army takes the field: what the
+   cities build after keeps them, the owner's way), and free units that can get in come, the first
    there first, as many as it lacks (and has room for) and no more (in
    rounds, those sent before in the round count as there: every order once
    sent it more, and they came in one after the other to a city the enemy
@@ -131,7 +137,16 @@ cities' work weighs). Each turn, order by order, it:
    room) and seeks it there, and sends each army toward the city most
    worth the trouble (its taxes against the way there and what defends
    it), a step at a time as far as it knows the way (never into a stack it
-   has not chosen to attack);
+   has not chosen to attack); and **masses** (the owner, 2026-11-27:
+   "powerful stacks is a key part of the game"): a stack that is not full
+   joins a bigger one of its side it can get to this turn, all of it or
+   its strongest that fit, where it could stand, and the one joined waits
+   for it that turn (the smaller stacks are ordered first; in rounds,
+   those sent to it this round), so that they go on as one; and a stack
+   goes for a city another of its stacks went for this turn rather than
+   its own choice, if that is no more than six hexes further, so that
+   they come to it together (each went for its own, and was beaten
+   alone);
 5. and on its way **keeps clear of what it could not beat**
    (`src/planner/wary.rs`): every stack of another side it sees could be
    anywhere a turn's movement takes it, and a stack of its own that
