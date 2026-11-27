@@ -237,3 +237,33 @@ fn a_ship_sent_far_takes_its_riders_along_turn_after_turn() {
     }
     assert_eq!(game.map.units_at(Hex::new(19, 14)), [ship, man]);
 }
+
+/// No unit that walks is at sea without a ship (the owner, 2026-11-27: "no
+/// ground unit can survive at sea without a ship"): one that swims (it goes
+/// on land and has a price for water, and is no flyer) needs none, and
+/// swims out alone; one that does not cannot step off the shore.
+#[test]
+fn a_swimmer_goes_out_to_sea_alone_and_a_walker_does_not() {
+    let kinds = format!("{KINDS}unit swimmers\n  strength 2\n  moves    10\n  enter    grass 2, water 2, city 1\n");
+    let row = format!("{}{}{}", "g".repeat(9), "w".repeat(6), "g".repeat(5));
+    let mut rows = vec![row; 20];
+    rows[10] = format!("{}c{}gc{}", "g".repeat(8), "w".repeat(6), "g".repeat(3));
+    let terrain = format!("20\n20\n{}\n", rows.join("\n"));
+    let cities = "city 10 8\nname Redhold\nside red\ncity 10 16\nname Bluemoor\nside blue\n";
+    let (map, warnings) = scenario::parse(&terrain, Some(&kinds), Some(cities)).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    let setup = Setup::solo(&game.map, Some(Side::Red), "passive");
+    let mut game = game.with_setup(setup);
+    let put = |game: &mut Game, kind: &str| {
+        let kind = game.map.units().kind_named(kind).unwrap();
+        let id = game.map.new_unit_of(Side::Red, kind).unwrap();
+        game.map.place_unit(id, Hex::new(5, 8)).unwrap();
+        id
+    };
+    let (swimmer, walker) = (put(&mut game, "swimmers"), put(&mut game, "militia"));
+    let sea = Hex::new(5, 9);
+    assert!(game.apply(Order::Move { units: vec![walker], to: sea }).is_err(), "the walker stays ashore");
+    let swum = game.apply(Order::Move { units: vec![swimmer], to: sea });
+    assert!(swum.is_ok(), "the swimmer swims: {swum:?}");
+    assert_eq!(game.map.units().get(swimmer).map(|u| u.pos()), Some(sea));
+}

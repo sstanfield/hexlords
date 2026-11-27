@@ -108,7 +108,11 @@ Each turn, order by order, it:
    nothing threatens keeps its weakest, and the strong march: a person
    keeps the levy home; and in the opening, its style's first rounds, it
    keeps nobody, and the whole starting army takes the field: what the
-   cities build after keeps them, the owner's way), and free units that can get in come, the first
+   cities build after keeps them, the owner's way; under fog of war a city
+   within fifteen hexes of another side's city, of one it has never seen,
+   or of another side's stack it saw, keeps four at the least, its style's
+   `border`: it cannot see a threat coming, and one unit fell to any
+   stack), and free units that can get in come, the first
    there first, as many as it lacks (and has room for) and no more (in
    rounds, those sent before in the round count as there: every order once
    sent it more, and they came in one after the other to a city the enemy
@@ -252,7 +256,13 @@ against `simple`).
 With fog of war it never attacks a city it cannot see: it goes where it can
 see it first, and weighs it by the garrison it saw there last. A stack it
 saw near one of its cities in the last two rounds, now out of its sight, is
-a threat to that city still. A place the game refuses to send it, it leaves
+a threat to that city still. Every move it means to give is made one the game takes
+first: a stack whose units go at different prices (riders with foot,
+flyers with walkers), each of which could get there but not all together,
+sends the most of it that can, and the others choose again; a stack that
+steps off the water takes its commander there with it (refused, these were
+orders wasted and units stuck: forty a game in lines on ondaril, none now).
+A place the game refuses to send it, it leaves
 be for three rounds, and a way that is shut shows itself as it goes. With
 total fog it goes by the land it has seen: while it knows of no city to go
 for, every stack goes to see more, a few steps a turn, toward the nearest

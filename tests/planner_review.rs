@@ -292,3 +292,40 @@ fn in_the_opening_the_starting_army_takes_the_field_whole() {
         assert_eq!(home, 0, "{mode:?}: all four go out, and what Redhold builds keeps it");
     }
 }
+
+#[test]
+fn under_fog_a_city_near_the_enemy_keeps_four() {
+    for (mode, fog) in [(Mode::Turns, true), (Mode::Rounds, true), (Mode::Turns, false)] {
+        // Redhold with seven militia, blue's Bluegate twelve hexes off:
+        // nothing seen coming.
+        let mut rows = vec!["g".repeat(30); 30];
+        rows[5].replace_range(5..6, "c");
+        rows[5].replace_range(17..18, "c");
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n";
+        let cities = "city 5 5\nname Redhold\nside red\nincome 30\ngarrison militia 7\n\
+                      city 5 17\nname Bluegate\nside blue\nwalls 5\ngarrison militia 8\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut s = Setup::solo(&game.map, None, "steady");
+        s.set_players("red=steady,blue=passive").unwrap();
+        s.mode = mode;
+        if fog {
+            s.fog = hexlords::setup::Fog::On;
+        }
+        let mut game = game.with_setup(s);
+        let redhold = Hex::new(5, 5);
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        let home = game
+            .map
+            .units()
+            .of_side(Side::Red)
+            .filter(|u| u.route.last().copied().unwrap_or(u.pos()) == redhold)
+            .count();
+        if fog {
+            assert!(home >= 4, "{mode:?}: four stay, under fog ({home})");
+        } else {
+            assert!(home < 4, "{mode:?}: without fog it sees what comes: its usual two ({home})");
+        }
+    }
+}

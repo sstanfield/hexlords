@@ -77,6 +77,11 @@ pub struct Style {
     /// the entire starting stack into the field and then backfill a
     /// garrison").
     pub opening: u32,
+    /// Under fog of war, how many a city near another side's keeps at the
+    /// least: it cannot see a threat coming (a city sees three hexes, a turn
+    /// on roads goes twenty), and one unit fell to any stack; four make an
+    /// attacker bleed for it.
+    pub border: usize,
 }
 
 /// Balanced: armies around a commander, cities defended as they are
@@ -93,6 +98,7 @@ pub const STEADY: Style = Style {
     nerve: 100,
     masses: true,
     opening: 10,
+    border: 4,
 };
 /// Fast and many: grabs the empty and weak cities first, few defenders,
 /// attacks at lower odds.
@@ -108,6 +114,7 @@ pub const BOLD: Style = Style {
     nerve: 130,
     masses: true,
     opening: 12,
+    border: 3,
 };
 /// Slow and sure: strong defenders, big armies, high odds.
 pub const CAREFUL: Style = Style {
@@ -122,6 +129,7 @@ pub const CAREFUL: Style = Style {
     nerve: 80,
     masses: true,
     opening: 6,
+    border: 5,
 };
 
 pub const STYLES: [Style; 3] = [STEADY, BOLD, CAREFUL];
@@ -290,6 +298,9 @@ const WALLS_GOAL: u32 = 3;
 /// How much further (in hexes) a city another of its stacks goes for may
 /// be than its own choice, for a stack to go there instead.
 const SHARED_GOAL: u32 = 6;
+/// Under fog of war, how near another side's city one of its own is a
+/// border city (`Style::border`): about a turn's march on roads.
+const FRONTIER: u32 = 15;
 /// With this many times a wall's price in its treasury, it raises the walls
 /// of a city in danger before it is short of defenders.
 const RICH_WALLS: u32 = 10;
@@ -588,7 +599,77 @@ impl Agent for Planner {
     }
 
     fn next_order(&mut self, game: &Game, side: Side) -> Order {
-        self.decide(game, side)
+        // (Each try marks those it gave up on done: a few at most.)
+        for _ in 0..MAX_REFUSALS * 4 {
+            let order = self.decide(game, side);
+            if let Some(order) = self.checked(game, side, order) {
+                return order;
+            }
+        }
+        Order::EndTurn
+    }
+}
+
+impl Planner {
+    /// A move it means to give, made one the game takes, or `None` (it gave
+    /// up those units for the turn, and chooses again): a stack that steps
+    /// off the water takes the commanders there with it (a captain who
+    /// rose in a battle over the sea was left in the water, and the move
+    /// refused round after round); and a stack on one hex whose units go
+    /// at different prices (riders with foot, flyers with walkers), each of
+    /// which could get there but not all together (`Game::go_together`),
+    /// sends the most of it that can, the others choosing again. Refused,
+    /// they were orders wasted, and units stuck.
+    fn checked(&mut self, game: &Game, side: Side, order: Order) -> Option<Order> {
+        let Order::Move { mut units, to } = order else { return Some(order) };
+        let map = &game.map;
+        let Some(from) = units.first().and_then(|id| map.units().get(*id)).map(|u| u.pos()) else {
+            return Some(Order::Move { units, to });
+        };
+        let here = |id: &UnitId| map.units().get(*id).is_some_and(|u| u.pos() == from);
+        if !units.iter().all(here) {
+            return Some(Order::Move { units, to });
+        }
+        if map.open_water(from) {
+            let left: Vec<UnitId> = map
+                .units_at(from)
+                .iter()
+                .copied()
+                .filter(|id| id.side == side && map.is_commander(*id) && !units.contains(id))
+                .collect();
+            if !left.is_empty() && !units.iter().any(|id| map.is_commander(*id)) {
+                units.extend(left.into_iter().take(1));
+            }
+        }
+        if game.go_together(&units, to) {
+            return Some(Order::Move { units, to });
+        }
+        // The units by the prices they go at, the most first.
+        let mut by_table: Vec<(crate::state::MoveCostId, Vec<UnitId>)> = Vec::new();
+        for id in &units {
+            let Some(unit) = map.units().get(*id) else { continue };
+            match by_table.iter_mut().find(|(t, _)| *t == unit.move_cost) {
+                Some((_, ids)) => ids.push(*id),
+                None => by_table.push((unit.move_cost, vec![*id])),
+            }
+        }
+        by_table.sort_by_key(|(_, ids)| std::cmp::Reverse(ids.len()));
+        let part = by_table.into_iter().map(|(_, ids)| ids).find(|ids| game.go_together(ids, to));
+        // (An attack only if the part alone is enough.)
+        let enough = |ids: &[UnitId]| {
+            !crate::state::hostile(map, side, to)
+                || game.battle_forecast(ids, to).is_some_and(|f| f.odds >= daring(&self.style, game).0)
+        };
+        match part.filter(|ids| enough(ids)) {
+            Some(part) => {
+                self.done.retain(|id| !units.contains(id) || part.contains(id));
+                Some(Order::Move { units: part, to })
+            }
+            None => {
+                self.done.extend(units.iter().copied());
+                None
+            }
+        }
     }
 }
 
@@ -1166,6 +1247,7 @@ impl Planner {
             }
         }
         let capital = capital(game, side);
+        let fog = game.setup().fog.on();
         let mut staying: Vec<UnitId> = Vec::new();
         let mut short: Vec<Short> = Vec::new();
         for city in map.cities().iter().filter(|c| c.side == side) {
@@ -1175,6 +1257,21 @@ impl Planner {
             // (Early, nothing near: nobody, and the army goes out whole.)
             let opening = danger <= 0.0 && game.turn() <= style.opening;
             let keep = if opening { 0 } else { style.keep + usize::from(Some(city.id) == capital) };
+            // (Under fog, near another side's city, at least `border`.)
+            // (Another side's city as far as it knows, one it has never seen,
+            // or another side's stack it saw.)
+            let border = fog
+                && (map.cities().iter().any(|c| {
+                    let holder = sight.holder(c);
+                    let unseen = !sight.sees(c.pos) && sight.held(c.pos).is_none();
+                    c.pos.distance(city.pos) <= FRONTIER
+                        && sight.knows(c.pos)
+                        && ((holder != side && holder != Side::Grey) || unseen)
+                }) || sight
+                    .ghosts()
+                    .iter()
+                    .any(|g| g.side != side && g.side != Side::Grey && g.at.distance(city.pos) <= FRONTIER));
+            let keep = if border && !opening { keep.max(style.border) } else { keep };
             let mut here: Vec<&Unit> = map
                 .units_at(city.pos)
                 .iter()
@@ -1208,7 +1305,9 @@ impl Planner {
                 held += worth(unit.fighting_power() + walls_bonus(city.walls), game);
                 count += 1;
             }
-            if held < danger || (count == 0 && !opening) {
+            // (A border city under fog with fewer than it keeps is short too.)
+            let thin = border && !opening && count < keep;
+            if held < danger || (count == 0 && !opening) || thin {
                 short.push((city.pos, (danger - held).max(0.0)));
             }
         }
@@ -1489,9 +1588,12 @@ impl Planner {
                     map.city_at(u.pos()).is_some()
                         && map.units_at(u.pos()).iter().filter(|id| id.side == side).count() <= 1
                 };
+                // (Not one at sea: the game refuses what would leave others
+                // there afloat with nothing to carry them, and it asked again
+                // and again.)
                 let junk = soldiers
                     .iter()
-                    .filter(|u| !alone(u))
+                    .filter(|u| !alone(u) && !map.open_water(u.pos()))
                     .filter(|u| units.kind_of(u).is_some_and(|k| k.travel == Travel::Land && k.siege == 0))
                     .filter(|u| !scouts.contains(&Some(u.id())))
                     .min_by_key(|u| (u.power(), std::cmp::Reverse(u.upkeep), u.id().index));
