@@ -344,3 +344,33 @@ fn a_ship_done_in_a_full_port_gets_out() {
         assert!(log.iter().any(|l| l.contains("(Transport)")), "{mode:?}: the ship got out:\n{}", tail(&log));
     }
 }
+
+/// A port that would build a ship for the land across, and lacks only the
+/// gold (the taxes will bring it, the upkeep is there): it waits for it,
+/// and sends nobody home for it. (It sent its soldiers home a few a turn,
+/// for gold it would have had anyway.)
+#[test]
+fn a_ship_it_lacks_the_gold_for_costs_it_no_soldier() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        let mut rows = vec!["w".repeat(30); 30];
+        for row in rows.iter_mut().take(20).skip(10) {
+            *row = format!("{}{}{}", "g".repeat(8), "w".repeat(12), "g".repeat(10));
+        }
+        rows[15] = format!("{}c{}gc{}", "g".repeat(7), "w".repeat(12), "g".repeat(8));
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit levy\nname Levy\nstrength 1\nmoves 12\nprice 1\nupkeep 1\nenter grass 2, city 1\n\
+                     unit transport\nname Transport\nstrength 1\nmoves 16\nprice 30\nupkeep 1\ntravels sea\ncarries 4\n\
+                     enter water 2, city 2\n";
+        let cities = "city 15 7\nname Redport\nside red\nincome 10\nproduce transport 2\ngarrison levy 8\n\
+                      city 15 21\nname Farhold\nincome 10\ngarrison levy\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = Setup::solo(&game.map, None, "passive");
+        setup.set_players("red=steady").unwrap();
+        (setup.mode, setup.gold) = (mode, 0);
+        let mut game = game.with_setup(setup);
+        let log = play(&mut game, 6);
+        let home = log.iter().filter(|l| l.starts_with("red disbands")).count();
+        assert_eq!(home, 0, "{mode:?}: nobody sent home for gold:\n{}", tail(&log));
+    }
+}

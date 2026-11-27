@@ -1690,7 +1690,12 @@ impl Planner {
                     .filter(|u| units.kind_of(u).is_some_and(|k| k.travel == Travel::Land && k.siege == 0))
                     .filter(|u| !scouts.contains(&Some(u.id())))
                     .min_by_key(|u| (u.power(), std::cmp::Reverse(u.upkeep), u.id().index));
-                if let (Some(unit), true) = (junk, self.disbanded < MAX_DISBANDS) {
+                // (Only for upkeep: when what it lacks is gold, the taxes
+                // bring it, and a soldier sent home was lost for nothing.)
+                let ship_upkeep =
+                    own().flat_map(|c| c.units.iter()).filter(|p| ship(p)).map(|p| i64::from(p.upkeep)).min();
+                let short_of_upkeep = ship_upkeep.is_some_and(|u| spare < u);
+                if let (Some(unit), true, true) = (junk, self.disbanded < MAX_DISBANDS, short_of_upkeep) {
                     self.disbanded += 1;
                     return Some(Order::Disband { units: vec![unit.id()] });
                 }

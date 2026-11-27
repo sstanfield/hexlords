@@ -99,7 +99,8 @@ fn across(mode: Mode) -> Game {
     let terrain = format!("30\n30\n{}\n", rows.join("\n"));
     let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 6\nupkeep 1\nenter grass 2, city 1\n\
                  unit transport\nname Transport\nstrength 1\nmoves 16\nprice 8\nupkeep 1\ntravels sea\ncarries 4\n\
-                 enter water 2, city 2\n";
+                 enter water 2, city 2\n\
+                 unit captain\nname Captain\nstrength 2\nmoves 12\ncommander 1\nenter grass 2, city 1\n";
     let cities = "city 15 3\nname Redhold\nside red\nincome 30\ngarrison soldiers 2\n\
                   city 15 7\nname Redport\nside red\nincome 20\ngarrison soldiers\n\
                   city 15 20\nname Farport\nside red\nincome 10\ngarrison soldiers 4\n\
@@ -494,5 +495,96 @@ fn an_empty_ship_far_from_the_land_across_goes_to_load_at_the_port_nearest_it() 
         let unit = game.map.units().get(ship).unwrap();
         let goes = if mode == Mode::Rounds { unit.route.last().copied().unwrap_or(unit.pos()) } else { unit.pos() };
         assert!(goes.row < 25, "{mode:?}: the ship sails north, to load at Northport: to {goes}");
+    }
+}
+
+#[test]
+fn a_commander_does_not_sail_with_a_landing_of_two() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Red's land west with Redport, the sea, and nobody's Eastwick across
+        // (two behind walls) with blue's Bluemoor inland: in Redport a
+        // transport, three soldiers (one keeps the city) and a captain. The
+        // ship sails with two after its wait; the captain stays.
+        let mut rows = vec!["w".repeat(30); 30];
+        for row in rows.iter_mut().take(25).skip(5) {
+            *row = format!("{}{}{}", "g".repeat(8), "w".repeat(12), "g".repeat(10));
+        }
+        rows[15].replace_range(7..8, "c");
+        rows[8].replace_range(20..21, "c");
+        rows[15].replace_range(27..28, "c");
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 6\nupkeep 1\nenter grass 2, city 1\n\
+                     unit transport\nname Transport\nstrength 1\nmoves 16\nprice 8\nupkeep 1\ntravels sea\ncarries 4\n\
+                     enter water 2, city 2\n\
+                     unit captain\nname Captain\nstrength 2\nmoves 12\ncommander 1\nenter grass 2, city 1\n";
+        let cities = "city 15 7\nname Redport\nside red\nincome 20\n\
+                      city 8 20\nname Eastwick\nwalls 2\ngarrison soldiers 2\n\
+                      city 15 27\nname Bluemoor\nside blue\nwalls 5\ngarrison soldiers 8\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = Setup::solo(&game.map, None, "passive");
+        setup.set_players("red=steady,blue=passive").unwrap();
+        (setup.mode, setup.gold) = (mode, 0);
+        let mut game = game.with_setup(setup);
+        let port = Hex::new(15, 7);
+        place(&mut game, Side::Red, "transport", port, 1);
+        place(&mut game, Side::Red, "soldiers", port, 3);
+        place(&mut game, Side::Red, "captain", port, 1);
+        let captain = game.map.units_at(port).iter().copied().find(|id| game.map.is_commander(*id)).unwrap();
+        let ship = game.map.units_at(port)[0];
+        let name = |id: UnitId| format!("{}.{}.{} moves", "red", id.index, id.generation);
+        let (ship_moves, captain_moves) = (name(ship), name(captain));
+        let mut log = Vec::new();
+        headless::play(&mut game, 8, &mut |_, line| log.push(line.to_string())).unwrap();
+        let sailed = log.iter().any(|l| l.starts_with(&ship_moves));
+        // (Carried, a unit moves for nothing.)
+        let at_sea = log.iter().any(|l| l.starts_with(&captain_moves) && l.ends_with("for 0"));
+        assert!(sailed, "{mode:?}: the ship sails");
+        assert!(!at_sea, "{mode:?}: the captain stays with the army");
+    }
+}
+
+#[test]
+fn ships_go_for_land_the_sea_joins_not_an_island_in_a_lake() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Red's land with Redport on the sea; a rich city on an island in a
+        // lake near it, which no ship of the sea can reach; and Seaholm,
+        // poorer, across the sea.
+        let mut rows = vec!["g".repeat(30); 30];
+        for row in rows.iter_mut().take(11).skip(2) {
+            row.replace_range(2..11, &"w".repeat(9));
+        }
+        rows[6].replace_range(6..7, "c");
+        for row in rows.iter_mut().skip(14) {
+            row.replace_range(12..30, &"w".repeat(18));
+        }
+        for row in rows.iter_mut().take(28).skip(22) {
+            row.replace_range(22..28, &"g".repeat(6));
+        }
+        rows[24].replace_range(24..25, "c");
+        rows[16].replace_range(11..12, "c");
+        rows[26].replace_range(26..27, "c");
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 6\nupkeep 1\nenter grass 2, city 1\n\
+                     unit transport\nname Transport\nstrength 1\nmoves 16\nprice 8\nupkeep 1\ntravels sea\ncarries 4\n\
+                     enter water 2, city 2\n";
+        let cities = "city 16 11\nname Redport\nside red\nincome 20\n\
+                      city 6 6\nname Lakeholm\nincome 40\ngarrison soldiers\n\
+                      city 24 24\nname Seaholm\nincome 10\ngarrison soldiers\n\
+                      city 26 26\nname Bluemoor\nside blue\nwalls 5\ngarrison soldiers 8\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = Setup::solo(&game.map, None, "passive");
+        setup.set_players("red=steady,blue=passive").unwrap();
+        (setup.mode, setup.gold) = (mode, 0);
+        let mut game = game.with_setup(setup);
+        let port = Hex::new(16, 11);
+        place(&mut game, Side::Red, "transport", port, 1);
+        place(&mut game, Side::Red, "soldiers", port, 4);
+        let ship = game.map.units_at(port)[0];
+        let ship_moves = format!("red.{}.{} moves", ship.index, ship.generation);
+        let mut log = Vec::new();
+        headless::play(&mut game, 6, &mut |_, line| log.push(line.to_string())).unwrap();
+        assert!(log.iter().any(|l| l.starts_with(&ship_moves)), "{mode:?}: the ship sails, for Seaholm");
     }
 }

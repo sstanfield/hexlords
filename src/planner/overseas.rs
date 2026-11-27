@@ -53,6 +53,9 @@ const HOLD_TURNS: u32 = 2;
 /// How many turns at the most a ship at the water beside its target waits
 /// offshore for a landing strong enough for what could come to the shore.
 const LANDING_WAIT: u32 = 3;
+/// How many soldiers aboard at the least for a commander in port to sail
+/// with them.
+const COMMANDER_ABOARD: usize = 4;
 /// How much nearer (in hexes) to the city across another port of its must
 /// be for an empty ship to go there to load (`stage`): about a turn's
 /// sailing.
@@ -291,9 +294,29 @@ impl Planner {
                     .map(|u| u.pos()),
             )
             .collect();
+        // (Only land its ships can sail to: one by straight line on a lake
+        // or the other ocean kept its ships in port for good.)
+        let ports: Vec<Hex> = map
+            .cities()
+            .iter()
+            .filter(|c| c.side == side && across.piece(c.pos) == across.main())
+            .filter(|c| map.neighbours(c.pos).any(|h| map.open_water(h)))
+            .map(|c| c.pos)
+            .collect();
+        let mut by_sea: Vec<(u32, bool)> = Vec::new();
+        let mut sails = |piece: u32| match by_sea.iter().find(|(p, _)| *p == piece) {
+            Some((_, joins)) => *joins,
+            None => {
+                let joins = ports.iter().any(|port| sea_joins(map, *port, &|h| across.piece(h) == piece));
+                by_sea.push((piece, joins));
+                joins
+            }
+        };
+        let flies = map.units().of_side(side).any(|u| map.contains(u.pos()) && map.travel(u.id()) == Travel::Air);
         let chosen = targets
             .iter()
             .filter_map(|id| map.cities().get(*id))
+            .filter(|c| flies || ports.is_empty() || sails(across.piece(c.pos)))
             .map(|c| {
                 let piece = across.piece(c.pos);
                 let foothold = mine.iter().filter(|h| across.piece(**h) == piece).map(|h| h.distance(c.pos)).min();
@@ -511,7 +534,11 @@ impl Planner {
             let mut riders: Vec<UnitId> = aboard.iter().copied().filter(|id| !map.is_commander(*id)).collect();
             let capacity = map.carries(ship.id()) as usize;
             riders.truncate(capacity);
-            riders.extend(aboard.iter().copied().filter(|id| map.is_commander(*id)).take(1));
+            // (A commander goes with a landing worth leading, not with two:
+            // the army it gathers is left without it.)
+            if riders.len() >= COMMANDER_ABOARD || at_sea {
+                riders.extend(aboard.iter().copied().filter(|id| map.is_commander(*id)).take(1));
+            }
             // It loads, in port or on the water beside its own land (a ship
             // done in a full port steps out onto the water: six once sat
             // there for a hundred rounds, empty, going for a port with no

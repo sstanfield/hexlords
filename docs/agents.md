@@ -198,7 +198,8 @@ Each turn, order by order, it:
      it has them; when it can keep none (its taxes spent on upkeep), or one
      is done and waits for the gold, it stops its other work and builds
      nothing else until it has the ship, and with no work left to stop
-     sends home its weakest walkers, a few a turn, to make room. A ship
+     sends home its weakest walkers, a few a turn, to make room, when it is
+     the upkeep it lacks (gold, the taxes bring). A ship
      being built is never the work it stops when the upkeep is more than
      the taxes; and one done in a full port, where it would wait for room
      for ever, is let out: the weakest there steps out beside the city, or
@@ -207,8 +208,11 @@ Each turn, order by order, it:
      the far south took forty rounds to reach an island with four aboard,
      while a port beside it built none). In port the ship takes on its free walkers of that land
      nearest to it (within 15 hexes), and sails when it is full, or after
-     three turns with two aboard, to the water beside the city across most
-     worth it (soonest there, and nearest to the city): every ship, and the
+     three turns with two aboard (a commander in port sails with four
+     aboard or more, not with two: the army it gathers would be left
+     without it), to the water beside the city across most
+     worth it (of the land its ships can sail to: one on an island in a
+     lake kept them in port for good) (soonest there, and nearest to the city): every ship, and the
      wing, go for one city across, until it is taken, and then for one on
      the land where it has a foothold, so that each wave lands where the
      last did. The water it goes to is beside the city, or beside land of
