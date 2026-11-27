@@ -254,6 +254,61 @@ pub fn reach_by(map: &Map, unit: &Unit, (open, steps): (&dyn Fn(Hex) -> Passage,
     seen
 }
 
+/// [`reach_by`] as it goes: it searches only as far as it must to say if
+/// a hex is in the reach (all of it, for one that is not), and keeps what it
+/// found for the next. The same answers.
+pub struct Reach<'a> {
+    map: &'a Map,
+    open: Box<dyn Fn(Hex) -> Passage + 'a>,
+    steps: Box<dyn Fn(Hex, Hex) -> Option<u16> + 'a>,
+    origin: Hex,
+    seen: Vec<bool>,
+    todo: Vec<Hex>,
+}
+
+impl<'a> Reach<'a> {
+    pub fn new(
+        map: &'a Map,
+        origin: Hex,
+        open: Box<dyn Fn(Hex) -> Passage + 'a>,
+        steps: Box<dyn Fn(Hex, Hex) -> Option<u16> + 'a>,
+    ) -> Reach<'a> {
+        let mut seen = vec![false; usize::from(map.rows()) * usize::from(map.cols())];
+        let mut todo = Vec::new();
+        if map.contains(origin) {
+            seen[usize::from(origin.row) * usize::from(map.cols()) + usize::from(origin.col)] = true;
+            todo.push(origin);
+        }
+        Reach { map, open, steps, origin, seen, todo }
+    }
+
+    fn index(&self, h: Hex) -> usize {
+        usize::from(h.row) * usize::from(self.map.cols()) + usize::from(h.col)
+    }
+
+    /// True if `target` is in the reach.
+    pub fn has(&mut self, target: Hex) -> bool {
+        if !self.map.contains(target) {
+            return false;
+        }
+        while !self.seen[self.index(target)] {
+            let Some(hex) = self.todo.pop() else { return false };
+            if hex != self.origin && (self.open)(hex) == Passage::Stop {
+                continue;
+            }
+            for next in self.map.neighbours(hex) {
+                let i = self.index(next);
+                if self.seen[i] || (self.open)(next) == Passage::Blocked || (self.steps)(hex, next).is_none() {
+                    continue;
+                }
+                self.seen[i] = true;
+                self.todo.push(next);
+            }
+        }
+        true
+    }
+}
+
 /// What a step from `from` to the neighbouring hex `to` costs, or `None` if it
 /// cannot be made.
 ///

@@ -45,7 +45,7 @@ pub(super) struct Foe {
     worth: f64,
     /// Where the slowest of it gets with a turn's movement (and what it may
     /// have kept), and how fast that one is.
-    range: MoveRange,
+    range: Rc<MoveRange>,
     speed: u32,
 }
 
@@ -62,7 +62,7 @@ impl Foe {
 
 /// The other sides' stacks `side` sees (not nobody's: those stay where they
 /// are), each with its reach.
-pub(super) fn foes(game: &Game, side: Side) -> Vec<Foe> {
+pub(super) fn foes(game: &Game, side: Side, memo: &mut super::memo::Memo) -> Vec<Foe> {
     let map = &game.map;
     let mut stacks: Vec<(Hex, Vec<&Unit>)> = Vec::new();
     for unit in map.units().iter().filter(|u| u.side() != side && u.side() != Side::Grey && map.contains(u.pos())) {
@@ -71,16 +71,20 @@ pub(super) fn foes(game: &Game, side: Side) -> Vec<Foe> {
             None => stacks.push((unit.pos(), vec![unit])),
         }
     }
-    let foe = |(at, units): (Hex, Vec<&Unit>)| {
+    let mut foe = |(at, units): (Hex, Vec<&Unit>)| {
         // At the pace of its slowest (a commander keeps up with the rest).
         let soldiers = units.iter().filter(|u| !map.is_commander(u.id())).min_by_key(|u| u.base_move_points);
         let slowest = soldiers.or(units.first())?;
         let mut fresh = (*slowest).clone();
         fresh.movement = fresh.base_move_points.saturating_add(2);
         let worth = units.iter().map(|u| worth(u.fighting_power(), game)).sum();
-        Some(Foe { at, worth, range: compute_range(map, &fresh), speed: fresh.speed() })
+        let mut ids: Vec<UnitId> = units.iter().map(|u| u.id()).collect();
+        ids.sort_by_key(|id| (id.side.index(), id.index, id.generation));
+        let (range, _) =
+            memo.foes.entry((at, ids)).or_insert_with(|| (Rc::new(compute_range(map, &fresh)), fresh.movement)).clone();
+        Some(Foe { at, worth, range, speed: fresh.speed() })
     };
-    stacks.into_iter().filter_map(foe).collect()
+    stacks.into_iter().filter_map(&mut foe).collect()
 }
 
 /// What the strongest of `foes` that could be on `hex` is worth: by the
@@ -135,7 +139,7 @@ impl Planner {
         match &self.foes {
             Some((of, foes)) if *of == now => foes.clone(),
             _ => {
-                let foes = Rc::new(foes(game, side));
+                let foes = Rc::new(foes(game, side, &mut self.memo.borrow_mut()));
                 self.foes = Some((now, foes.clone()));
                 foes
             }

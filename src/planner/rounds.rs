@@ -81,7 +81,8 @@ impl Planner {
         if free.is_empty() {
             return Order::EndTurn;
         }
-        let ranges: Vec<(UnitId, MoveRange)> = free.iter().map(|u| (u.id(), game.known_range(u, sight))).collect();
+        let ranges: Vec<(UnitId, std::rc::Rc<MoveRange>)> =
+            free.iter().map(|u| (u.id(), self.memo.borrow_mut().range(game, u, sight))).collect();
         let cost = |id: UnitId, hex: Hex| ranges.iter().find(|(u, _)| *u == id).and_then(|(_, r)| r.cost(hex));
         let reaches = |id: UnitId, hex: Hex| cost(id, hex).is_some();
         // When a unit of its own gets to a hex, going there by itself.
@@ -595,7 +596,7 @@ mod tests {
         put(&mut game, Side::Blue, "riders", Hex::new(5, 20), 1);
         put(&mut game, Side::Blue, "soldiers", Hex::new(25, 20), 2);
         put(&mut game, Side::Grey, "soldiers", MIDWAY, 1);
-        let foes = foes(&game, Side::Red);
+        let foes = foes(&game, Side::Red, &mut crate::planner::memo::Memo::default());
         assert_eq!(foes.len(), 2, "blue's two stacks: nobody's garrison stays where it is");
         let (riders, soldiers) = (&foes[0], &foes[1]);
         assert_eq!(riders.there_by(Hex::new(5, 17)), Some(6 * ROUND / 20));

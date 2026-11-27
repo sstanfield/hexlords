@@ -116,7 +116,9 @@ pub struct Map {
     rows: u16,
     cols: u16,
     /// Row-major: `tiles[row * cols + col]`.
-    tiles: Vec<Tile>,
+    /// (Shared until one of them changes: a view of the game, made for
+    /// every order an agent gives, costs no copy of them.)
+    tiles: std::rc::Rc<Vec<Tile>>,
     /// The hex the player points at. C++: Map::row, Map::col
     pub cursor: Hex,
     units: Units,
@@ -136,7 +138,7 @@ impl Map {
         Ok(Map {
             rows,
             cols,
-            tiles: vec![Tile::new(default); usize::from(rows) * usize::from(cols)],
+            tiles: std::rc::Rc::new(vec![Tile::new(default); usize::from(rows) * usize::from(cols)]),
             cursor: Hex::new(rows / 2, cols / 2),
             units: Units::new(),
             cities: Cities::new(),
@@ -175,7 +177,7 @@ impl Map {
                 }
                 let kind = TileType::from_char(ch.to_ascii_lowercase())
                     .ok_or_else(|| parse_error(format!("unknown terrain '{ch}' at column {}", c + 1)))?;
-                let tile = &mut map.tiles[r * width + c];
+                let tile = &mut std::rc::Rc::make_mut(&mut map.tiles)[r * width + c];
                 (tile.kind, tile.road) = (kind, ch.is_ascii_uppercase());
                 count += 1;
             }
@@ -236,7 +238,7 @@ impl Map {
     pub fn tile_mut(&mut self, hex: Hex) -> Option<&mut Tile> {
         let i = self.index(hex)?;
         self.terrain_changed();
-        Some(&mut self.tiles[i])
+        Some(&mut std::rc::Rc::make_mut(&mut self.tiles)[i])
     }
 
     /// A number that goes up whenever the map changes (its terrain, its units,
@@ -417,7 +419,7 @@ impl Map {
         if !self.has_room(hex, id) {
             return Err(PlaceError::StackFull);
         }
-        self.tiles[i].units.push(id);
+        std::rc::Rc::make_mut(&mut self.tiles)[i].units.push(id);
         if let Some(unit) = self.units.get_mut(id) {
             unit.set_pos(hex);
         }
@@ -427,7 +429,7 @@ impl Map {
 
     fn remove_from_tile(&mut self, id: UnitId, hex: Hex) {
         if let Some(i) = self.index(hex) {
-            self.tiles[i].units.retain(|u| *u != id);
+            std::rc::Rc::make_mut(&mut self.tiles)[i].units.retain(|u| *u != id);
         }
     }
 
@@ -500,7 +502,7 @@ impl Map {
                 }
             }
             if let Some(i) = self.index(hex) {
-                self.tiles[i].units = units;
+                std::rc::Rc::make_mut(&mut self.tiles)[i].units = units;
             }
         }
         self.changed();
@@ -523,7 +525,7 @@ impl Map {
         if here.len() != order.len() || !order.iter().all(|u| here.contains(u)) {
             return false;
         }
-        self.tiles[i].units = order.to_vec();
+        std::rc::Rc::make_mut(&mut self.tiles)[i].units = order.to_vec();
         self.changed();
         true
     }
@@ -531,7 +533,7 @@ impl Map {
     /// Remove every unit on a hex. Returns how many there were. C++: Map::killTile
     pub fn kill_tile(&mut self, hex: Hex) -> usize {
         let Some(i) = self.index(hex) else { return 0 };
-        let ids = std::mem::take(&mut self.tiles[i].units);
+        let ids = std::mem::take(&mut std::rc::Rc::make_mut(&mut self.tiles)[i].units);
         for id in &ids {
             self.units.delete(*id);
         }

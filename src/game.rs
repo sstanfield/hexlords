@@ -3414,6 +3414,13 @@ impl Game {
         crate::state::movement::reach_by(&self.map, unit, (&pass, &steps))
     }
 
+    /// [`Game::known_reach`] searched as it is asked (`Reach::has`).
+    pub fn known_reacher<'a>(&'a self, unit: &'a Unit, sight: &'a Sight) -> Option<crate::state::movement::Reach<'a>> {
+        let costs = self.map.units().move_cost(unit.move_cost)?;
+        let (pass, steps) = self.ground(unit, costs, sight);
+        Some(crate::state::movement::Reach::new(&self.map, unit.pos(), Box::new(pass), Box::new(steps)))
+    }
+
     /// [`Game::known_step_toward`] at the prices of `table`.
     fn known_step_toward_by(
         &self,
@@ -3530,10 +3537,15 @@ impl Game {
 
     /// A copy of the game without what a view leaves out anyway: its
     /// history, the battles kept for the screen, what is watched, and the
-    /// journal of every step since the start. (`view_for` is made for
-    /// every order an agent gives, and copying those, which grow all game,
-    /// was much of a long game's time.)
-    fn bare(&self) -> Game {
+    /// journal of every step since the start; and of what the sides have
+    /// seen, only `side`'s. (`view_for` is made for every order an agent
+    /// gives, and copying those, which grow all game or are the map's size
+    /// for each side, was much of a long game's time.)
+    fn bare(&self, side: Side) -> Game {
+        let own = |i: usize| i == side.index();
+        let mine = |all: &Vec<Vec<bool>>| -> Vec<Vec<bool>> {
+            all.iter().enumerate().map(|(i, v)| if own(i) { v.clone() } else { Vec::new() }).collect()
+        };
         Game {
             map: self.map.clone(),
             selected: self.selected.clone(),
@@ -3556,11 +3568,11 @@ impl Game {
             watched: None,
             emerging: self.emerging,
             promoted: self.promoted.clone(),
-            trail: self.trail.clone(),
-            memory: self.memory.clone(),
-            held: self.held.clone(),
+            trail: mine(&self.trail),
+            memory: self.memory.iter().enumerate().map(|(i, v)| if own(i) { v.clone() } else { Vec::new() }).collect(),
+            held: self.held.iter().enumerate().map(|(i, v)| if own(i) { v.clone() } else { Vec::new() }).collect(),
             first_walls: self.first_walls.clone(),
-            explored: self.explored.clone(),
+            explored: mine(&self.explored),
             raised: self.raised.clone(),
             eased: self.eased,
             rally_points: self.rally_points.clone(),
@@ -3590,7 +3602,7 @@ impl Game {
     /// (What it does keep of the other sides' units in sight, their kinds
     /// and strengths, is what the odds before an attack tell a person.)
     pub fn view_for(&self, side: Side) -> Game {
-        let mut view = self.bare();
+        let mut view = self.bare(side);
         (view.history, view.fights, view.fought, view.undo) = (Vec::new(), Vec::new(), Vec::new(), None);
         view.journal = None;
         (view.watched, view.journal, view.frozen) = (None, None, false);

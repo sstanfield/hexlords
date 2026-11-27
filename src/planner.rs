@@ -36,6 +36,7 @@ use crate::state::{
     CityId, Hex, HexSide, MAX_STACK, Side, TileType, Travel, Unit, UnitId, UnitProd, compute_range, hostile,
 };
 
+mod memo;
 mod overseas;
 mod rounds;
 mod wary;
@@ -135,6 +136,8 @@ pub struct Planner {
     /// worked out (`spot`: the round, the side, and in turns the map's
     /// revision then).
     foes: Option<wary::Spotted>,
+    /// Ranges kept between its orders (`memo`).
+    memo: std::cell::RefCell<memo::Memo>,
     /// Its walkers' land, in pieces, as last worked out (`overseas`); and
     /// its ships that load in port, each since the turn it began.
     lands: Option<overseas::Remembered>,
@@ -168,6 +171,7 @@ impl Planner {
             disbanded: 0,
             turnwise: false,
             foes: None,
+            memo: std::cell::RefCell::new(memo::Memo::default()),
             lands: None,
             loading: Vec::new(),
             late: false,
@@ -540,6 +544,7 @@ impl Agent for Planner {
 
 impl Planner {
     fn decide(&mut self, game: &Game, side: Side) -> Order {
+        self.memo.borrow_mut().refresh(game, side);
         if self.turn != Some((game.turn(), side)) {
             self.turn = Some((game.turn(), side));
             self.done.clear();
@@ -592,8 +597,8 @@ impl Planner {
         if free.is_empty() {
             return Order::EndTurn;
         }
-        let ranges: Vec<(UnitId, crate::state::MoveRange)> =
-            free.iter().map(|u| (u.id(), game.known_range(u, &sight))).collect();
+        let ranges: Vec<(UnitId, std::rc::Rc<crate::state::MoveRange>)> =
+            free.iter().map(|u| (u.id(), self.memo.borrow_mut().range(game, u, &sight))).collect();
         let reaches = |id: UnitId, hex: Hex| ranges.iter().any(|(u, r)| *u == id && r.cost(hex).is_some());
 
         // A threatened city first: free units that can get in this turn do.
@@ -1376,9 +1381,9 @@ impl Planner {
         scored.sort_by_key(|(score, i, _)| (std::cmp::Reverse(*score), *i));
         // (Those it has no way to at all, known in one search: the cities
         // across the water were a whole-map search each, every order.)
-        let reach = game.known_reach(lead, sight);
-        let cols = usize::from(map.cols());
-        let way = |h: Hex| reach.get(usize::from(h.row) * cols + usize::from(h.col)).copied().unwrap_or(false);
+        // (Searched only as far as it must: the best is most often near.)
+        let reach = std::cell::RefCell::new(game.known_reacher(lead, sight));
+        let way = |h: Hex| reach.borrow_mut().as_mut().is_some_and(|r| r.has(h));
         let best =
             scored.iter().find(|(_, _, to)| way(*to) && game.known_step_toward(lead, *to, &room, sight).is_some());
         if best.is_none() {
