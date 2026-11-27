@@ -243,7 +243,9 @@ Each turn, order by order, it:
      its share). The empty ship goes back to its port for more; with
      riders at sea, it goes on even when a raid on its own land gives it
      something nearer to take; with nothing at all across, it is sent home
-     for good (and a ship being built is stopped, however far along: one
+     for good; a ship in port holds nobody while it has nowhere to go
+     (it held a whole starting army in its capital port, round after
+     round), nor those it loaded when it finds nowhere to sail (and a ship being built is stopped, however far along: one
      was finished, paid for, and sent home the round it was), and riders
      at sea with no shore beside them go home with it. Room on a hex is
      counted as the game counts it (eight and a commander, the ship one of

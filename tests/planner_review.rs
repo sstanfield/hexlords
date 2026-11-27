@@ -740,3 +740,40 @@ fn a_side_with_a_ferry_builds_a_warship() {
         assert_eq!(building.as_deref(), Some("warship"), "{mode:?}");
     }
 }
+
+#[test]
+fn a_transport_in_its_port_does_not_hold_the_army_standing_there() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Red's capital is a port, with its army and a transport in it;
+        // nobody's Westwick to take on its own land, and blue across the
+        // sea (something across, nothing worth the crossing yet). The army
+        // marches; it stood still, round after round, "aboard".
+        let mut rows = vec![format!("{}{}{}", "g".repeat(10), "w".repeat(10), "g".repeat(10)); 30];
+        rows[15].replace_range(9..10, "c");
+        rows[15].replace_range(3..4, "c");
+        rows[15].replace_range(25..26, "c");
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 6\nupkeep 1\nenter grass 2, city 1\n\
+                     unit transport\nname Transport\nstrength 1\nmoves 16\nprice 8\nupkeep 1\ntravels sea\ncarries 6\n\
+                     enter water 2, city 2\n";
+        let cities = "city 15 9\nname Redport\nside red\nincome 20\ngarrison soldiers 4\ngarrison transport\n\
+                      city 15 3\nname Westwick\nincome 10\ngarrison soldiers\n\
+                      city 15 25\nname Bluemoor\nside blue\nwalls 5\ngarrison soldiers 8\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = Setup::solo(&game.map, None, "passive");
+        setup.set_players("red=steady,blue=passive").unwrap();
+        setup.mode = mode;
+        let mut game = game.with_setup(setup);
+        let port = Hex::new(15, 9);
+        agents::play_turn(&mut game, &mut Planner::new(STEADY));
+        let soldiers = game.map.units().kind_named("soldiers");
+        let out = game
+            .map
+            .units()
+            .of_side(Side::Red)
+            .filter(|u| u.kind == soldiers && u.route.last().copied().unwrap_or(u.pos()) != port)
+            .count();
+        assert!(out >= 3, "{mode:?}: the army goes for Westwick ({out} of 4)");
+    }
+}

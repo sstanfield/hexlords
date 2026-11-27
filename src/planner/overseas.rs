@@ -533,7 +533,12 @@ impl Planner {
                         return Some(order);
                     }
                 }
-                self.done.extend(aboard.iter().copied());
+                // (In port nobody is aboard yet: they are free. It held them
+                // all, a whole starting army in its capital port, round after
+                // round, while it had nothing across to go for.)
+                if at_sea {
+                    self.done.extend(aboard.iter().copied());
+                }
                 continue;
             }
             if targets.is_empty() {
@@ -632,15 +637,18 @@ impl Planner {
                 continue;
             }
             if soldiers >= capacity || (waited && soldiers >= LEAST_ABOARD.min(capacity)) {
-                self.done.extend(riders.iter().copied());
                 let order = self
                     .reinforce(game, (side, sight), ship, &riders, &across)
                     .or_else(|| self.sail_or_land(game, (side, sight), ship, &riders, &targets, &across));
                 if let Some(order) = order {
+                    self.done.extend(riders.iter().copied());
                     self.loading.retain(|(id, _)| *id != ship.id());
                     self.bound.retain(|(_, s)| *s != ship.id());
                     return Some(order);
                 }
+                // (Loaded, and nowhere to sail: those aboard are free again,
+                // and it loads anew; held, they waited in port for good.)
+                self.loading.retain(|(id, _)| *id != ship.id());
             } else {
                 // (Those aboard wait with it.)
                 self.done.extend(riders.iter().copied());
