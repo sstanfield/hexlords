@@ -1307,3 +1307,38 @@ fn under_total_fog_a_city_never_known_is_not_faced() {
     let home = game.map.units().of_side(Side::Red).filter(|u| u.pos() == redhold).count();
     assert!(home < STEADY.home, "no home guard against what it never knew ({home})");
 }
+
+#[test]
+fn under_fog_a_capital_facing_another_side_posts_a_picket_on_the_way() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Redhold, red's capital, with eight militia (six its home guard);
+        // blue's Bluegate fourteen hexes east, seen by a red scout beside
+        // it. One goes out on the way to Bluegate, to see what comes (a fat
+        // stack was seen a march off, the round before it took Azrubel).
+        let mut rows = vec!["g".repeat(30); 30];
+        rows[5].replace_range(5..6, "c");
+        rows[5].replace_range(19..20, "c");
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n";
+        let cities = "city 5 5\nname Redhold\nside red\ncapital red\nincome 30\ngarrison militia 8\n\
+                      city 5 19\nname Bluegate\nside blue\nwalls 5\ngarrison militia 8\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut s = Setup::solo(&game.map, None, "steady");
+        s.set_players("red=steady,blue=passive").unwrap();
+        (s.mode, s.fog) = (mode, hexlords::setup::Fog::On);
+        let mut game = game.with_setup(s);
+        let redhold = Hex::new(5, 5);
+        let garrison: Vec<UnitId> = game.map.units_at(redhold).to_vec();
+        place(&mut game, Side::Red, "militia", Hex::new(7, 19), 1);
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        let out: Vec<Hex> = garrison
+            .iter()
+            .filter_map(|id| game.map.units().get(*id))
+            .map(|u| u.route.last().copied().unwrap_or(u.pos()))
+            .filter(|h| *h != redhold)
+            .collect();
+        assert_eq!(out.len(), 1, "{mode:?}: one goes out: {out:?}");
+        assert!(out[0].col > redhold.col, "{mode:?}: toward Bluegate: {out:?}");
+    }
+}

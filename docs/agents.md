@@ -160,7 +160,11 @@ Each turn, order by order, it:
    full stacks were thirty hexes off for the six rounds green's eights came
    on); and under fog, where a stack is seen a march off, too late to call
    an army home, its capital within three marches of another side's city
-   keeps its style's `home` guard (steady six, bold five, careful eight);
+   keeps its style's `home` guard (steady six, bold five, careful eight),
+   and a picket: its fastest soldier near home, out a march and a half on
+   the way to the nearest enemy city it knows, to see what comes before it
+   strikes (ondaril under fog, 8 games: blue 4.8 cities at round 100, was
+   1.5; Azrubel fell in 5, was 7) (not `novice`);
 3. strikes where the game's own odds (`Game::battle_forecast`, with the
    rules in them) are good enough for its style (its commander stays out
    of an attack its soldiers make without it, and goes into one they

@@ -99,6 +99,10 @@ impl Planner {
         if let Some(order) = self.recall(game, (side, sight), &free) {
             return order;
         }
+        // Under fog, a picket out on the way the enemy would come.
+        if let Some(order) = self.picket(game, (side, sight), &free) {
+            return order;
+        }
 
         // Attacks: the cities most worth taking, the other sides' stacks
         // near its cities, then stacks in the field near its units.

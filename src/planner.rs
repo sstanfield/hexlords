@@ -101,6 +101,9 @@ pub struct Style {
     pub home: usize,
     /// Whether a fat stack coming calls its field army home (`recall`).
     pub recall: bool,
+    /// Whether, under fog, its capital facing another side keeps a picket
+    /// out on the way the enemy would come (`picket`).
+    pub picket: bool,
 }
 
 /// Balanced: armies around a commander, cities defended as they are
@@ -122,6 +125,7 @@ pub const STEADY: Style = Style {
     fronts: 3,
     home: 6,
     recall: true,
+    picket: true,
 };
 /// Fast and many: grabs the empty and weak cities first, few defenders,
 /// attacks at lower odds.
@@ -142,6 +146,7 @@ pub const BOLD: Style = Style {
     fronts: 2,
     home: 5,
     recall: true,
+    picket: true,
 };
 /// Slow and sure: strong defenders, big armies, high odds.
 pub const CAREFUL: Style = Style {
@@ -161,6 +166,7 @@ pub const CAREFUL: Style = Style {
     fronts: 4,
     home: 8,
     recall: true,
+    picket: true,
 };
 
 /// For a beginner (the owner, 2026-11-27: "eventually we will need 'dumber'
@@ -187,6 +193,7 @@ pub const NOVICE: Style = Style {
     fronts: 0,
     home: 2,
     recall: false,
+    picket: false,
 };
 
 pub const STYLES: [Style; 4] = [STEADY, BOLD, CAREFUL, NOVICE];
@@ -239,6 +246,10 @@ pub struct Planner {
     defending: Vec<(UnitId, Hex, u32)>,
     /// Its capital, kept while it holds it (`Planner::seat`).
     seat: Option<CityId>,
+    /// Its picket, and the round its post was worked out with it
+    /// (`picket`).
+    picket: Option<UnitId>,
+    post: Option<(u32, Hex)>,
     /// Where its armies gather this turn: its commander's hex at the start
     /// of the turn (or its biggest stack's).
     hub: Option<Hex>,
@@ -303,6 +314,8 @@ impl Planner {
             recalled: Vec::new(),
             defending: Vec::new(),
             seat: None,
+            picket: None,
+            post: None,
             hub: None,
             blocked: Vec::new(),
             refusals: 0,
@@ -623,6 +636,8 @@ const MENACE_MARCHES: u32 = 2;
 /// and the army called home went from one to the other).
 const RECALL_MARCHES: u32 = 3;
 const DEFEND_ROUNDS: u32 = 2;
+/// How far out, in half marches, its picket stands from its capital.
+const PICKET_HALF_MARCHES: u32 = 3;
 /// How many marches from another side's city its capital is a frontier one
 /// (`Style::home`).
 const HOME_MARCHES: u32 = 3;
@@ -1013,6 +1028,10 @@ impl Planner {
         if let Some(order) = self.recall(game, (side, &sight), &free) {
             return order;
         }
+        // Under fog, a picket out on the way the enemy would come.
+        if let Some(order) = self.picket(game, (side, &sight), &free) {
+            return order;
+        }
 
         // Strikes: the other sides' stacks near its cities, then the cities
         // most worth taking, then stacks in the field near its units.
@@ -1325,6 +1344,10 @@ impl Planner {
             .into_iter()
             .filter_map(|h| {
                 let there: Vec<UnitId> = map.units_at(h).to_vec();
+                // (Not its picket, out to see: it is no army to join.)
+                if self.picket.is_some_and(|p| there.contains(&p)) {
+                    return None;
+                }
                 let mates: Vec<UnitId> = there.iter().copied().filter(|id| !staying.contains(id)).collect();
                 let count = soldiers(&mates);
                 // (In rounds: not a stack that has gone somewhere else this
@@ -1726,6 +1749,81 @@ impl Planner {
             }
         }
         None
+    }
+
+    /// Under fog, its capital facing another side (an enemy city within
+    /// `HOME_MARCHES` marches and a march, on its land) keeps a picket: its
+    /// fastest soldier near home, out a march and a half on the way to the
+    /// nearest enemy city, where it sees what comes before it strikes. (A
+    /// fat stack was seen a march off, the round before it took Azrubel:
+    /// too late for `recall`.) One order for the picket, or none (it stands
+    /// at its post, or there is none).
+    pub(super) fn picket(&mut self, game: &Game, (side, sight): (Side, &Sight), free: &[&Unit]) -> Option<Order> {
+        if !self.style.picket || !game.setup().fog.on() || game.turn() <= self.style.opening {
+            return None;
+        }
+        let map = &game.map;
+        let home = map.cities().get(self.seat?)?.pos;
+        let (_, march) = soldiering(game);
+        let land = self.across(game, side, sight);
+        let walks = |h: Hex| land.piece(h) != 0 && land.piece(h) == land.piece(home);
+        let foe = map
+            .cities()
+            .iter()
+            .filter(|c| {
+                let holder = sight.holder(c);
+                holder != side && holder != Side::Grey && sight.knows(c.pos) && walks(c.pos)
+            })
+            .min_by_key(|c| (c.pos.distance(home), c.pos.row, c.pos.col))?;
+        if foe.pos.distance(home) > (HOME_MARCHES + 1) * march {
+            return None;
+        }
+        let soldier = |u: &&Unit| map.travel(u.id()) == Travel::Land && !map.is_commander(u.id());
+        // (Its picket while it lives: spent for the turn, it is not free,
+        // and another was sent out after it.)
+        let alive = self.picket.filter(|id| map.units().get(*id).is_some_and(|u| u.side() == side));
+        let unit = match alive {
+            Some(id) => free.iter().copied().find(|u| u.id() == id)?,
+            None => {
+                let unit = free
+                    .iter()
+                    .copied()
+                    .filter(soldier)
+                    .filter(|u| !self.done.contains(&u.id()) && u.pos().distance(home) <= 2 * march)
+                    .max_by_key(|u| (u.base_move_points, std::cmp::Reverse(u.fighting_power()), u.id().index))?;
+                self.picket = Some(unit.id());
+                unit
+            }
+        };
+        if self.done.contains(&unit.id()) {
+            return None;
+        }
+        self.done.push(unit.id());
+        // Its post: on its way to the enemy city, the first hex a march and
+        // a half from home (worked out once a round).
+        let post = match self.post.filter(|(round, _)| *round == game.turn()) {
+            Some((_, post)) => post,
+            None => {
+                let mut far = unit.clone();
+                far.movement = u32::MAX / 4;
+                let way = game.known_way(&far, foe.pos, sight)?;
+                let out = PICKET_HALF_MARCHES * march / 2;
+                let post = way
+                    .iter()
+                    .map(|(h, _)| *h)
+                    .take_while(|h| *h != foe.pos)
+                    .find(|h| h.distance(home) >= out)
+                    .or_else(|| way.iter().map(|(h, _)| *h).take_while(|h| *h != foe.pos).last())?;
+                self.post = Some((game.turn(), post));
+                post
+            }
+        };
+        if unit.pos() == post {
+            return None;
+        }
+        let (left_be, turn) = (self.blocked.clone(), game.turn());
+        let blocked = move |h: Hex| left_be.iter().any(|(b, until)| *b == h && turn <= *until);
+        advance(game, (side, sight), (&[unit.id()], unit), post, &blocked)
     }
 
     /// Its capital (`capital`): the city the map marks, while it holds it;
