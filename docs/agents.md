@@ -43,12 +43,14 @@ anywhere else.
 The same options set up a game in the window: `--map` with `--players`,
 `--mode turns|rounds`, `--order fixed|drawn`, `--seed`, `--chance <0-10>`,
 `--battles lines|strength`, `--no-wounds`, `--no-blows-back`, `--cap <n>`, `--gold <n>`, and `--fog` or
-`--total-fog` (without `--map`, the new game screen sets them). To compare
-two ways of fighting, play the same seeds with each:
+`--total-fog` (without `--map`, the new game screen sets them; a game
+starts from the one way a new game fights for now, `Rules::PLAYED`:
+strength against strength, wounds that last, losers hitting back). To
+compare two ways of fighting, play the same seeds with each:
 
 ```sh
 for seed in 1 2 3 4 5 6; do
-  cargo run -q --release -- --headless --map assets/maps/continent --seed $seed --battles strength | head -1
+  cargo run -q --release -- --headless --map assets/maps/continent --seed $seed --battles lines | head -1
 done
 ```
 
