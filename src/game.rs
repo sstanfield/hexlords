@@ -2000,10 +2000,14 @@ impl Game {
         // (another side's units, who holds a city, land never seen): what
         // was seen cannot be unseen.
         let final_ = events.iter().any(|e| matches!(e, Event::Battle { .. } | Event::Out { .. } | Event::Won { .. }));
+        // (A city taken that the side did not see before showed who held
+        // it, and that nobody stood in it: it is the side's now, so the
+        // others' cities newly seen leave it out.)
         let showed = self.setup.fog.on() && {
             let now = self.sight(side);
+            let took_unseen = taken.is_some() && !sight.sees(to);
             let explored = now.known_count() != sight.known_count();
-            explored || !revealing(self, &now).is_empty()
+            took_unseen || explored || !revealing(self, &now).is_empty()
         };
         if !final_ && !showed {
             self.undo = Some(Undo::Moved { units: before, to, stacks, taken, goals });
