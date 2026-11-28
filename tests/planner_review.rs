@@ -1173,3 +1173,75 @@ fn a_border_city_short_of_its_four_is_sent_what_it_lacks_at_once() {
         }
     }
 }
+
+#[test]
+fn a_fat_stack_coming_calls_the_army_home() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Redhold, red's capital, with two militia; red's army, six militia,
+        // eight hexes west of it, with nobody's Westwick further west to go
+        // for; eight blue giants nine hexes east of Redhold, in the field.
+        // The army comes home (it went on for Westwick, and the capital fell
+        // to the giants with two in it).
+        let mut rows = vec!["g".repeat(30); 30];
+        for (r, c) in [(15, 15), (15, 1), (28, 28)] {
+            rows[r].replace_range(c..c + 1, "c");
+        }
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n\
+                     unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n\
+                     unit giants\nname Giants\nstrength 9\nmoves 10\nenter grass 2, city 1\n";
+        let cities = "city 15 15\nname Redhold\nside red\ncapital red\nincome 30\ngarrison militia 2\n\
+                      city 15 1\nname Westwick\nincome 10\ngarrison levy\n\
+                      city 28 28\nname Bluemoor\nside blue\nwalls 5\ngarrison levy 8\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut s = Setup::solo(&game.map, None, "passive");
+        s.set_players("red=steady,blue=passive").unwrap();
+        s.mode = mode;
+        let mut game = game.with_setup(s);
+        let (redhold, camp) = (Hex::new(15, 15), Hex::new(15, 7));
+        place(&mut game, Side::Red, "militia", camp, 6);
+        place(&mut game, Side::Blue, "giants", Hex::new(15, 24), 8);
+        let army: Vec<UnitId> = game.map.units_at(camp).to_vec();
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        let goes = |id: &UnitId| {
+            let u = game.map.units().get(*id).unwrap();
+            u.route.last().copied().unwrap_or(u.pos()).distance(redhold)
+        };
+        let nearest = army.iter().map(goes).min().unwrap();
+        assert!(nearest < 8, "{mode:?}: the army comes home (to {nearest} hexes of Redhold, from 8)");
+    }
+}
+
+#[test]
+fn under_fog_a_capital_facing_another_side_keeps_its_home_guard() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Redhold, red's capital, with eight militia; blue's Bluegate fourteen
+        // hexes off, within three marches. Under fog a stack is seen a march
+        // off: the capital keeps its style's home guard, six, not the
+        // border's four (green's eights took Azrubel, four in it, the round
+        // after blue saw them).
+        let mut rows = vec!["g".repeat(30); 30];
+        rows[5].replace_range(5..6, "c");
+        rows[5].replace_range(19..20, "c");
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n";
+        let cities = "city 5 5\nname Redhold\nside red\ncapital red\nincome 30\ngarrison militia 8\n\
+                      city 5 19\nname Bluegate\nside blue\nwalls 5\ngarrison militia 8\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut s = Setup::solo(&game.map, None, "steady");
+        s.set_players("red=steady,blue=passive").unwrap();
+        (s.mode, s.fog) = (mode, hexlords::setup::Fog::On);
+        let mut game = game.with_setup(s);
+        let redhold = Hex::new(5, 5);
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        let home = game
+            .map
+            .units()
+            .of_side(Side::Red)
+            .filter(|u| u.route.last().copied().unwrap_or(u.pos()) == redhold)
+            .count();
+        assert!(home >= STEADY.home, "{mode:?}: its home guard stays ({home})");
+    }
+}

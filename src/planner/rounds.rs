@@ -95,6 +95,10 @@ impl Planner {
         if let Some(order) = self.rescue(game, side, &free, short, &when) {
             return order;
         }
+        // A fat stack coming: its army home (`recall`).
+        if let Some(order) = self.recall(game, (side, sight), &free) {
+            return order;
+        }
 
         // Attacks: the cities most worth taking, the other sides' stacks
         // near its cities, then stacks in the field near its units.
@@ -442,16 +446,6 @@ mod tests {
             .collect()
     }
 
-    /// `n` more of red's soldiers in Redhold; the temple has blessed them,
-    /// and those that were there.
-    fn blessed(game: &mut Game, n: usize) -> Vec<UnitId> {
-        let army = put(game, Side::Red, "soldiers", REDHOLD, n);
-        for id in game.map.units_at(REDHOLD).to_vec() {
-            game.map.unit_mut(id).unwrap().blessings.push((Hex::new(10, 5), crate::state::Blessing::Strength));
-        }
-        army
-    }
-
     /// The orders `planner` gives red this round (carried out as it gives
     /// them), but for what its cities build.
     fn orders(game: &mut Game, planner: &mut Planner) -> Vec<Order> {
@@ -487,18 +481,22 @@ mod tests {
         // there: where its plans end (rounds), or where it stands (turns).
         let ends = |mode: Mode, kind: &str, foes: usize| {
             let mut game = world(mode);
-            // (Three in the capital besides its own, free to go for
-            // Midway, which nobody holds; the temple has blessed them.)
-            blessed(&mut game, 3);
+            // (Three beside the capital, free to go for Midway, which
+            // nobody holds; the temple has blessed them. Not in it: a fat
+            // stack two marches from a capital it could take keeps all its
+            // capital holds at home, `menace`.)
+            let camp = Hex::new(15, 6);
+            let all = put(&mut game, Side::Red, "soldiers", camp, 3);
+            for id in &all {
+                game.map.unit_mut(*id).unwrap().blessings.push((Hex::new(10, 5), crate::state::Blessing::Strength));
+            }
             put(&mut game, Side::Blue, kind, foe, foes);
-            // (Whichever three of the five it sends.)
-            let all = game.map.units_at(REDHOLD).to_vec();
             let given = orders(&mut game, &mut Planner::new(LATER));
             let ends: Vec<Hex> = match mode {
                 Mode::Rounds => all.iter().filter_map(|id| bound(&game, *id)).collect(),
                 Mode::Turns => {
                     let at = |id: &UnitId| game.map.units().get(*id).map(|u| u.pos());
-                    all.iter().filter_map(at).filter(|hex| *hex != REDHOLD).collect()
+                    all.iter().filter_map(at).filter(|hex| *hex != camp).collect()
                 }
             };
             assert_eq!(ends.len(), 3, "three set out: {given:?}");

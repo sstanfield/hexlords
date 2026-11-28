@@ -144,7 +144,19 @@ Each turn, order by order, it:
    and its last four cities, which it holds to the end (in
    rounds, those sent before in the round count as there: every order once
    sent it more, and they came in one after the other to a city the enemy
-   was in first); its capital keeps one more;
+   was in first); its capital keeps one more; a fat stack (five units or
+   more, on the march, on land that walks to it) two marches from the
+   city of its nearest to it, worth more than the city holds: the city
+   keeps all it holds, and its free stacks within three marches come home
+   to it, into it while it has room, else to stand by it, as many as it
+   lacks, and keep to it while it is menaced (the capital first, then the
+   city the nearest stack menaces; one all of them would not save is left
+   to its walls, but for its capital and last four) (the owner,
+   2026-11-28: "we need the AI to put up a reasonable defence": blue's six
+   full stacks were thirty hexes off for the six rounds green's eights came
+   on); and under fog, where a stack is seen a march off, too late to call
+   an army home, its capital within three marches of another side's city
+   keeps its style's `home` guard (steady six, bold five, careful eight);
 3. strikes where the game's own odds (`Game::battle_forecast`, with the
    rules in them) are good enough for its style (its commander stays out
    of an attack its soldiers make without it, and goes into one they
