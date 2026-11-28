@@ -274,7 +274,14 @@ fn fuzz(seed: u64, mode: Mode, random: bool, rounds: u32) {
             };
             let was_mixed = moves.as_ref().is_some_and(|ids| mixed(&game, ids));
             let onward = matches!(order, Order::Onward { .. });
+            let before = game.digest();
             let done = game.apply(order);
+            // An order refused changes nothing (a saved game keeps no
+            // refused order: one that changed something would load as
+            // another game).
+            if let Err(why) = &done {
+                assert_eq!(game.digest(), before, "seed {seed} {mode:?}: {text}, refused ({why}), changed the game");
+            }
             note(
                 &mut log,
                 format!("r{} {side:?}: {text} -> {}", game.turn(), done.as_ref().err().cloned().unwrap_or_default()),
