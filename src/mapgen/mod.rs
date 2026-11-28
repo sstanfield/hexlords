@@ -243,8 +243,11 @@ impl Generated {
         let mut out = "# The cities of a generated map (docs/map-format.md).\n".to_string();
         for c in &self.state.cities {
             out.push_str(&format!("\ncity {} {}\n  name     {}\n", c.hex.row, c.hex.col, c.name));
+            // A side's city at the start is its capital, and says so (the
+            // computer's players defend it first).
             if c.side != crate::state::Side::Grey {
-                out.push_str(&format!("  side     {}\n", crate::state::scenario::side_name(c.side)));
+                let side = crate::state::scenario::side_name(c.side);
+                out.push_str(&format!("  side     {side}\n  capital  {side}\n"));
             }
             out.push_str(&format!("  walls    {}\n  income   {}\n", c.walls, c.income));
             match c.trains {

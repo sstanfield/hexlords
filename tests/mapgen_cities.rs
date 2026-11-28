@@ -3,9 +3,10 @@
 //! each its own; no land wasted (none walled off from the armies, none far
 //! from a city); no capital hemmed in by the others; cities at sea with a
 //! ship to leave by, in the air with a flyer; and what it writes the game
-//! reads, garrisons and all.
+//! reads, garrisons and all, each side's capital marked; a neutral city
+//! held by one light unit, its taxes following its walls.
 
-use hexlords::mapgen::cities::{hemmed, tier};
+use hexlords::mapgen::cities::{CAPITAL_TAXES, hemmed, taxes, tier};
 use hexlords::mapgen::cleanup::{JOIN_MIN, JOIN_WATER};
 use hexlords::mapgen::config::Config;
 use hexlords::mapgen::generate;
@@ -150,11 +151,16 @@ fn what_it_writes_the_game_reads_with_its_cities() {
         assert!(!city.units.is_empty(), "{} builds something", city.name);
         assert!(!map.units_at(city.pos).is_empty(), "{} has a garrison", city.name);
     }
-    // A capital: its side's highest walls, a commander and three more.
+    // A capital: its side's highest walls, a commander and three more; and
+    // marked its side's capital (`capital <side>`), as no other city is.
     let capital = made.state.cities.iter().find(|c| c.side != Side::Grey).unwrap();
     let units = map.units_at(capital.hex);
     assert_eq!(units.len(), 4);
     assert!(units.iter().any(|u| map.is_commander(*u)));
+    for (city, made) in map.cities().iter().zip(&made.state.cities) {
+        let marked = (made.side != Side::Grey).then_some(made.side);
+        assert_eq!(city.capital, marked, "{}", city.name);
+    }
     // mapgen.txt makes the same cities again.
     let again = generate(&Config::default().with_text(&made.config_text()).unwrap(), UNITS, "units.txt").unwrap();
     assert_eq!(again.cities_text(), made.cities_text());
@@ -187,7 +193,7 @@ fn a_city_hard_to_come_at_is_worth_more() {
                 assert_eq!(tier, 2, "seed {seed}: {} at sea or in the air is remote", c.name);
             }
             assert_eq!(c.trains, 1 + tier, "seed {seed}: {}", c.name);
-            assert_eq!(c.income, 8 + 4 * c.walls + 8 * u32::from(tier), "seed {seed}: {}", c.name);
+            assert_eq!(c.income, taxes(c.walls) + 8 * u32::from(tier), "seed {seed}: {}", c.name);
             if tier > 0 {
                 assert!(
                     c.produce.iter().any(|(id, _)| *id == strongest.id),
@@ -251,11 +257,13 @@ fn a_checkbox_needs_its_kind_of_unit_and_fairness_can_be_off() {
     assert!(generate(&off, UNITS, "units.txt").unwrap().state.fairness.is_empty());
 }
 
-/// The owner (2026-11-20): a neutral city is held by one of the weakest it
-/// builds; and a capital builds the template's strongest on foot besides,
-/// for the armies of the late game.
+/// The owner (2026-11-28): "Garrisons for neutral cities should be small
+/// for fast early expansion": a neutral city is held by one light unit, the
+/// template's cheapest on foot, wherever it stands (in the hills too, which
+/// build the strongest). A capital builds the template's strongest on foot
+/// besides, for the armies of the late game.
 #[test]
-fn a_neutral_holds_one_of_its_weakest_and_a_capital_builds_the_strongest() {
+fn a_neutral_holds_one_light_unit_and_a_capital_builds_the_strongest() {
     let kinds = hexlords::state::scenario::parse_units(UNITS).unwrap();
     let foot = |id: &str| kinds.iter().find(|k| k.id == id && movement_class(k) == MoveClass::Foot && k.commander == 0);
     let strongest = kinds
@@ -263,6 +271,8 @@ fn a_neutral_holds_one_of_its_weakest_and_a_capital_builds_the_strongest() {
         .filter(|k| foot(&k.id).is_some())
         .max_by_key(|k| (k.strength, std::cmp::Reverse(k.price)))
         .unwrap();
+    let lightest = kinds.iter().filter(|k| foot(&k.id).is_some()).map(|k| k.price).min().unwrap();
+    let mut strong_builders = 0;
     for seed in 1..=6 {
         let made = generate(&config(seed, "medium"), UNITS, "units.txt").unwrap();
         for city in &made.state.cities {
@@ -272,9 +282,24 @@ fn a_neutral_holds_one_of_its_weakest_and_a_capital_builds_the_strongest() {
                 continue;
             }
             let [(id, 1)] = city.garrison.as_slice() else { panic!("seed {seed}: {} {:?}", city.name, city.garrison) };
-            let weakest = city.produce.iter().filter_map(|(p, _)| foot(p)).map(|k| k.strength).min().unwrap();
-            assert!(builds(id), "seed {seed}: {} holds {id}, builds {:?}", city.name, city.produce);
-            assert_eq!(foot(id).unwrap().strength, weakest, "seed {seed}: {}", city.name);
+            assert_eq!(foot(id).unwrap().price, lightest, "seed {seed}: {} holds {id}", city.name);
+            strong_builders += usize::from(builds(&strongest.id));
+        }
+    }
+    // (Cities that build the strongest are held by the lightest too.)
+    assert!(strong_builders > 0);
+}
+
+/// A neutral city's taxes follow its walls as on the owner's balanced map
+/// (3: 24, 4: 28, 5: 32, 6: 40, a capital's); a capital's are 40.
+#[test]
+fn taxes_follow_the_walls() {
+    assert_eq!([3, 4, 5, 6].map(taxes), [24, 28, 32, 40]);
+    assert_eq!(taxes(6), CAPITAL_TAXES);
+    for seed in 1..=3 {
+        let made = generate(&config(seed, "medium"), UNITS, "units.txt").unwrap();
+        for c in made.state.cities.iter().filter(|c| c.side != Side::Grey) {
+            assert_eq!(c.income, CAPITAL_TAXES, "seed {seed}: {}", c.name);
         }
     }
 }

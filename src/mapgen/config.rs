@@ -43,6 +43,9 @@ pub enum RangeStyle {
 pub enum Roads {
     None,
     Sparse,
+    /// Clumps of nearby cities joined, ground between the clumps; each
+    /// capital joined to the nearest cities of its own (the default).
+    Clumps,
     Linked,
     Dense,
 }
@@ -222,7 +225,7 @@ impl Default for Config {
             ruins: Amount::Rate(0.24),
             site_city_gap: 3,
             site_gap: 5,
-            roads: Roads::Linked,
+            roads: Roads::Clumps,
             road_loops: 0.15,
             bridges: true,
             max_bridge: 5,
@@ -322,8 +325,13 @@ const LAYOUTS: [(&str, Layout); 5] = [
 const EDGES: [(&str, Edge); 4] =
     [("north", Edge::North), ("south", Edge::South), ("east", Edge::East), ("west", Edge::West)];
 const STYLES: [(&str, RangeStyle); 2] = [("ridges", RangeStyle::Ridges), ("massifs", RangeStyle::Massifs)];
-const ROADS: [(&str, Roads); 4] =
-    [("none", Roads::None), ("sparse", Roads::Sparse), ("linked", Roads::Linked), ("dense", Roads::Dense)];
+const ROADS: [(&str, Roads); 5] = [
+    ("none", Roads::None),
+    ("sparse", Roads::Sparse),
+    ("clumps", Roads::Clumps),
+    ("linked", Roads::Linked),
+    ("dense", Roads::Dense),
+];
 const FAIRNESS: [(&str, Fairness); 4] =
     [("off", Fairness::Off), ("loose", Fairness::Loose), ("normal", Fairness::Normal), ("strict", Fairness::Strict)];
 const SYMMETRY: [(&str, Symmetry); 3] =

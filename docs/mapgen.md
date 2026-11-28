@@ -9,7 +9,8 @@ Its targets are a hand-built map's statistics ("the target map", the
 `classic` preset): long mountain ranges ringed by hills, big forests, wide
 rivers that split the land, a city about every 8 hexes, roads that link them.
 That map is not in the repository and never will be; only its aggregate
-numbers are used.
+numbers are used. (Its roads join every city; ours, by default, join clumps
+of cities, with ground between: `roads linked` makes them as it has them.)
 
 **Where it stands.** Built: the ruler (stats, reach, check), the skeleton
 (knobs, presets, sizes, files, pictures), the terrain (land and water,
@@ -125,7 +126,7 @@ archipelago; cities only ships reach; the units template needs a ship).
 | `temples`, `ruins` | none, and 0.24 a city | a count, or a rate of the cities; a rate, with fairness on, is rounded to as many for each side (one at least). `temples`, if given, is used instead of `temples_per_side` |
 | `site_city_gap` | 3 | no site nearer a city |
 | `site_gap` | 5 | no site nearer another |
-| `roads` | `linked` | `none`; `sparse` (about three cities in five on a road, in small networks); `linked` (every city on foot on one network); `dense` (linked, and more loops) |
+| `roads` | `clumps` | `none`; `sparse` (about three cities in five on a road, in small networks); `clumps` (clumps of nearby cities joined, each capital to its own nearest, ground between the clumps: below); `linked` (every city on foot on one network); `dense` (linked, and more loops) |
 | `road_loops` | 0.15 | the share of the links left out of the tree that are laid too (`linked`; `dense` two and a half times as many) |
 | `bridges`, `max_bridge` | on, 5 | roads cross rivers on bridges, at most so long |
 | `passes` | 0.1 a city | the most ranges roads cross over passes |
@@ -263,8 +264,10 @@ with an error that says so.
      a capital's with a grand ending), its holder (a capital's side, in the
      order black, white, red, green, blue, orange, yellow, purple), walls
      (a capital the highest of `walls`; a neutral drawn from it, one more by
-     the water or in the hills; 1 at least), taxes (a capital 40, a neutral 8 and four times
-     its walls), what it builds (from the template by role, among its kinds
+     the water or in the hills; 1 at least), taxes (a capital 40; a neutral
+     12 and 4 a wall, 4 more from 6: walls 3 pay 24, 4 28, 5 32, 6 40, as
+     on the owner's balanced hand-made map), what it builds (from the
+     template by role, among its kinds
      on foot that are neither siege engines nor at home in the woods or the
      high country, unless it has no others: a capital its two cheapest, its
      fastest, its strongest, the template's siege engine and its commander;
@@ -275,7 +278,9 @@ with an error that says so.
      first, now and then a strong one too), in how many turns (a turn for
      each 6 of its price, 1 to 4; a commander 4: `build_turns`), and its
      garrison (a capital its commander and three of what it builds; a
-     neutral one unit, the weakest on foot it builds, no siege engine).
+     neutral one light unit, the template's cheapest on foot, so that
+     empires grow fast early: the owner, 2026-11-28). A capital's record
+     says it is its side's (`capital <side>`).
    - **Worth**, on the map as it ends: a neutral city hard to come at is
      worth the taking (the owner's wish). Its approach is the travel into
      it from the land 4 hexes round, over the same across open grass (land
@@ -346,6 +351,23 @@ crossed:
      passes, where a road over one saves a turn's march at least, the most
      saving first, no more ranges crossed than `passes` allows (held to
      while drawing, too).
+   - **Clumps** (`clumps`, the default; the owner, 2026-11-28: "Random maps
+     do not need to have a road network connecting all cities. Connect
+     groups of cities but leave some normal (non road) terrain between
+     clumps. Each side should have some connections to its capitol for
+     easy access."). A road makes a far city near, so roads between regions
+     make rushes. First each capital's core: the neutral cities of its own
+     cell nearest it by travel, within 6 turns, about 45% of a side's share
+     (2 to 5; 3 on the default maps). Then the other cities in clumps of at
+     most 4, the nearest two joined first, none to one more than 4 turns
+     away; a city with none near stands alone. Each clump, the capitals'
+     first, the biggest next, is joined by the cheapest tree of the links
+     among its cities (all of them, found as above), with passes where they
+     save a turn; and none of its roads comes within 3 hexes of another
+     clump's road or city, so two hexes of ground at least lie between (in
+     the game touching road hexes join, and a road beside a city joins it).
+     About four cities in five end on a road; a capital's network holds it
+     and its core, and no other capital.
    - **Passes**: a road may cross a range up to 5 hexes wide; all but its
      middle one or two mountains become hills, a saddle, so a pass is 1 or
      2 hexes long. (The plan priced a pass at 15 grass hexes; on our
@@ -360,10 +382,13 @@ crossed:
      where water or mountains crowd a city with three roads.
    - **Reach repair**: whatever is meant to be reached on foot and is not
      (a city, a temple, a ruin), as the game walks (onto a bridge or a pass
-     only along the road), gets a road to one of the nearest cities reached,
-     round the ranges if it can be; with no road for it (or `roads none`,
-     or `bridges off`), a ford: the fewest river hexes between it and land
-     reached, made grass.
+     only along the road), gets, with `clumps`, a bridge alone: the nearest
+     way across the river toward the land reached, a bridge no longer than
+     `max_bridge` and a road hex at each end, kept off the roads where it
+     can be (so it joins no two clumps); else a road to one of the nearest
+     cities reached, round the ranges if it can be; with no road for it (or
+     `roads none`, or `bridges off`), a ford: the fewest river hexes between
+     it and land reached, made grass.
 
 Every stage uses only `+ - * /`, `floor` and `sqrt` where results pick
 terrain (no `sin`, `exp` or `powf`, whose last bits differ between
@@ -382,7 +407,11 @@ another seed (the seed and the try scrambled), at most `attempts` times:
 - as many cities, capitals, temples and ruins as asked; a city at sea, and
   one in the air, if their checkboxes are on;
 - the cities `city_min_gap` apart and `edge_margin` off the edge;
-- fair at the level asked (the table above).
+- fair at the level asked (the table above);
+- with `clumps`, each capital's roads join it to a city, and never to
+  another capital. (No check asks for one network: `linked` and `dense`
+  make one, the others do not mean to. Every city, temple and ruin reached
+  on foot holds whatever the roads.)
 
 `accept best N` makes N maps that pass and keeps the lowest soft score: the
 sum over the measures of the miss over the tolerance, squared, at most 4
@@ -392,10 +421,11 @@ land walled in by mountains (none; an air city's ring is meant), mountain
 edges on hills (`hill_ring`, 0.08); the nearest city's median (0.9 x the
 square root of the density, an even spread over the land; 1.5), cities by
 the water (`coastal_cities`, 0.08), cities on foot on a road (`linked` and
-`dense` all; `sparse` 55 to 70%), road hexes for each city (`linked` 9 to
-15, `sparse` 4 to 11, `dense` 11 to 19), road hexes in clean lines (80% and
-more), bridges for each city (one for 5 to 8), ports among the cities by
-the water (50 to 90%).
+`dense` all; `clumps` 70 to 90%; `sparse` 55 to 70%), road hexes for each
+city (`linked` 9 to 15, `clumps` 5 to 10, `sparse` 4 to 11, `dense` 11 to
+19), road hexes in clean lines (80% and more), bridges for each city (one
+for 5 to 8; `clumps` one for 6 to 16), ports among the cities by the water
+(50 to 90%).
 
 ## How well it does
 
@@ -446,7 +476,11 @@ target map: 35, 22, 15, 13, and swamp 10). Over 20 medium seeds `linked`
 puts every city on one network, every bridge and pass runs from land road
 to land road (`mapgen check`, strict), no bridge is longer than
 `max_bridge`, no pass than 2, the passes are no more than `passes`, and
-every city, temple and ruin is reached on foot; `sparse` puts 55 to 70% of
+every city, temple and ruin is reached on foot; `clumps` (over 20 medium
+seeds) puts each capital on a network of its own with 3 cities at least
+(4 on the whole: it and its core), no network holds more than 6, there are
+more networks of cities than sides, two hexes of ground at least between
+any two, and about four cities in five on a road; `sparse` puts 55 to 70% of
 the cities on a road over 10; with `roads none`, fords alone reach them.
 
 The tests make many maps; they are built a little optimized (`[profile.test]
