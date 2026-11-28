@@ -420,6 +420,21 @@ fn on_the_screen_land_never_seen_says_nothing() {
     assert_eq!(s.city_list().map(|l| l.rows().len()), Some(1), "Redhold only");
 }
 
+/// The review, 2026-11-28: with total fog the cities list's map shows the
+/// land the side knows, but was drawn again only when a city's holder or
+/// the chosen city changed: land explored while it was open stayed black.
+#[test]
+fn the_cities_lists_map_shows_land_explored_while_it_is_open() {
+    let mut s = session(game(Fog::Total, Controller::Person));
+    choose(&mut s, MENU_CITIES_ID, ALL_CITIES_ID);
+    let (before, known) = (s.city_list().unwrap().pictures(), s.sight().known_count());
+    let scout = s.screen.game.map.units_at(SCOUT)[0];
+    s.screen.game.apply(Order::GoTo { units: vec![scout], to: Hex::new(15, 17), via: Vec::new() }).unwrap();
+    s.pump();
+    assert!(s.sight().known_count() > known, "the scout saw new land");
+    assert!(s.city_list().is_some_and(|l| l.pictures() > before), "and the list's map shows it");
+}
+
 // What units see as they go at the end of their side's turn (the owner, of
 // a city's new unit sent off: "it leaves much of its path still in the
 // dark").
@@ -541,4 +556,29 @@ fn what_a_citys_new_unit_sees_goes_with_it_as_it_is_shown_going() {
     assert!(Scene::sight(&s).sees(middle) && !Scene::sight(&s).sees(end), "half way");
     s.frame(1000 + WAY_MS + 1);
     assert!(Scene::sight(&s).sees(end) && !Scene::sight(&s).sees(middle), "there");
+}
+
+/// The review, 2026-11-28: the rally points' window counted every unit on a
+/// point's hex, a hex in the fog too: a blue stack where red cannot see
+/// showed as "1 there" in red's window.
+#[test]
+fn the_rally_points_window_does_not_count_who_stands_in_the_fog() {
+    use hexlords::orders::RallyPoint;
+    let mut s = session(game(Fog::On, Controller::Person));
+    let at = Hex::new(5, 24);
+    assert!(!s.sight().sees(at));
+    s.screen.game.apply(Order::RallyPoint { n: 0, point: Some(RallyPoint { at, defend: false }) }).unwrap();
+    let kind = s.screen.game.map.units().kind_named("soldiers").unwrap();
+    let blue = s.screen.game.map.new_unit_of(Side::Blue, kind).unwrap();
+    s.screen.game.map.place_unit(blue, at).unwrap();
+    s.toggle_rally_window();
+    s.pump();
+    let line = s.rally_window().map(|w| w.line(0).to_string()).unwrap();
+    assert_eq!(line, "0: row 5, column 24", "nobody it sees is there");
+    // A unit of its own there sees the hex: all who stand there count.
+    let red = s.screen.game.map.new_unit_of(Side::Red, kind).unwrap();
+    s.screen.game.map.place_unit(red, at).unwrap();
+    s.pump();
+    let line = s.rally_window().map(|w| w.line(0).to_string()).unwrap();
+    assert!(line.ends_with(", 2 there"), "{line}");
 }

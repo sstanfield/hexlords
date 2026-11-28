@@ -1547,7 +1547,7 @@ impl Session {
         let ui = &mut self.screen.ui;
         let parts = build::window(ui, root, GAME_OVER_ID, "Game over");
         let round = self.screen.game.turn();
-        build::heading(ui, parts.content, &format!("{} wins, in round {round}.", side_name(winner)));
+        build::heading(ui, parts.content, &format!("{} wins, in round {round}.", title(side_name(winner))));
         let space = ui.dimension_converter().dp_to_px(SPACING_DP * 2);
         build::gap(ui, parts.content, space);
         let buttons = build::row(ui, parts.content, space);
@@ -2554,7 +2554,7 @@ impl Session {
             self.let_patrol_go();
         }
         if let Some(window) = &mut self.rally_window {
-            window.refresh(&mut self.screen.ui, &self.screen.game, viewer);
+            window.refresh(&mut self.screen.ui, &self.screen.game, viewer, &self.sight);
         }
         // The person's rally points' flags.
         let points = self.screen.game.rally_points(self.seer());
@@ -3199,8 +3199,12 @@ impl Session {
     }
 
     /// V, or the View menu: in rounds the map outlines every stack's
-    /// orders, or the selected stack's only.
+    /// orders, or the selected stack's only. (In turns nothing is outlined
+    /// so, and the menu's item is greyed: the key does nothing either.)
     fn toggle_orders_shown(&mut self) {
+        if !self.people_in_play() || !self.screen.game.rounds() {
+            return;
+        }
         self.options.own_orders_only = !self.options.own_orders_only;
         self.notice = Some(
             if self.options.own_orders_only {
@@ -4857,7 +4861,8 @@ impl Session {
             return;
         }
         let (root, area, side) = (self.screen.root_window(), self.window_area(), self.viewer());
-        let window = RallyWindow::open(&mut self.screen.ui, root, &self.screen.game, side, (area, LIST_ALIGN));
+        let at = (area, LIST_ALIGN);
+        let window = RallyWindow::open(&mut self.screen.ui, root, &self.screen.game, (side, &self.sight), at);
         self.rally_window = Some(window);
         self.screen.settle();
     }
@@ -5046,7 +5051,7 @@ impl Session {
             let menu = Menu::new(MENU_VIEW_ID)
                 .item(TASKS_ID, "Next that needs orders", "T", people)
                 .item(LOG_ID, "Log", "L", true)
-                .item(ORDERS_SHOWN_ID, orders_shown, "V", people && self.screen.game.rounds())
+                .item(ORDERS_SHOWN_ID, orders_shown, "V", people && game.rounds())
                 .item(REPLAY_ID, "Replay what happened", "W", self.can_replay())
                 .item(TURN_BACK_ID, "Back a turn, as you saw it", "[", self.turn_at().is_some_and(|(at, _)| at > 0))
                 .item(TURN_ON_ID, "On a turn", "]", self.turn_at().is_some_and(|(at, n)| at < n))

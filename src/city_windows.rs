@@ -1065,15 +1065,19 @@ pub struct CityList {
     chosen: Option<CityId>,
     chosen_line: Text,
     picture: WidgetId,
-    /// What the picture shows: the chosen city, the terrain as it was, and
-    /// who held each city known, as known.
-    shows: Option<(Option<CityId>, u64, Vec<Option<Side>>)>,
+    /// What the picture shows: the chosen city, the terrain as it was, who
+    /// held each city known, as known, and how much land was known.
+    shows: Option<PictureOf>,
     /// The picture, held so that it stays loaded; and how many have been made.
     image: ImageHandle,
     made: u64,
     details: WidgetId,
     goto: WidgetId,
 }
+
+/// What the cities list's picture was made of: the chosen city, the
+/// terrain's revision, who held each city known, how much land was known.
+type PictureOf = (Option<CityId>, u64, Vec<Option<Side>>, Option<usize>);
 
 impl CityList {
     /// Its window (the session closes the one on top first).
@@ -1150,6 +1154,12 @@ impl CityList {
         list
     }
 
+    /// How many pictures of the map it has made (one each time what it
+    /// shows changed).
+    pub fn pictures(&self) -> u64 {
+        self.made
+    }
+
     /// True for the list of the player's own cities.
     pub fn own(&self) -> bool {
         self.own
@@ -1191,8 +1201,12 @@ impl CityList {
     pub fn refresh(&mut self, ui: &mut Ui, map: &Map, sight: &Sight) {
         for (text, id) in &mut self.rows {
             if let Some(city) = map.cities().get(*id) {
+                // (What a city of the player's own list builds is theirs to
+                // see only while it is theirs: one lost since the list
+                // opened shows as in the list of all.)
+                let own = self.own && city.side == self.player;
                 let row = if sight.sees(city.pos) {
-                    info::city_row(map, city, self.own)
+                    info::city_row(map, city, own)
                 } else {
                     format!("{} (not seen{})", city.name, info::last_held(sight, city))
                 };
@@ -1215,11 +1229,11 @@ impl CityList {
                 ui.set_disabled(button, chosen.is_none());
             }
         }
-        // A new picture when the chosen city, the terrain, or what is seen of
-        // the cities changed.
+        // A new picture when the chosen city, the terrain, what is seen of
+        // the cities, or how much land is known (total fog) changed.
         let seen_cities: Vec<Option<Side>> =
             map.cities().iter().map(|c| sight.knows(c.pos).then(|| sight.holder(c))).collect();
-        let wanted = (self.chosen, map.terrain_revision(), seen_cities);
+        let wanted = (self.chosen, map.terrain_revision(), seen_cities, sight.known_count());
         if self.shows.as_ref() != Some(&wanted) {
             let size =
                 ui.layout_params(self.picture).map_or((0, 0), |lp| (lp.pref_w.unwrap_or(0), lp.pref_h.unwrap_or(0)));

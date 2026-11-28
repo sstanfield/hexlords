@@ -234,6 +234,38 @@ fn in_hotseat_the_one_attacked_watches_it_from_their_log() {
     choose(&mut s, MENU_VIEW_ID, LOG_ID);
 }
 
+/// The review, 2026-11-28: with every rule of battle on (wounds, losers hit
+/// back, a cap) the rules were one line of some 170 letters, and a card's
+/// long name widened its card: a battle of two full stacks wanted a window
+/// wider than 1024 pixels, which ran off the screen's right edge.
+#[test]
+fn a_battle_of_full_stacks_with_every_rule_fits_a_small_window() {
+    let mut rows = vec!["g".repeat(20); 20];
+    rows[5] = "gggggccggggggggggggg".to_string();
+    let terrain = format!("20\n20\n{}\n", rows.join("\n"));
+    let units = "unit soldiers\nname Heavy Soldiers of the Line\nimage units/wardens.png\nstrength 3\nmoves 12\n\
+                 enter grass 2, city 1\n\
+                 unit levy\nname Levy Spearmen of the Hills\nimage units/militia.png\nstrength 1\nmoves 12\n\
+                 enter grass 2, city 1\n\
+                 unit captain\nname Captain of the Guard\nimage units/captain.png\nstrength 2\nmoves 12\n\
+                 commander 1\nenter grass 2, city 1\n";
+    let cities = "city 5 5\nname Redhold\nside red\ngarrison soldiers 8\ngarrison captain\n\
+                  city 5 6\nname Bluemoor of the Long Shore\nside blue\nwalls 1\ngarrison levy 8\ngarrison captain\n";
+    let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    let mut setup = Setup::solo(&game.map, Some(Side::Red), "passive");
+    (setup.combat.wounds, setup.combat.blows_back, setup.combat.cap) = (true, true, Some(9));
+    let red = at(&game, REDHOLD);
+    let mut s = session(game.with_setup(setup));
+    s.screen.game.apply(Order::Move { units: red, to: Hex::new(5, 6) }).unwrap();
+    let record = battle_record(&s.screen.game);
+    s.open_battle(record);
+    let window = s.battle().expect("open").window();
+    let ui = &mut s.screen.ui;
+    let (rect, wanted) = (ui.rect(window), ui.preferred_size_free(window).pref.w);
+    assert!(wanted <= 1024 && rect.x >= 0 && rect.x + rect.w <= 1024, "{rect:?}, wanting {wanted}");
+}
+
 #[test]
 fn strengths_read_in_quarters() {
     assert_eq!(

@@ -67,13 +67,14 @@ impl MapWidget {
         std::mem::take(&mut self.commands)
     }
 
-    /// An event's position relative to the map area, and that area's size.
+    /// The button is no longer down: a `Release`, if it was.
     fn release(&mut self) {
         if std::mem::take(&mut self.pressed) {
             self.commands.push(MapCommand::Release);
         }
     }
 
+    /// An event's position relative to the map area, and that area's size.
     fn map_point(cx: &Ctx, ev: &Event) -> (Point, Size) {
         let area = cx.padding_rect(cx.this());
         (ev.pos - area.origin(), area.size())
