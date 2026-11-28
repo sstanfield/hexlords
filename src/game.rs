@@ -1777,10 +1777,17 @@ impl Game {
             let (cost, way): (u32, Vec<Hex>) = match &common {
                 Some(way) => (way.last().map_or(0, |(_, spent)| spent[i]), way.iter().map(|(hex, _)| *hex).collect()),
                 None => {
-                    let cost = self.known_range_by(unit, *table, &sight).cost(to);
+                    let way = self.known_path_by(unit, *table, to, unit.movement, &sight);
+                    // (The cheapest way's cost is the range's there: the
+                    // same search, which stops at `to`. Only a unit with
+                    // no prices goes by its range alone.)
+                    let cost = match (&way, self.map.units().move_cost(*table)) {
+                        (Some(way), _) => way.last().map(|(_, cost)| *cost),
+                        (None, Some(_)) => None,
+                        (None, None) => self.known_range_by(unit, *table, &sight).cost(to),
+                    };
                     let cost = cost.ok_or(format!("{} cannot get there this turn", unit.name))?;
-                    let way = self.known_path_by(unit, *table, to, unit.movement, &sight).unwrap_or_default();
-                    (cost, way.into_iter().map(|(h, _)| h).collect())
+                    (cost, way.unwrap_or_default().into_iter().map(|(h, _)| h).collect())
                 }
             };
             going.push((*id, unit.pos(), cost));
@@ -1831,8 +1838,7 @@ impl Game {
             }
             None => to,
         };
-        let revealing = |game: &Game| -> Vec<Hex> {
-            let now = game.sight(side);
+        let revealing = |game: &Game, now: &Sight| -> Vec<Hex> {
             let units = game.map.units().iter().filter(|u| u.side() != side).map(|u| u.pos());
             let cities = game.map.cities().iter().filter(|c| c.side != side).map(|c| c.pos);
             units.chain(cities).filter(|h| now.sees(*h) && !sight.sees(*h)).collect()
@@ -1930,8 +1936,11 @@ impl Game {
         // (another side's units, who holds a city, land never seen): what
         // was seen cannot be unseen.
         let final_ = events.iter().any(|e| matches!(e, Event::Battle { .. } | Event::Out { .. } | Event::Won { .. }));
-        let explored = self.sight(side).known_count() != sight.known_count();
-        let showed = self.setup.fog.on() && (explored || !revealing(self).is_empty());
+        let showed = self.setup.fog.on() && {
+            let now = self.sight(side);
+            let explored = now.known_count() != sight.known_count();
+            explored || !revealing(self, &now).is_empty()
+        };
         if !final_ && !showed {
             self.undo = Some(Undo::Moved { units: before, to, stacks, taken, goals });
         }

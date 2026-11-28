@@ -388,8 +388,15 @@ pub fn path_with(
     best[index(origin)] = Some(0);
     let mut queue = BinaryHeap::from([Reverse((0u32, origin))]);
     while let Some(Reverse((spent, hex))) = queue.pop() {
-        if best[index(hex)] != Some(spent) || hex == to {
+        if best[index(hex)] != Some(spent) {
             continue;
+        }
+        // (The way to `to` is known for good once it comes off the queue:
+        // every hex of it came off before, and the rest of the map would
+        // change nothing of it. Its cost is the range's there,
+        // `reach_with`: the same search, stopped sooner.)
+        if hex == to {
+            break;
         }
         if hex != origin && passage(hex) == Passage::Stop {
             continue;
@@ -811,6 +818,58 @@ mod tests {
                 for col in 0..20 {
                     let h = Hex::new(row, col);
                     assert_eq!(got.cost(h), want[usize::from(row) * 20 + usize::from(col)], "case {case}: {h}");
+                }
+            }
+        }
+    }
+
+    /// The cheapest way to a hex (`path_with`, which stops searching once
+    /// it has it) costs what the range says it costs (`reach_with`, which
+    /// searches all of it), hex by hex along it, whatever ends a move on
+    /// the way: `Game::move_units` takes one for the other.
+    #[test]
+    fn the_cheapest_way_costs_what_the_range_says() {
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = move |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        for case in 0..30 {
+            let mut map = grass();
+            let mut stops = vec![false; 400];
+            for row in 0..20 {
+                for col in 0..20 {
+                    let kind = match next(8) {
+                        0..=3 => TileType::Grass,
+                        4 => TileType::Forest,
+                        5 => TileType::Hill,
+                        6 => TileType::Mountain,
+                        _ => TileType::Swamp,
+                    };
+                    set(&mut map, row, col, kind);
+                    stops[usize::from(row) * 20 + usize::from(col)] = next(12) == 0;
+                }
+            }
+            let passage = |h: Hex| {
+                if stops[usize::from(h.row) * 20 + usize::from(h.col)] { Passage::Stop } else { Passage::Open }
+            };
+            let costs = cav();
+            let steps = |from: Hex, to: Hex| step_cost(&map, &costs, from, to);
+            let origin = Hex::new(next(20) as u16, next(20) as u16);
+            let limit = next(30) as u32;
+            let range = reach_with(&map, origin, &steps, limit, &passage);
+            for row in 0..20 {
+                for col in 0..20 {
+                    let to = Hex::new(row, col);
+                    let way = path_with(&map, (origin, to), &steps, limit, &passage);
+                    assert_eq!(
+                        way.as_ref().and_then(|w| w.last()).map(|(_, c)| *c),
+                        range.cost(to),
+                        "case {case}: {to}"
+                    );
+                    for (hex, cost) in way.iter().flatten() {
+                        assert_eq!(Some(*cost), range.cost(*hex), "case {case}: {to} by {hex}");
+                    }
                 }
             }
         }
