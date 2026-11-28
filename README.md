@@ -258,9 +258,14 @@ seat Computer on the new game screen, or `--players` giving it every side)
 is a simulation to watch: it plays as fast as it can, nothing shown moving,
 and the map is yours to look over. The sidebar says where the screen is
 ("Live: round 34", or "In the past: round 12" while the game goes on), each
-side's cities, units, gold, taxes (+) and upkeep (-), or the round it went
-out in, and which cities changed hands, the last first ("20: Eskerfall,
-green to red"; a click goes to the city). The slider goes back to the
+side by its color with its cities, units, gold, taxes (+) and upkeep (-), or,
+crossed out in red, the round it went out in, and which cities changed
+hands, the last first ("20: Eskerfall, green to red"; a click goes to the
+city). A click on a stack, any side's, shows its units in the boxes under
+the map, as in the game (the pointer on one says all about it), and follows
+it wherever it goes; a click on a city shows it in the sidebar, and who
+stands in it under the map. Going back a round shows them as they were
+then. The slider goes back to the
 beginning of any round so far (`[` and `]` a round, `{` and `}` ten), Live
 (L) comes back; Pause (Space or P) stops the game, Go on lets it go. Once it
 is over it says who won, and stays, the slider still working. Keep (Ctrl+S)
@@ -268,7 +273,7 @@ writes it into a file where the games are kept, and again as it goes: the
 new game screen lists it to Watch. `--headless --save <file>` writes one
 without a window, and `--replay <file>` opens one (any saved game) here.
 
-![Watching the computer play: round 7 while the game goes on in round 26, each side's numbers then, the cities taken so far](docs/screenshots/simulation.png)
+![Watching the computer play, paused in round 61: Fenwyke clicked, in the sidebar and its garrison under the map; green out, crossed out](docs/screenshots/simulation.png)
 
 **Games in progress.** A game that is not over is kept by itself, in a file:
 when it starts, each time a turn passes, when it is left for a new game and

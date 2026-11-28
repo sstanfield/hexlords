@@ -136,8 +136,7 @@ pub fn unit_icon(picture: Option<&Image>, side: Side, level: u8, size: i32) -> I
 pub fn defender_badge(mut icon: Image) -> Image {
     const FILL: [f32; 3] = [0.80, 0.64, 0.32];
     const LINE: [f32; 3] = [0.12, 0.10, 0.08];
-    let n = icon.size.w.max(0) as usize;
-    let s = n as f32;
+    let s = icon.size.w.max(0) as f32;
     // In the badge's own units: its middle at (0, 0), 1 its half width.
     let (cx, cy, half) = (s * 0.78, s * 0.76, s * 0.19);
     let inside = |x: f32, y: f32, grow: f32| {
@@ -146,16 +145,61 @@ pub fn defender_badge(mut icon: Image) -> Image {
         let round = u * u + (v - 0.2) * (v - 0.2) <= (1.0 + grow) * (1.0 + grow) && v > 0.2;
         top || round
     };
-    for y in 0..n {
+    lay_over(&mut icon, |x, y| inside(x, y, 0.0).then(|| if inside(x, y, -0.28) { FILL } else { LINE }));
+    icon
+}
+
+/// A side's disc, `size` pixels across, for the lists of sides: its color in
+/// the dark ring, as under its units on the map. Once the side is `out`,
+/// dimmed and crossed out: a red cross in a dark line over it (dark, so
+/// that it shows over red too).
+pub fn side_disc(side: Side, out: bool, size: i32) -> Image {
+    const CROSS: [f32; 3] = [0.92, 0.12, 0.10];
+    const LINE: [f32; 3] = [0.08, 0.06, 0.06];
+    let mut disc = unit_icon(None, side, 1, size);
+    if !out {
+        return disc;
+    }
+    for pixel in disc.rgba.chunks_mut(4) {
+        pixel[3] = (f32::from(pixel[3]) * 0.45).round() as u8;
+    }
+    let s = disc.size.w.max(0) as f32;
+    // Each stroke along a diagonal, from the middle: how far along it
+    // reaches, and its half width; the dark line around it.
+    let (reach, half, line) = (s * 0.40, s * 0.10, s * 0.07);
+    let diagonals = [(1.0f32, 1.0f32), (1.0, -1.0)].map(|(x, y)| (x / 2f32.sqrt(), y / 2f32.sqrt()));
+    lay_over(&mut disc, |x, y| {
+        let (px, py) = (x - s / 2.0, y - s / 2.0);
+        let mut found = None;
+        for (dx, dy) in diagonals {
+            let (along, across) = ((px * dx + py * dy).abs(), (px * dy - py * dx).abs());
+            if along <= reach && across <= half {
+                return Some(CROSS);
+            }
+            if along <= reach + line && across <= half + line {
+                found = Some(LINE);
+            }
+        }
+        found
+    });
+    disc
+}
+
+/// Lay a picture over `icon`: what `at` says is at a point (in pixels from
+/// the top left corner; `None`: nothing), smoothed at its edges.
+fn lay_over(icon: &mut Image, at: impl Fn(f32, f32) -> Option<[f32; 3]>) {
+    let n = icon.size.w.max(0) as usize;
+    if icon.rgba.len() < n * icon.size.h.max(0) as usize * 4 {
+        return;
+    }
+    for y in 0..icon.size.h.max(0) as usize {
         for x in 0..n {
             let mut sum = [0.0f32; 4];
             for sy in 0..SAMPLES {
                 for sx in 0..SAMPLES {
                     let px = x as f32 + (sx as f32 + 0.5) / SAMPLES as f32;
                     let py = y as f32 + (sy as f32 + 0.5) / SAMPLES as f32;
-                    if inside(px, py, 0.0) {
-                        let edge = !inside(px, py, -0.28);
-                        let c = if edge { LINE } else { FILL };
+                    if let Some(c) = at(px, py) {
                         sum = [sum[0] + c[0], sum[1] + c[1], sum[2] + c[2], sum[3] + 1.0];
                     }
                 }
@@ -178,7 +222,6 @@ pub fn defender_badge(mut icon: Image) -> Image {
             icon.rgba[o + 3] = (out_a.clamp(0.0, 1.0) * 255.0).round() as u8;
         }
     }
-    icon
 }
 
 /// A gold coin, `size` pixels across, for the treasury: a disc of gold with a
@@ -397,6 +440,29 @@ mod tests {
         // So is one whose bytes run short.
         let short = Image { size: Size::new(8, 8), rgba: vec![255; 10] };
         assert_eq!(unit_icon(Some(&short), Side::Black, 1, 30).rgba, unit_icon(None, Side::Black, 1, 30).rgba);
+    }
+
+    /// The sidebar's side in its color, crossed out in red once it is out
+    /// (the owner's word, 2026-11-28: "Add a red X or similar to sides
+    /// when they are out").
+    #[test]
+    fn a_side_out_is_crossed_out_in_red() {
+        let disc = side_disc(Side::Green, false, 20);
+        assert_eq!(disc.rgba, unit_icon(None, Side::Green, 1, 20).rgba, "in play: the disc of its units");
+        let [r, g, b] = side_color(Side::Green);
+        assert_eq!(pixel(&disc, 10, 3), [byte(r), byte(g), byte(b), 255]);
+        let out = side_disc(Side::Green, true, 20);
+        assert_eq!(out.size, disc.size);
+        // In the middle, where the strokes cross: red, whole.
+        let middle = pixel(&out, 10, 10);
+        assert!(middle[0] > 200 && middle[1] < 60 && middle[2] < 60 && middle[3] == 255, "{middle:?}");
+        // Off the cross, the disc dimmed (seen through).
+        let off = pixel(&out, 10, 2);
+        assert!(off[3] > 0 && off[3] < 200, "{off:?}");
+        // Over red too the cross shows: a dark line around it.
+        let red = side_disc(Side::Red, true, 20);
+        assert!(red.rgba.chunks(4).any(|p| p[0] < 40 && p[1] < 40 && p[3] > 200), "a dark line");
+        assert!(side_disc(Side::Red, true, 0).rgba.is_empty());
     }
 
     /// The menu bar's city (the owner's word, 2026-11-24: "add a small city

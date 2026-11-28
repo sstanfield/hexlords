@@ -42,17 +42,14 @@ use crate::patrol_window::{self, PatrolClick, PatrolWindow};
 use crate::platform::WEB;
 use crate::production_window::{self, ProductionClick, ProductionWindow};
 use crate::rally_window::{self, RallyClick, RallyWindow};
-use crate::render::{
-    AssetDirs, BATTLE_BORDER, BATTLE_FLASH, OWN_WAY_BORDER, SELECTED_BORDER, city_icon, coin_icon, unit_icon,
-};
+use crate::render::{BATTLE_BORDER, BATTLE_FLASH, OWN_WAY_BORDER, SELECTED_BORDER, city_icon, coin_icon};
 use crate::replay::{Replay, Step, Timeline};
 use crate::screen::{FULLSCREEN_ID, HELP_KEYS_ID, MapScreen, QUIT_ID, Scene, ZOOM_IN_ID, ZOOM_OUT_ID};
 use crate::setup::Controller;
 use crate::showing::{Going, Now, Showing, Shown};
+use crate::stack_bar::{self, BoxShows, IconKey, Icons, StackBar};
 use crate::state::scenario::side_name;
-use crate::state::{
-    CityId, DEFAULT_UNIT_IMAGE, Hex, MAX_QUEUE, MAX_STACK, Patrol, QueueEnd, QueueItem, Sends, Side, UnitId,
-};
+use crate::state::{CityId, DEFAULT_UNIT_IMAGE, Hex, MAX_QUEUE, Patrol, QueueEnd, QueueItem, Sends, Side, UnitId};
 use crate::temple_window::{self, TempleWindow};
 use crate::{about, guide};
 
@@ -68,21 +65,16 @@ const SPACING_DP: i32 = 5;
 /// The height of the line about the cursor, and of the panels' other lines, in dp.
 const STATUS_DP: i32 = 24;
 const LINE_DP: i32 = 20;
-/// A unit's box in the stack: its width (less if they do not fit under the
-/// map beside the buttons), the space between two, and the size of the icon
-/// in it, in dp; and the space between the boxes and the buttons.
-const SLOT_DP: i32 = 84;
-const SLOT_SPACING_DP: i32 = 4;
-const ICON_DP: i32 = 40;
+/// The space between the stack's boxes (`stack_bar`) and the buttons beside
+/// them, in dp.
 const STACK_BAR_SPACING_DP: i32 = 8;
 /// The space between the menu bar and what is under it (`spacing: 4`), and
 /// the coin's size, in dp.
 const MENU_SPACING_DP: i32 = 4;
 const COIN_DP: i32 = 18;
-/// How many boxes the stack has for units: one for each a hex can hold. Its
-/// leader (its commander) has one more, on the left: [`LEADER_ID`].
-pub const STACK_SLOTS: usize = MAX_STACK;
-pub const LEADER_ID: &str = "unit_leader";
+/// The stack's boxes (`stack_bar`): one for each unit a hex can hold, and
+/// one more on the left for its leader; the box the pointer opens over one.
+pub use crate::stack_bar::{LEADER_ID, STACK_SLOTS, TIP_LINES, UNIT_TIP_ID, unit_button_id};
 /// The menus' titles (their ids are the menus'), and the items only the menus
 /// have; the others share their ids with a button or with what a key does.
 pub const MENU_GAME_ID: &str = "menu_game";
@@ -206,16 +198,8 @@ pub const UNIT_LINE_ID: &str = "unit_line";
 /// The panel under the map, and the row of slots in it.
 const PANEL_ID: &str = "hex_panel";
 const STACK_ID: &str = "stack";
-/// The box about the unit under the pointer, and its lines (`tip_0` ...).
-pub const UNIT_TIP_ID: &str = "unit_tip";
-pub const TIP_LINES: usize = 7;
 /// The lines about the selected city: `city_0` ...
 pub const CITY_LINES: usize = 9;
-
-/// The id of the button of the `i`th unit of the selected hex.
-pub fn unit_button_id(i: usize) -> String {
-    format!("unit_{i}")
-}
 
 /// A widget whose text the session writes, with what it shows now (so that it
 /// is written only when it changes).
@@ -246,10 +230,6 @@ fn set_visibility(screen: &mut MapScreen, widget: WidgetId, visibility: Visibili
         screen.ui.set_visibility(widget, visibility);
     }
 }
-
-/// A unit's icon, by its kind's picture, its side, its level (the ring) and
-/// whether it defends (a badge).
-type IconKey = (String, Side, u8, bool);
 
 /// A tick of a round that played out: what happened in it, and what each
 /// person who did not watch saw after it.
@@ -302,44 +282,6 @@ struct Carried {
     history: Option<Timeline>,
     /// Where the map's middle was.
     middle: Option<[f32; 2]>,
-}
-
-/// A unit's place in the stack: a button with the unit's icon and its numbers.
-struct Slot {
-    button: WidgetId,
-    icon: WidgetId,
-    numbers: Line,
-    /// The icon it shows now.
-    shows: Option<IconKey>,
-    /// Its unit is not on the hex yet (in rounds: on its way to join the
-    /// stack), and the box is in the color of those (`COMING_SKIN`).
-    coming: bool,
-}
-
-/// The look of a unit's box in the stack: of one on the hex, and of one on
-/// its way there (the owner's word, 2026-11-22: "use some color coding to
-/// make it clearer what is happening (there now vs will be there soon)").
-const SLOT_SKIN: &str = "UnitSlot";
-const COMING_SKIN: &str = "UnitComing";
-
-impl Slot {
-    /// The resource the slot with the id `id` is made from (`Session` makes
-    /// them, so that their number is a constant, not a list in the layout).
-    fn resource(id: &str) -> String {
-        format!(
-            "TBButton: id: {id}, skin: {SLOT_SKIN}, is-focusable: 0\n\
-             \tTBLayout: axis: y, spacing: 2\n\
-             \t\tTBImageWidget: id: {id}_icon\n\
-             \t\tTBTextField: id: {id}_text, text-align: center\n"
-        )
-    }
-
-    /// Make the slot `id` in `row`.
-    fn make(screen: &mut MapScreen, row: WidgetId, id: &str) -> Result<Slot, String> {
-        screen.ui.inflate(row, &Slot::resource(id)).map_err(|e| format!("a box of the stack: {e}"))?;
-        let (button, icon) = (find(screen, id)?, find(screen, &format!("{id}_icon"))?);
-        Ok(Slot { button, icon, numbers: Line::find(screen, &format!("{id}_text"))?, shows: None, coming: false })
-    }
 }
 
 /// The game's keys and clicks, for the help window (F1).
@@ -494,21 +436,16 @@ pub struct Session {
     pub screen: MapScreen,
     /// The hex the panels are about: the one last chosen on the map.
     shown: Hex,
-    /// Where the units' pictures come from (the map's own assets first).
-    assets: AssetDirs,
     /// The units' icons drawn so far, for the UI.
-    icons: HashMap<IconKey, ImageHandle>,
+    icons: Icons,
     panel: WidgetId,
-    stack_row: WidgetId,
     status: Line,
     hex_title: Line,
-    /// The stack's boxes: its leader's, and its units'.
-    leader: Slot,
-    slots: Vec<Slot>,
+    /// The stack's boxes: its leader's, and its units'; and the box the
+    /// pointer opens over one.
+    stack_bar: StackBar,
     stack_actions: WidgetId,
     unit_line: Line,
-    tip: WidgetId,
-    tip_lines: Vec<Line>,
     /// The selected hex's city, a line at a time: what shows of it (one's
     /// own in full in the production panel, O).
     city: Vec<Line>,
@@ -787,15 +724,11 @@ impl Session {
         game: Game,
         options: Options,
     ) -> Result<Session, String> {
-        let dirs = AssetDirs::new(assets, game.assets.as_deref());
+        let icons = Icons::new(assets, game.assets.as_deref());
         let mut screen = MapScreen::new(assets, viewport, dpi, LAYOUT, game)?;
         screen.set_help(help_section());
         screen.set_drag_pans(true);
-        let stack_row = find(&screen, STACK_ID)?;
-        let leader = Slot::make(&mut screen, stack_row, LEADER_ID)?;
-        let slots = (0..STACK_SLOTS)
-            .map(|i| Slot::make(&mut screen, stack_row, &unit_button_id(i)))
-            .collect::<Result<_, _>>()?;
+        let stack_bar = StackBar::make(&mut screen.ui, STACK_ID).map_err(|e| format!("{LAYOUT}: {e}"))?;
         let next = find(&screen, NEXT_STACK_ID)?;
         screen.ui.set_text(next, "Next \u{bb}");
         // The menus' titles, and the coin by the treasury.
@@ -816,23 +749,15 @@ impl Session {
             (0..n).map(|i| Line::find(screen, &format!("{name}_{i}"))).collect()
         };
         let agents = Agents::for_game(&screen.game)?;
-        let tip = find(&screen, UNIT_TIP_ID)?;
-        // The box is over the map, and the pointer goes through it.
-        screen.ui.set_ignore_input(tip, true);
         let mut session = Session {
             shown: screen.game.map.cursor,
-            assets: dirs,
-            icons: HashMap::new(),
+            icons,
             panel: find(&screen, PANEL_ID)?,
-            stack_row,
             status: Line::find(&screen, STATUS_ID)?,
             hex_title: Line::find(&screen, HEX_TITLE_ID)?,
-            leader,
-            slots,
+            stack_bar,
             stack_actions: find(&screen, "stack_actions")?,
             unit_line: Line::find(&screen, UNIT_LINE_ID)?,
-            tip,
-            tip_lines: lines(&screen, "tip", TIP_LINES)?,
             city: lines(&screen, "city", CITY_LINES)?,
             orders: OrdersList::new(find(&screen, "orders_heading")?, find(&screen, "orders_list")?),
             t_went: None,
@@ -1699,32 +1624,14 @@ impl Session {
         let h = (window_h - bar_h - dp(&self.screen, MENU_SPACING_DP)).max(0);
 
         let (status_h, line_h) = (dp(&self.screen, STATUS_DP), dp(&self.screen, LINE_DP));
-        let gap = dp(&self.screen, SLOT_SPACING_DP);
         // The leader's box and the units', beside the buttons.
-        let boxes = STACK_SLOTS as i32 + 1;
         let actions = self.screen.ui.preferred_size_free(self.stack_actions).pref.w;
         let room = map_w - actions - dp(&self.screen, STACK_BAR_SPACING_DP);
-        let fit = (room - gap * (boxes - 1)) / boxes;
-        let slot_w = dp(&self.screen, SLOT_DP).min(fit).max(0);
-        // (Inside the box's padding and its layout's: 8 dp each side.)
-        let inside = (slot_w - dp(&self.screen, 16)).max(0);
-        let icon = dp(&self.screen, ICON_DP).min(inside);
         let ui = &mut self.screen.ui;
+        self.stack_bar.size(ui, room, map_w);
         ui.set_layout_params(self.status.widget, Some(LayoutParams::fixed(map_w, status_h)));
         ui.set_layout_params(self.hex_title.widget, Some(LayoutParams::fixed(map_w, line_h)));
         ui.set_layout_params(self.unit_line.widget, Some(LayoutParams::fixed(map_w, line_h)));
-        for slot in std::iter::once(&self.leader).chain(&self.slots) {
-            let mut lp = LayoutParams::default();
-            lp.set_width(slot_w);
-            ui.set_layout_params(slot.button, Some(lp));
-            ui.set_layout_params(slot.icon, Some(LayoutParams::fixed(icon, icon)));
-            // The numbers are cut short, not the box made wider, when it is
-            // narrow.
-            let numbers = LayoutParams { min_w: Some(0), max_w: Some(inside), ..LayoutParams::default() };
-            ui.set_layout_params(slot.numbers.widget, Some(numbers));
-        }
-        // The slots do not push the sidebar off a narrow window.
-        ui.set_layout_params(self.stack_row, Some(LayoutParams { max_w: Some(map_w), ..LayoutParams::default() }));
         for line in &self.city {
             ui.set_layout_params(line.widget, Some(LayoutParams::fixed(side_w, line_h)));
         }
@@ -2292,59 +2199,32 @@ impl Session {
     /// The numbers under the icons of the selected hex's units, the first unit
     /// first.
     pub fn stack(&self) -> Vec<&str> {
-        let boxes = self.boxes();
-        std::iter::once(&self.leader)
-            .chain(&self.slots)
-            .zip(boxes)
-            .filter(|(_, unit)| unit.is_some())
-            .map(|(slot, _)| slot.numbers.text.as_str())
-            .collect()
+        self.stack_bar.numbers()
     }
 
     /// Of each unit [`Session::stack`] lists: whether its box is in the
     /// color of those on their way to the hex, and whether it is selected
     /// (pressed in: lighter, in a green line).
     pub fn stack_looks(&self) -> Vec<(bool, bool)> {
-        let boxes = self.boxes();
-        std::iter::once(&self.leader)
-            .chain(&self.slots)
-            .zip(boxes)
-            .filter(|(_, unit)| unit.is_some())
-            .map(|(slot, _)| (slot.coming, self.screen.ui.value(slot.button).as_int() != 0))
-            .collect()
+        self.stack_bar.looks(&self.screen.ui)
     }
 
     /// The picture the `i`th unit's box shows: the image of the unit's kind
     /// and its side (`None` for an empty box). The leader's: [`Session::leader_icon`].
     pub fn slot_icon(&self, i: usize) -> Option<(&str, Side)> {
-        self.slots.get(i)?.shows.as_ref().map(|(image, side, _, _)| (image.as_str(), *side))
+        self.stack_bar.icon(i + 1)
     }
 
     /// The picture the leader's box shows, if the stack has one.
     pub fn leader_icon(&self) -> Option<(&str, Side)> {
-        self.leader.shows.as_ref().map(|(image, side, _, _)| (image.as_str(), *side))
+        self.stack_bar.icon(0)
     }
 
     /// The units in the stack's boxes: its leader's first (`None` if it has
     /// none), then a box for each of the eight a hex holds, its units in their
     /// order (`None` for an empty box).
     fn boxes(&self) -> Vec<Option<UnitId>> {
-        let map = &self.screen.game.map;
-        let ids = self.stack_units();
-        let leader = ids.iter().copied().find(|id| map.is_commander(*id));
-        let mut boxes = vec![leader];
-        boxes.extend(ids.iter().copied().filter(|id| Some(*id) != leader).map(Some));
-        boxes.resize(STACK_SLOTS + 1, None);
-        boxes
-    }
-
-    /// The `i`th box: the leader's, then the units'.
-    fn slot(&self, i: usize) -> &Slot {
-        if i == 0 { &self.leader } else { &self.slots[i - 1] }
-    }
-
-    fn slot_mut(&mut self, i: usize) -> &mut Slot {
-        if i == 0 { &mut self.leader } else { &mut self.slots[i - 1] }
+        stack_bar::boxes(&self.screen.game.map, &self.stack_units())
     }
 
     /// The line about the selected unit.
@@ -2355,9 +2235,7 @@ impl Session {
     /// The lines of the box the pointer opens over a unit's slot (none while
     /// it is closed).
     pub fn tip(&self) -> Vec<&str> {
-        let open = self.screen.ui.node(self.tip).is_some_and(|n| n.visibility() == Visibility::Visible);
-        let lines = self.tip_lines.iter().map(|line| line.text.as_str()).filter(|text| !text.is_empty());
-        lines.filter(|_| open).collect()
+        self.stack_bar.tip(&self.screen.ui)
     }
 
     /// The lines about the selected hex's city (none if it has no city).
@@ -2369,36 +2247,17 @@ impl Session {
     /// are left out).
     fn unit_icons(&mut self, ids: &[UnitId]) -> Vec<ImageHandle> {
         let keys: Vec<IconKey> = {
-            let units = self.screen.game.map.units();
-            ids.iter()
-                .filter_map(|id| units.get(*id))
-                .map(|u| {
-                    let image = units.kind_of(u).map_or(DEFAULT_UNIT_IMAGE, |k| k.image.as_str()).to_string();
-                    (image, u.side(), u.level, false)
-                })
-                .collect()
+            let map = &self.screen.game.map;
+            let icon = |u| (stack_bar::icon_key(map, u).0, u.side(), u.level, false);
+            ids.iter().filter_map(|id| map.units().get(*id)).map(icon).collect()
         };
         keys.iter().map(|k| self.icon(k)).collect()
     }
 
-    /// The icon of a unit whose kind is drawn with `image`, of `side`, for the
-    /// UI: drawn the first time it is asked for. A picture that cannot be read
-    /// is the default unit's; if that cannot be read either, the disc alone.
+    /// The icon of a unit (`stack_bar::Icons`), drawn the first time it is
+    /// asked for.
     fn icon(&mut self, key: &IconKey) -> ImageHandle {
-        if let Some(handle) = self.icons.get(key) {
-            return handle.clone();
-        }
-        let (image, side, level, defending) = key;
-        let picture = self.assets.image(image).or_else(|_| self.assets.image(DEFAULT_UNIT_IMAGE)).ok();
-        let size = self.screen.ui.dimension_converter().dp_to_px(ICON_DP);
-        let mut icon = unit_icon(picture.as_ref(), *side, *level, size);
-        if *defending {
-            icon = crate::render::unit_icon::defender_badge(icon);
-        }
-        let name = format!("unit icon {image} {side:?} {level} {defending} {size}");
-        let handle = self.screen.ui.image_from_pixels(&name, icon.size, &icon.rgba);
-        self.icons.insert(key.clone(), handle.clone());
-        handle
+        self.icons.get(&mut self.screen.ui, key)
     }
 
     /// Bring the panels up to date with the game.
@@ -2415,26 +2274,22 @@ impl Session {
         let ids = self.boxes();
         // (One on its way to join the stack: marked.)
         let joining = self.joining_here();
-        let units: Vec<Option<(IconKey, String)>> = ids
+        let units: Vec<Option<BoxShows>> = ids
             .iter()
             .map(|id| {
                 let unit = map.units().get((*id)?)?;
-                let image = map.units().kind_of(unit).map_or(DEFAULT_UNIT_IMAGE, |kind| kind.image.as_str());
                 let numbers = info::unit_numbers(unit);
+                let coming = joining.contains(&unit.id());
                 // (Shorter, to fit its box with the mark.)
-                let numbers = match joining.contains(&unit.id()) {
+                let numbers = match coming {
                     true => format!("+ {}", numbers.split('/').next().unwrap_or(&numbers)),
                     false => numbers,
                 };
-                Some(((image.to_string(), unit.side(), unit.level, unit.defending), numbers))
+                let chosen = game.selection().contains(&unit.id());
+                Some(BoxShows { icon: stack_bar::icon_key(map, unit), numbers, chosen, coming })
             })
             .collect();
-        let chosen: Vec<bool> = ids.iter().map(|id| id.is_some_and(|id| game.selection().contains(&id))).collect();
-        let coming: Vec<bool> = ids.iter().map(|id| id.is_some_and(|id| joining.contains(&id))).collect();
-        // The empty leader's box says whose it is (the map's first kind of
-        // commander).
-        let leader_word =
-            map.units().kinds().iter().find(|k| k.commander > 0).map_or("Leader", |k| k.name.as_str()).to_string();
+        let leader_word = stack_bar::leader_word(map);
         // The selected unit in a line, wherever it stands; a stack in a word.
         let line = match game.selected().and_then(|id| map.units().get(id)) {
             _ if self.past.is_some() && self.notice.is_none() => self.past_line(),
@@ -2521,8 +2376,7 @@ impl Session {
         };
         // All about the unit whose box the pointer is on; or what the city in
         // the sidebar can build, whose button it is on.
-        let hovered = self.screen.ui.hovered();
-        let tipped = (0..=STACK_SLOTS).find(|i| Some(self.slot(*i).button) == hovered);
+        let tipped = self.stack_bar.hovered(&self.screen.ui);
         let unit_tip = tipped.and_then(|i| map.units().get(ids[i]?)).map(|unit| {
             let mut lines = info::unit_details(map, unit);
             if joining.contains(&unit.id()) {
@@ -2533,64 +2387,23 @@ impl Session {
         });
         // (Over an icon of what comes, in production: its words.)
         let coming_tip = self.production.as_ref().and_then(|w| w.hovered_coming(&self.screen.ui));
-        let (mut tip, tip_at) = match (unit_tip, coming_tip) {
-            (Some(lines), _) => (lines, tipped.map(|i| (self.slot(i).button, false))),
+        let (tip, tip_at) = match (unit_tip, coming_tip) {
+            (Some(lines), _) => (lines, tipped.and_then(|i| self.stack_bar.button(i)).map(|b| (b, false))),
             (None, Some((icon, words))) => (vec![words], Some((icon, true))),
             (None, None) => (Vec::new(), None),
         };
-        tip.truncate(TIP_LINES);
         // (A city on land never seen is not known to be there.)
         // (Brief: what it can build is production's, O.)
-        let city = map.city_at(self.shown).filter(|c| self.sight.knows(c.pos)).map_or(Vec::new(), |city| {
-            let known = info::Known::of(city, self.seer(), &self.sight);
-            let lines = info::city_lines_for(map, city, CITY_LINES, known);
-            lines.into_iter().take_while(|l| !l.starts_with("Can build")).collect()
-        });
+        let city = map
+            .city_at(self.shown)
+            .filter(|c| self.sight.knows(c.pos))
+            .map_or(Vec::new(), |city| info::city_brief(map, city, info::Known::of(city, self.seer(), &self.sight)));
 
         self.status.set(&mut self.screen, &status);
         self.hex_title.set(&mut self.screen, &title);
         self.unit_line.set(&mut self.screen, &line);
-        for (i, unit) in units.iter().enumerate() {
-            let key = unit.as_ref().map(|(key, _)| key.clone());
-            if self.slot(i).shows != key {
-                let handle = key.as_ref().map_or(ImageHandle::default(), |key| self.icon(key));
-                let icon = self.slot(i).icon;
-                self.screen.ui.with_widget::<ImageWidget, _>(icon, |w, cx| w.set_image(cx, handle));
-                self.slot_mut(i).shows = key;
-            }
-            let empty_word = if i == 0 { leader_word.clone() } else { String::new() };
-            let numbers = unit.as_ref().map_or(empty_word.as_str(), |(_, numbers)| numbers.as_str()).to_string();
-            let button = self.slot(i).button;
-            let screen = &mut self.screen;
-            let slot = if i == 0 { &mut self.leader } else { &mut self.slots[i - 1] };
-            slot.numbers.set(screen, &numbers);
-            // An empty box stays, dimmed.
-            if screen.ui.node(button).is_some_and(|n| n.is_disabled() != unit.is_none()) {
-                screen.ui.set_disabled(button, unit.is_none());
-            }
-            // One on its way to the hex has a box of another color.
-            let on_its_way = coming.get(i).copied().unwrap_or(false);
-            if slot.coming != on_its_way {
-                slot.coming = on_its_way;
-                screen.ui.set_skin(button, TbId::new(if on_its_way { COMING_SKIN } else { SLOT_SKIN }));
-            }
-            // The selected units' boxes are pressed in: lighter, in a green
-            // line.
-            let pressed = i32::from(chosen.get(i).copied().unwrap_or(false));
-            if screen.ui.value(button).as_int() != pressed {
-                screen.ui.set_value(button, pressed);
-            }
-        }
-        for (i, line) in self.tip_lines.iter_mut().enumerate() {
-            line.set(&mut self.screen, tip.get(i).map_or("", String::as_str));
-            // The box is as tall as what it says.
-            let visibility = if i < tip.len() { Visibility::Visible } else { Visibility::Gone };
-            set_visibility(&mut self.screen, line.widget, visibility);
-        }
-        match tip_at.filter(|_| !tip.is_empty()) {
-            Some((button, beside)) => self.open_tip(button, beside),
-            None => set_visibility(&mut self.screen, self.tip, Visibility::Gone),
-        }
+        self.stack_bar.show(&mut self.screen.ui, &mut self.icons, &units, &leader_word);
+        self.stack_bar.show_tip(&mut self.screen.ui, &tip, tip_at);
         // The city, in lines (the owner's word, 2026-11-24: the sidebar
         // "Does not need to display city production info. Can keep basic
         // city info when one is selected"); one's own has a button to its
@@ -3680,34 +3493,6 @@ impl Session {
             self.obey(order);
         }
         handled
-    }
-
-    /// Show the box about a unit over its box (under it if there is no room
-    /// above, and wherever it fits in a window too small for either), or
-    /// `beside` a button of the sidebar (to its left), inside the window.
-    fn open_tip(&mut self, slot: WidgetId, beside: bool) {
-        set_visibility(&mut self.screen, self.tip, Visibility::Visible);
-        let ui = &mut self.screen.ui;
-        let size = ui.preferred_size_free(self.tip).pref;
-        let window = ui.viewport();
-        let spacing = ui.dimension_converter().dp_to_px(SPACING_DP);
-        let at = Rect::from_origin_size(ui.to_root(slot, Point::ZERO), ui.rect(slot).size());
-        if beside {
-            let x = (at.x - spacing - size.w).max(0);
-            let y = at.y.min(window.h - size.h).max(0);
-            ui.set_rect(self.tip, Rect::new(x, y, size.w, size.h));
-            return;
-        }
-        let x = at.x.min(window.w - size.w).max(0);
-        let (above, below) = (at.y - spacing - size.h, at.bottom() + spacing);
-        let y = if above >= 0 {
-            above
-        } else if below + size.h <= window.h {
-            below
-        } else {
-            (window.h - size.h).max(0)
-        };
-        ui.set_rect(self.tip, Rect::new(x, y, size.w, size.h));
     }
 
     /// The window was resized.
@@ -5700,11 +5485,7 @@ impl Session {
                 // A unit's slot: that unit is the selected one.
                 RootCommand::Click(id) => {
                     // A box of the stack: the leader's, or the `i`th unit's.
-                    let i = if id == TbId::new(LEADER_ID) {
-                        Some(0)
-                    } else {
-                        (0..STACK_SLOTS).find(|i| id == TbId::new(&unit_button_id(*i))).map(|i| i + 1)
-                    };
+                    let i = stack_bar::box_of(id);
                     let unit = i.and_then(|i| self.boxes().get(i).copied().flatten());
                     if let (Some(unit), true) = (unit, self.persons_turn()) {
                         // (A pick for the units selected before is over.)

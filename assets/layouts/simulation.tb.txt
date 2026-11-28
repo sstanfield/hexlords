@@ -1,14 +1,17 @@
 # A game the computer plays alone, watched (`src/simulation.rs`): the menu
-# bar on top; under it the map, with two lines under it about the hex under
-# the cursor; and beside both the sidebar: the minimap, where in the game
-# the screen is (live, or a round in the past) and where the game itself
-# is, the rounds' slider, Pause, Live and Keep, each side's cities, units and
-# gold, and what happened to the cities.
+# bar on top; under it the map, with the panel under it: two lines about the
+# hex under the cursor, then the hex last clicked, its stack's boxes and a
+# line about them; and beside both the sidebar: the minimap, where in the
+# game the screen is (live, or a round in the past) and where the game
+# itself is, the rounds' slider, Pause, Live and Keep, the city last
+# clicked, each side (its color, and a cross once it is out) with its
+# cities, units and gold, and what happened to the cities.
 #
 # Simulation sizes the map and the minimap from the window much as the
-# game's screen does (the map 75% of the width, the minimap the rest and
-# 30% of the height), makes the menus' titles, the sides' lines and the list, and
-# writes the words. Only the map takes the keyboard focus.
+# game's screen does (the map 75% of the width and what the panel leaves of
+# the height, the minimap the rest of the width and 30% of the height),
+# makes the menus' titles, the stack's boxes (`stack_bar`), the sides' rows
+# and the list, and writes the words. Only the map takes the keyboard focus.
 TBLayout: id: main_layout, axis: y, distribution-position: left top, position: left, spacing: 4
 	TBLayout: id: menu_bar, skin: MenuBar, axis: x, distribution: gravity, distribution-position: left, position: center, spacing: 6
 		TBLayout: id: menu_titles, axis: x, position: center, spacing: 0, gravity: left
@@ -17,10 +20,17 @@ TBLayout: id: main_layout, axis: y, distribution-position: left top, position: l
 		TBLayout: id: map_column, axis: y, distribution-position: top, position: left, spacing: 5
 			MapWidget: id: main_map, is-focusable: 1
 			# What is under the cursor: the hex and who stands there; its
-			# city.
+			# city. Then the hex last clicked (the stack clicked, wherever
+			# it has gone since): its heading, a box for its leader and one
+			# for each unit (Simulation makes them: `unit_leader`, `unit_0`
+			# ...; the pointer on one says all about it), and a line about
+			# the stack and the city there.
 			TBLayout: id: hex_panel, axis: y, distribution-position: top, position: left, spacing: 3
 				TBTextField: id: status, text-align: left
 				TBTextField: id: hex_line, text-align: left
+				TBTextField: id: sim_picked, text-align: left
+				TBLayout: id: stack, axis: x, distribution-position: left, position: top, spacing: 4
+				TBTextField: id: sim_picked_line, text-align: left
 		TBLayout: id: main_sidebar, axis: y, distribution-position: top, spacing: 5
 			MiniMapWidget: id: mini_map
 			# Live, or a round in the past; and where the game itself is.
@@ -32,7 +42,11 @@ TBLayout: id: main_layout, axis: y, distribution-position: left top, position: l
 				TBButton: id: sim_pause, text: Pause, is-focusable: 0, squeezable: 1
 				TBButton: id: sim_live, text: Live, is-focusable: 0, squeezable: 1
 				TBButton: id: sim_keep, text: Keep, is-focusable: 0, squeezable: 1
-			# Each side, two lines (Simulation makes them).
+			# The city last clicked, a line at a time (Simulation makes
+			# them; none while no city is).
+			TBLayout: id: sim_city, axis: y, distribution-position: top, position: left, spacing: 0
+			# Each side: a row with its color (a disc, crossed out once it
+			# is out) and a line, and a second line (Simulation makes them).
 			TBTextField: id: sim_sides_heading, skin: Heading, text-align: left, text: Sides
 			TBLayout: id: sim_sides, axis: y, distribution-position: top, position: left, spacing: 0
 			# The cities taken and the sides that went out, the last first: a
@@ -40,3 +54,14 @@ TBLayout: id: main_layout, axis: y, distribution-position: left top, position: l
 			TBTextField: id: sim_events_heading, skin: Heading, text-align: left, text: Cities taken
 			TBScrollContainer: id: sim_events_scroll, scroll-mode: y-auto, adapt-content: 1
 				TBLayout: id: sim_events, axis: y, distribution-position: top, position: left, spacing: 1
+# All about the unit under the pointer, in a box over its box: Simulation
+# fills it, places it and shows it while the pointer is on one. It takes no
+# input, so it never comes between the pointer and what is under it.
+TBLayout: id: unit_tip, skin: UnitTip, axis: y, distribution-position: top, position: left, spacing: 0, visibility: gone, ignore-input: 1
+	TBTextField: id: tip_0, text-align: left
+	TBTextField: id: tip_1, text-align: left
+	TBTextField: id: tip_2, text-align: left
+	TBTextField: id: tip_3, text-align: left
+	TBTextField: id: tip_4, text-align: left
+	TBTextField: id: tip_5, text-align: left
+	TBTextField: id: tip_6, text-align: left
