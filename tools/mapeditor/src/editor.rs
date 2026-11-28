@@ -662,7 +662,6 @@ impl Editor {
 
     fn changed(&mut self, changed: bool) {
         if changed {
-            self.unkept = true;
             self.modified = true;
             self.unkept = true;
             self.armed = None;
@@ -775,10 +774,11 @@ impl Editor {
         Some(PathBuf::from(name))
     }
 
-    /// Write the map to the file named in the sidebar. For a map directory
-    /// that is its terrain file; its units and cities are text, edited as
-    /// text, and what they have to say about the new terrain (a city that is
-    /// no longer on a city tile) is said after the saving.
+    /// Write the map to the file named in the sidebar. A map with units and
+    /// cities is a directory, its three files; one without, saved into a map
+    /// directory, is its terrain file, the directory's units and cities left
+    /// as they are. What the game has to say of the whole after it (a city
+    /// that is no longer on a city tile) is said after the saving.
     pub fn save(&mut self) {
         self.keep_forms();
         let Some(path) = self.typed_path() else { return };
@@ -1311,8 +1311,7 @@ impl Editor {
             .min();
         // (A pixel of the minimap is a few hexes on a big map.)
         let reach = (u32::from(self.map().rows().max(self.map().cols())) / 40).max(3);
-        if let Some((d, i)) = near.filter(|(d, _)| *d <= reach) {
-            let _ = d;
+        if let Some((_, i)) = near.filter(|(d, _)| *d <= reach) {
             self.choose_city(i);
         }
     }
@@ -1345,13 +1344,8 @@ impl Editor {
         } else if let Some(i) = n(&forms::picture_id, self.pictures.len()) {
             self.pick_picture(i);
         } else if self.put_choice(id) {
-        } else if let Some(i) = self.city.and_then(|c| {
-            let builders = forms::builders(&self.cities, self.unit.map_or("", |u| self.units.records[u].head.as_str()));
-            let _ = c;
-            (0..builders.len()).find(|n| TbId::new(&forms::builder_id(*n)) == id).map(|n| builders[n])
-        }) {
-            self.choose_city(i);
         } else if let Some(i) = self.unit.and_then(|u| {
+            // A city that builds the unit shown (unit mode's "Built in").
             let builders = forms::builders(&self.cities, &self.units.records[u].head);
             (0..builders.len()).find(|n| TbId::new(&forms::builder_id(*n)) == id).map(|n| builders[n])
         }) {
@@ -1766,7 +1760,7 @@ fn bad_id(units: &Records, id: &str) -> Option<String> {
 /// away, empty), a key of several lines set to them.
 fn write_fields(record: &mut Record, read: &[(String, Vec<String>)]) {
     for (key, values) in read {
-        // (A unit's id is its head, renamed apart: `apply_unit`.)
+        // (A unit's id is its head, renamed apart: `keep_unit`.)
         if key == "id" {
             continue;
         }
