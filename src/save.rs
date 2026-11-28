@@ -201,8 +201,23 @@ fn read(text: &str) -> Result<Read<'_>, String> {
             "round" => round = number(n, rest)? as u32,
             "saved" => stamp = number(n, rest)?,
             "assets" => assets = Some(PathBuf::from(rest)),
-            "mode" => mode = if rest == "rounds" { Mode::Rounds } else { Mode::Turns },
-            "order" => order = if rest == "drawn" { TurnOrder::Drawn } else { TurnOrder::Fixed },
+            // (A word it does not know is refused, as a fog or a way to
+            // fight is: taken for turns or a fixed order, the game would
+            // be another.)
+            "mode" => {
+                mode = match rest {
+                    "turns" => Mode::Turns,
+                    "rounds" => Mode::Rounds,
+                    _ => return Err(format!("line {n}: \"{rest}\" is not a mode (turns or rounds)")),
+                }
+            }
+            "order" => {
+                order = match rest {
+                    "fixed" => TurnOrder::Fixed,
+                    "drawn" => TurnOrder::Drawn,
+                    _ => return Err(format!("line {n}: \"{rest}\" is not an order of turns (fixed or drawn)")),
+                }
+            }
             "seed" => seed = Some(number(n, rest)?),
             "gold" => gold = Some(number(n, rest)? as u32),
             "fog" => {
@@ -271,7 +286,14 @@ fn read(text: &str) -> Result<Read<'_>, String> {
     if setup.seats.is_empty() {
         return Err(missing("seats"));
     }
-    setup.seats.dedup_by_key(|seat| seat.side);
+    // (A side named twice is its first seat: a side has one turn a round.)
+    let mut once: Vec<Seat> = Vec::with_capacity(setup.seats.len());
+    for seat in std::mem::take(&mut setup.seats) {
+        if !once.iter().any(|s| s.side == seat.side) {
+            once.push(seat);
+        }
+    }
+    setup.seats = once;
     let summary = Summary { map: name, round, mode, seats: setup.seats.clone(), stamp };
     let steps = steps.ok_or_else(|| missing("steps"))?;
     // The check is the last line: without it the file was not written whole.
@@ -594,6 +616,39 @@ mod tests {
         // A map that is no map.
         let no_map = text.replace("terrain 22\n20\n", "terrain 22\n2x\n");
         assert!(why(&no_map).starts_with("its map: "), "{}", why(&no_map));
+    }
+
+    /// A mode or an order of turns it does not know is refused, as a fog
+    /// or a way to fight it does not know is (it was taken for turns, or a
+    /// fixed order: another game).
+    #[test]
+    fn a_mode_or_an_order_it_does_not_know_is_refused() {
+        let text = text(&game(Mode::Rounds), &[], &[], 0).unwrap();
+        assert!(load(&text).is_ok());
+        let why = |text: &str| load(text).err().unwrap_or_default();
+        let mode = text.replace("mode rounds\n", "mode both\n");
+        assert!(why(&mode).ends_with("\"both\" is not a mode (turns or rounds)"), "{}", why(&mode));
+        let order = text.replace("order fixed\n", "order sometimes\n");
+        assert!(why(&order).ends_with("\"sometimes\" is not an order of turns (fixed or drawn)"), "{}", why(&order));
+        assert!(summary(&mode).is_err() && summary(&order).is_err());
+    }
+
+    /// A side named in two seats has the first (a side has one turn a
+    /// round), wherever the second is: not only the one right after it.
+    #[test]
+    fn a_side_seated_twice_has_its_first_seat() {
+        let mut game = game(Mode::Turns);
+        game.apply(Order::EndTurn).unwrap();
+        let steps = game.take_steps();
+        let text = text(&game, &steps, &[], 0).unwrap();
+        let twice = text.replace("seat blue person\n", "seat blue person\nseat red bold\n");
+        assert_ne!(twice, text);
+        let seats = summary(&twice).unwrap().seats;
+        let seats: Vec<(Side, Controller)> = seats.into_iter().map(|s| (s.side, s.controller)).collect();
+        let passive = Controller::Computer("passive".to_string());
+        assert_eq!(seats, [(Side::Red, passive), (Side::Blue, Controller::Person)]);
+        let loaded = load(&twice).unwrap();
+        assert_eq!((loaded.game.order(), loaded.game.digest()), (game.order(), game.digest()));
     }
 
     /// The map's own pictures are written with their whole path: a game is
