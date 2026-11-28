@@ -357,7 +357,8 @@ fn under_fog_a_city_across_the_water_from_the_enemy_is_no_border_city() {
         // As above, under fog, and a strait between Redhold and Bluegate
         // (column 11, no bridge); Millford, nobody's, far south of Redhold
         // (out of the frontier's reach), for what is free to go for. Across the water, Redhold keeps its usual
-        // two: what comes, comes by ship (white's island cities kept four
+        // two (its capital is Redcap, far off: a capital under fog keeps
+        // four wherever it is): what comes, comes by ship (white's island cities kept four
         // each, and twenty of its army stayed home). Without the strait,
         // four.
         let mut rows = vec!["g".repeat(30); 30];
@@ -369,12 +370,14 @@ fn under_fog_a_city_across_the_water_from_the_enemy_is_no_border_city() {
         rows[5].replace_range(5..6, "c");
         rows[5].replace_range(17..18, "c");
         rows[26].replace_range(5..6, "c");
+        rows[28].replace_range(28..29, "c");
         let terrain = format!("30\n30\n{}\n", rows.join("\n"));
         let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n\
                      unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n";
         let cities = "city 5 5\nname Redhold\nside red\nincome 30\ngarrison militia 7\n\
                       city 5 17\nname Bluegate\nside blue\nwalls 5\ngarrison militia 8\n\
-                      city 26 5\nname Millford\nincome 10\ngarrison levy\n";
+                      city 26 5\nname Millford\nincome 10\ngarrison levy\n\
+                      city 28 28\nname Redcap\nside red\ncapital red\ngarrison militia\n";
         let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
         let game = Game::from_scenario(Scenario { map, assets: None, warnings });
         let mut s = Setup::solo(&game.map, None, "steady");
@@ -1108,5 +1111,65 @@ fn under_fog_the_starting_army_is_not_called_home_in_the_opening() {
         assert_eq!(millford.side, Side::Red, "{mode:?}: the starting army took Millford");
         let home = starters.iter().filter(|id| game.map.units().get(**id).is_some_and(|u| u.pos() == redhold)).count();
         assert_eq!(home, 0, "{mode:?}: and was not called home ({home} of four)");
+    }
+}
+
+/// Under fog: Redhold, red's capital, with seven militia; Redgate, a city of
+/// red's twelve hexes from blue's Bluegate, with one; four militia free
+/// beside Redgate. Nothing seen coming.
+fn borders(mode: Mode) -> Game {
+    let mut rows = vec!["g".repeat(30); 30];
+    for (r, c) in [(25, 3), (5, 5), (5, 17)] {
+        rows[r].replace_range(c..c + 1, "c");
+    }
+    let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+    let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n";
+    let cities = "city 25 3\nname Redhold\nside red\ncapital red\nincome 30\ngarrison militia 7\n\
+                  city 5 5\nname Redgate\nside red\nincome 10\ngarrison militia\n\
+                  city 5 17\nname Bluegate\nside blue\nwalls 5\ngarrison militia 8\n";
+    let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    let mut s = Setup::solo(&game.map, None, "steady");
+    s.set_players("red=steady,blue=passive").unwrap();
+    (s.mode, s.fog) = (mode, hexlords::setup::Fog::On);
+    let mut game = game.with_setup(s);
+    place(&mut game, Side::Red, "militia", Hex::new(6, 7), 4);
+    game
+}
+
+#[test]
+fn under_fog_a_capital_keeps_four_whatever_is_near() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Redhold is twenty hexes and more from Bluegate: no border city, but
+        // its capital (blue's kept two till green was at its gates).
+        let mut game = borders(mode);
+        let redhold = Hex::new(25, 3);
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        let home = game
+            .map
+            .units()
+            .of_side(Side::Red)
+            .filter(|u| u.route.last().copied().unwrap_or(u.pos()) == redhold)
+            .count();
+        assert!(home >= 4, "{mode:?}: its capital keeps four ({home})");
+    }
+}
+
+#[test]
+fn a_border_city_short_of_its_four_is_sent_what_it_lacks_at_once() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Redgate holds one of the four it keeps: the first order sends it
+        // three (it was sent one an order).
+        let game = borders(mode);
+        let mut planner = Planner::new(Style { opening: 0, ..STEADY });
+        let order = agents::Agent::next_order(&mut planner, &game, Side::Red);
+        let redgate = Hex::new(5, 5);
+        match order {
+            hexlords::orders::Order::Move { units, to } => {
+                assert_eq!(to, redgate, "{mode:?}");
+                assert!(units.len() >= 3, "{mode:?}: three at once ({})", units.len());
+            }
+            other => panic!("{mode:?}: {other:?}"),
+        }
     }
 }

@@ -294,8 +294,11 @@ impl Planner {
     }
 }
 
-/// A city of its short of defenders, and how much worth it lacks.
-pub(super) type Short = (Hex, f64);
+/// A city of its short of defenders, how much worth it lacks, and how much
+/// of that against a threat (what `rescue` weighs whether it could be saved
+/// by: a border city short of its numbers alone is sent what it lacks
+/// whatever comes).
+pub(super) type Short = (Hex, f64, f64);
 
 /// How many rounds it leaves a hex be after the game refused to send it
 /// there.
@@ -1334,7 +1337,7 @@ impl Planner {
         arrive: &dyn Fn(&Unit, Hex) -> Option<u64>,
     ) -> Option<Order> {
         let map = &game.map;
-        for (city, missing) in short.iter().filter(|(c, _)| !self.is_blocked(*c, game)) {
+        for (city, missing, threatened) in short.iter().filter(|(c, ..)| !self.is_blocked(*c, game)) {
             let walls = map.city_at(*city).map_or(0, |c| c.walls);
             let soldiers = |hex: Hex| {
                 let there = map.units_at(hex).iter().filter(|id| !map.is_commander(**id)).count();
@@ -1357,7 +1360,7 @@ impl Planner {
             // (Its capital, and its last few cities, it holds to the end.)
             let held = map.cities().iter().filter(|c| c.side == side).count();
             let home = map.city_at(*city).is_some_and(|c| Some(c.id) == capital(game, side)) || held <= LAST_CITIES;
-            if *missing > 0.0 && could < *missing * FUTILE && !home {
+            if *threatened > 0.0 && could < *threatened * FUTILE && !home {
                 continue;
             }
             able.sort_by_key(|(at, u)| (*at, std::cmp::Reverse(u.fighting_power()), u.id().index));
@@ -1459,6 +1462,11 @@ impl Planner {
         }
         let capital = capital(game, side);
         let fog = game.setup().fog.on();
+        // A typical soldier's strength (`threat`'s).
+        let typical = {
+            let kinds: Vec<_> = map.units().kinds().iter().filter(|k| k.commander == 0).collect();
+            kinds.iter().map(|k| k.strength).sum::<u32>() / (kinds.len() as u32).max(1)
+        };
         let mut staying: Vec<UnitId> = Vec::new();
         let mut short: Vec<Short> = Vec::new();
         for city in map.cities().iter().filter(|c| c.side == side) {
@@ -1503,7 +1511,10 @@ impl Planner {
             // garrison then: under fog every city it had never seen was near
             // enough, and the whole starting army went home in the second
             // round to keep its capital four.)
-            let border = border && !early;
+            // (Its capital, under fog, is always one: the enemy's cities
+            // were thirty hexes off, its army out of sight till it was eight,
+            // and blue's capital kept two till green was at its gates.)
+            let border = (border || (fog && is_capital)) && !early;
             let keep = if border { keep.max(style.border) } else { keep };
             let mut here: Vec<&Unit> = map
                 .units_at(city.pos)
@@ -1538,10 +1549,16 @@ impl Planner {
                 held += worth(unit.fighting_power() + walls_bonus(city.walls), game);
                 count += 1;
             }
-            // (A border city under fog with fewer than it keeps is short too.)
+            // (A border city under fog with fewer than it keeps is short too:
+            // of as many as it lacks, a typical unit each behind its walls.
+            // Short of nothing it could weigh, it was sent one an order, by
+            // those that could get in this turn, and blue's capital kept two
+            // as green came.)
             let thin = border && count < keep;
+            let lacks = if thin { (keep - count) as f64 * worth(typical + walls_bonus(city.walls), game) } else { 0.0 };
             if held < danger || (count == 0 && !opening) || thin {
-                short.push((city.pos, (danger - held).max(0.0)));
+                let threatened = (danger - held).max(0.0);
+                short.push((city.pos, threatened.max(lacks), threatened));
             }
         }
         Ok((staying, short))

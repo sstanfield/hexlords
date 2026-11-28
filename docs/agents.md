@@ -127,7 +127,10 @@ Each turn, order by order, it:
    capital to round 26 to 70 after, or to the end); under fog of war a city
    within fifteen hexes of another side's city, of one it has never seen,
    or of another side's stack it saw, on land it could walk from, keeps
-   four at the least, its style's `border`: it cannot see a threat coming,
+   four at the least, its style's `border`, and so does its capital
+   wherever it is (blue's kept two till green was at its gates: green's
+   cities were thirty hexes off, its army out of sight till it was eight),
+   and one short of them is sent what it lacks at once, not one an order: it cannot see a threat coming,
    and one unit fell to any stack (not in the opening: under fog every
    city it had never seen was near enough, and the whole starting army
    went home in the second round to keep its capital four; across the water, what comes comes by
