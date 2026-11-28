@@ -23,6 +23,8 @@ Draws the game's pictures and writes them into an asset directory:
   roads/road_NN.png, bridge_NN.png  a road over land and over water, in each
                                     of its 14 shapes
   units/<name>.png                  the units' signs
+  skin/hg_<name>[@<dpi>].png        the windows' and buttons' pictures, at the
+                                    skin's four sizes
 
   --out <dir>        the asset directory (default: assets, the game's)
   --size <pixels>    the side of a tile and of a road (default: 256, what the
@@ -159,8 +161,9 @@ fn run(args: &Args) -> Result<(), String> {
         }
     }
     println!(
-        "wrote {} windows' and buttons' pictures, at 4 sizes each, to {}",
+        "wrote {} windows' and buttons' pictures, at {} sizes each, to {}",
         assetgen::skin::PLATES.len() + assetgen::skin::CLOSE_NAMES.len(),
+        assetgen::skin::SCALES.len(),
         dir.display()
     );
 
@@ -279,6 +282,11 @@ mod tests {
         }
         for name in ["near.png", "near_no_border.png", "closeup.png", "far.png", "seams.png", "far.map"] {
             assert!(dir.join("look").join(name).is_file(), "{name}");
+        }
+        // The usage names every directory it writes.
+        for entry in std::fs::read_dir(dir.join("assets")).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(USAGE.contains(&format!("  {name}/")), "the usage says nothing of {name}/");
         }
         // Somewhere that cannot be a directory: an error that names it.
         let bad = Args { out: dir.join("assets/tiles/atlas.txt"), ..args };
