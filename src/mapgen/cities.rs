@@ -56,7 +56,7 @@ impl Fair {
 
 /// A turn of the reference unit, and what crossing a river costs it (as on
 /// a bridge, before there is one).
-const TURN: u32 = 10;
+pub(super) const TURN: u32 = 10;
 const RIVER: u32 = 6;
 /// The fairness pass's most moves, and how many capital tries it has.
 const MOVES: usize = 50;
@@ -1185,6 +1185,17 @@ pub fn build_turns(k: &UnitKind) -> u32 {
     if k.commander > 0 { 4 } else { k.price.div_ceil(6).clamp(1, 4) }
 }
 
+/// A capital's taxes.
+pub const CAPITAL_TAXES: u32 = 40;
+
+/// A neutral city's taxes, which follow its walls as they do on the owner's
+/// balanced hand-made map (walls 3: 24, 4: 28, 5: 32, 6: 40, as a capital):
+/// 12 and 4 a wall, and 4 more from 6. (They were 8 and 4 a wall: a city
+/// of 6 paid 32, less than a capital's 40.)
+pub fn taxes(walls: u32) -> u32 {
+    12 + 4 * walls + if walls >= 6 { 4 } else { 0 }
+}
+
 /// Each city's record: a name (a capital's grand), its holder, walls (a
 /// capital the highest of the mix; a neutral drawn from it, one more by the
 /// water or in the hills), taxes, what it builds, who stands in it.
@@ -1323,18 +1334,13 @@ fn records(g: &Gen, cfg: &Config, (places, air): (&Places, &[Hex]), kinds: &[Uni
             for (i, (id, _)) in soldiers.into_iter().enumerate() {
                 garrison.push((id.clone(), if i == 0 { 2 } else { 1 }));
             }
-        } else {
-            // Nobody's: one of the weakest it builds (the owner, 2026-11-20),
-            // on foot (not a ship, nor a flyer where there are others).
-            let weakest = produce
-                .iter()
-                .filter_map(|(id, _)| kinds.iter().find(|k| k.id == *id && movement_class(k) == MoveClass::Foot))
-                .filter(|k| k.siege == 0 && k.commander == 0)
-                .min_by_key(|k| (k.strength, k.price, k.id.clone()))
-                .or(foot.first().copied());
-            if let Some(k) = weakest {
-                garrison.push((k.id.clone(), 1));
-            }
+        } else if let Some(k) = foot.first() {
+            // Nobody's: one light unit, the template's cheapest on foot, so
+            // that empires grow fast early (the owner, 2026-11-28: "Garrisons
+            // for neutral cities should be small for fast early expansion").
+            // It was the weakest the city builds, which in the hills is one
+            // of the strongest.
+            garrison.push((k.id.clone(), 1));
         }
         out.push(City {
             hex,
@@ -1343,7 +1349,7 @@ fn records(g: &Gen, cfg: &Config, (places, air): (&Places, &[Hex]), kinds: &[Uni
             name,
             walls,
             // Taxes to keep an army on, with upkeep at half a unit's price.
-            income: if capital { 40 } else { 8 + 4 * walls },
+            income: if capital { CAPITAL_TAXES } else { taxes(walls) },
             produce,
             garrison,
             trains: 1,

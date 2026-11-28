@@ -263,8 +263,10 @@ with an error that says so.
      a capital's with a grand ending), its holder (a capital's side, in the
      order black, white, red, green, blue, orange, yellow, purple), walls
      (a capital the highest of `walls`; a neutral drawn from it, one more by
-     the water or in the hills; 1 at least), taxes (a capital 40, a neutral 8 and four times
-     its walls), what it builds (from the template by role, among its kinds
+     the water or in the hills; 1 at least), taxes (a capital 40; a neutral
+     12 and 4 a wall, 4 more from 6: walls 3 pay 24, 4 28, 5 32, 6 40, as
+     on the owner's balanced hand-made map), what it builds (from the
+     template by role, among its kinds
      on foot that are neither siege engines nor at home in the woods or the
      high country, unless it has no others: a capital its two cheapest, its
      fastest, its strongest, the template's siege engine and its commander;
@@ -275,7 +277,9 @@ with an error that says so.
      first, now and then a strong one too), in how many turns (a turn for
      each 6 of its price, 1 to 4; a commander 4: `build_turns`), and its
      garrison (a capital its commander and three of what it builds; a
-     neutral one unit, the weakest on foot it builds, no siege engine).
+     neutral one light unit, the template's cheapest on foot, so that
+     empires grow fast early: the owner, 2026-11-28). A capital's record
+     says it is its side's (`capital <side>`).
    - **Worth**, on the map as it ends: a neutral city hard to come at is
      worth the taking (the owner's wish). Its approach is the travel into
      it from the land 4 hexes round, over the same across open grass (land
