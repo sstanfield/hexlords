@@ -922,8 +922,16 @@ impl Planner {
             let ids: Vec<UnitId> = stack.iter().map(|u| u.id()).collect();
             // (Those of its side that came to it this turn, to go on with it:
             // it waits for them, and they go on as one the next.)
+            // (Those that came: that moved this turn. A ship in its port,
+            // done with by the ships' orders, made white's army wait for it
+            // in Alqarin all game.)
+            let came = |id: &UnitId| map.units().get(*id).is_some_and(|u| u.movement < u.base_move_points);
             let joined = map.units_at(here).iter().any(|id| {
-                id.side == side && self.done.contains(id) && !staying.contains(id) && !self.pilgrims.contains(id)
+                id.side == side
+                    && self.done.contains(id)
+                    && !staying.contains(id)
+                    && !self.pilgrims.contains(id)
+                    && came(id)
             });
             self.done.extend(ids.iter().copied());
             let all_reach = |hex: Hex| ids.iter().all(|id| reaches(*id, hex));

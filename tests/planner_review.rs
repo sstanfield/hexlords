@@ -904,3 +904,50 @@ fn a_city_behind_a_mountain_wall_is_as_far_as_the_way_round() {
         assert!(goes.row > camp.row, "{mode:?}: south, for Southford, not north round the wall: to {goes}");
     }
 }
+
+#[test]
+fn in_turns_a_ship_in_port_does_not_hold_the_army_there() {
+    // Redhold on the shore, its transport in port with its captain and four
+    // militia; Millford, nobody's, ten hexes east; Bluemoor on an island,
+    // across the water. The army goes: it waited
+    // in port for the ship, done with by the ships' orders and taken for a
+    // stack that had come to it (white's in Alqarin, all game).
+    let mut rows = vec!["g".repeat(30); 30];
+    for row in rows.iter_mut() {
+        row.replace_range(0..2, "ww");
+    }
+    for row in rows.iter_mut().skip(21) {
+        *row = "w".repeat(30);
+    }
+    for row in rows.iter_mut().skip(24).take(5) {
+        row.replace_range(22..29, &"g".repeat(7));
+    }
+    rows[15].replace_range(2..3, "c");
+    rows[15].replace_range(12..13, "c");
+    rows[27].replace_range(27..28, "c");
+    let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+    let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n\
+                 unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n\
+                 unit captain\nname Captain\nstrength 2\nmoves 10\ncommander 1\nenter grass 2, city 1\n\
+                 unit transport\nname Transport\nstrength 1\nmoves 16\nprice 8\nupkeep 1\ntravels sea\ncarries 4\n\
+                 enter water 2, city 2\n";
+    let cities = "city 15 2\nname Redhold\nside red\nincome 30\nproduce militia 1\n\
+                  garrison captain\ngarrison militia 4\ngarrison transport\n\
+                  city 15 12\nname Millford\nincome 10\ngarrison levy\n\
+                  city 27 27\nname Bluemoor\nside blue\nwalls 5\ngarrison levy 8\n";
+    let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    let mut setup = Setup::solo(&game.map, None, "passive");
+    setup.set_players("red=steady,blue=passive").unwrap();
+    setup.mode = Mode::Turns;
+    let mut game = game.with_setup(setup);
+    let home = Hex::new(15, 2);
+    agents::play_turn(&mut game, &mut Planner::new(STEADY));
+    let left = game
+        .map
+        .units_at(home)
+        .iter()
+        .filter(|id| game.map.units().get(**id).is_some_and(|u| u.name == "Militia"))
+        .count();
+    assert!(left < 4, "the militia marched: {left} of four still in Redhold");
+}
