@@ -32,6 +32,31 @@ fn a_seed_makes_the_same_map_and_its_config_makes_it_again() {
     assert_eq!((a.state.rows(), a.state.cols()), (54, 62));
 }
 
+/// `mapgen.txt` makes the map again however it was chosen: the best of
+/// several (`accept best N`), or the one that failed least when none passed.
+#[test]
+fn its_config_makes_it_again_whichever_try_it_was() {
+    let again = |made: &hexlords::mapgen::Generated| {
+        let cfg = Config::default().with_text(&made.config_text()).unwrap();
+        let remade = generate(&cfg, UNITS, "units.txt").unwrap();
+        assert_eq!(remade.terrain_text(), made.terrain_text());
+        assert_eq!(remade.cities_text(), made.cities_text());
+        assert_eq!(remade.config_text(), made.config_text());
+    };
+    // (Seed 2's best of four is not the first of the four its own seed makes.)
+    let mut best = config(2, "tiny");
+    best.set("accept", "best 4").unwrap();
+    again(&generate(&best, UNITS, "units.txt").unwrap());
+    // A map too small for cities at sea and in the air: none passes.
+    let mut failing = config(5, "20x20");
+    for (key, value) in [("sides", "2"), ("sea_cities", "on"), ("fly_cities", "on"), ("attempts", "3")] {
+        failing.set(key, value).unwrap();
+    }
+    let made = generate(&failing, UNITS, "units.txt").unwrap();
+    assert!(!made.failures.is_empty());
+    again(&made);
+}
+
 #[test]
 fn what_it_writes_the_game_reads_and_the_check_passes() {
     let made = generate(&config(3, "tiny"), UNITS, "units.txt").unwrap();
