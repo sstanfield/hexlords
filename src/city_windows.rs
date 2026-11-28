@@ -1067,13 +1067,17 @@ pub struct CityList {
     picture: WidgetId,
     /// What the picture shows: the chosen city, the terrain as it was, who
     /// held each city known, as known, and how much land was known.
-    shows: Option<(Option<CityId>, u64, Vec<Option<Side>>, Option<usize>)>,
+    shows: Option<PictureOf>,
     /// The picture, held so that it stays loaded; and how many have been made.
     image: ImageHandle,
     made: u64,
     details: WidgetId,
     goto: WidgetId,
 }
+
+/// What the cities list's picture was made of: the chosen city, the
+/// terrain's revision, who held each city known, how much land was known.
+type PictureOf = (Option<CityId>, u64, Vec<Option<Side>>, Option<usize>);
 
 impl CityList {
     /// Its window (the session closes the one on top first).
