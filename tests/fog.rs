@@ -542,3 +542,28 @@ fn what_a_citys_new_unit_sees_goes_with_it_as_it_is_shown_going() {
     s.frame(1000 + WAY_MS + 1);
     assert!(Scene::sight(&s).sees(end) && !Scene::sight(&s).sees(middle), "there");
 }
+
+/// The review, 2026-11-28: the rally points' window counted every unit on a
+/// point's hex, a hex in the fog too: a blue stack where red cannot see
+/// showed as "1 there" in red's window.
+#[test]
+fn the_rally_points_window_does_not_count_who_stands_in_the_fog() {
+    use hexlords::orders::RallyPoint;
+    let mut s = session(game(Fog::On, Controller::Person));
+    let at = Hex::new(5, 24);
+    assert!(!s.sight().sees(at));
+    s.screen.game.apply(Order::RallyPoint { n: 0, point: Some(RallyPoint { at, defend: false }) }).unwrap();
+    let kind = s.screen.game.map.units().kind_named("soldiers").unwrap();
+    let blue = s.screen.game.map.new_unit_of(Side::Blue, kind).unwrap();
+    s.screen.game.map.place_unit(blue, at).unwrap();
+    s.toggle_rally_window();
+    s.pump();
+    let line = s.rally_window().map(|w| w.line(0).to_string()).unwrap();
+    assert_eq!(line, "0: row 5, column 24", "nobody it sees is there");
+    // A unit of its own there sees the hex: all who stand there count.
+    let red = s.screen.game.map.new_unit_of(Side::Red, kind).unwrap();
+    s.screen.game.map.place_unit(red, at).unwrap();
+    s.pump();
+    let line = s.rally_window().map(|w| w.line(0).to_string()).unwrap();
+    assert!(line.ends_with(", 2 there"), "{line}");
+}

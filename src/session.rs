@@ -2553,7 +2553,7 @@ impl Session {
             self.let_patrol_go();
         }
         if let Some(window) = &mut self.rally_window {
-            window.refresh(&mut self.screen.ui, &self.screen.game, viewer);
+            window.refresh(&mut self.screen.ui, &self.screen.game, viewer, &self.sight);
         }
         // The person's rally points' flags.
         let points = self.screen.game.rally_points(self.seer());
@@ -4860,7 +4860,8 @@ impl Session {
             return;
         }
         let (root, area, side) = (self.screen.root_window(), self.window_area(), self.viewer());
-        let window = RallyWindow::open(&mut self.screen.ui, root, &self.screen.game, side, (area, LIST_ALIGN));
+        let at = (area, LIST_ALIGN);
+        let window = RallyWindow::open(&mut self.screen.ui, root, &self.screen.game, (side, &self.sight), at);
         self.rally_window = Some(window);
         self.screen.settle();
     }

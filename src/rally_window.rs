@@ -8,7 +8,7 @@
 
 use turbo_ferret::{LayoutParams, Rect, TbId, Ui, Visibility, WidgetId};
 
-use crate::game::Game;
+use crate::game::{Game, Sight};
 use crate::gui::build::{self, WindowParts};
 use crate::info;
 use crate::orders::RALLY_POINTS;
@@ -75,7 +75,7 @@ impl RallyWindow {
         ui: &mut Ui,
         parent: WidgetId,
         game: &Game,
-        side: Side,
+        (side, sight): (Side, &Sight),
         (area, align): (Rect, (f32, f32)),
     ) -> RallyWindow {
         let dp = |ui: &Ui, n: i32| ui.dimension_converter().dp_to_px(n);
@@ -106,7 +106,7 @@ impl RallyWindow {
         build::gap(ui, parts.content, dp(ui, SPACING_DP));
         build::button(ui, parts.content, RALLY_CLOSE_ID, "Close");
         let mut window = RallyWindow { parts, rows };
-        window.refresh(ui, game, side);
+        window.refresh(ui, game, side, sight);
         build::place(ui, parts, area, align);
         window
     }
@@ -131,18 +131,26 @@ impl RallyWindow {
     }
 
     /// Bring it up to date with `side`'s points: where each is, how many
-    /// are on their way there, whether they defend there. A point not set
-    /// has Place only.
-    pub fn refresh(&mut self, ui: &mut Ui, game: &Game, side: Side) {
+    /// are there (of a hex `side` does not see, `sight`: its own only) and
+    /// on their way there, whether they defend there. A point not set has
+    /// Place only.
+    pub fn refresh(&mut self, ui: &mut Ui, game: &Game, side: Side, sight: &Sight) {
         let points = game.rally_points(side);
+        let mut coming = [0usize; RALLY_POINTS];
+        for n in game.map.units().of_side(side).filter_map(|u| u.bound) {
+            if let Some(count) = coming.get_mut(usize::from(n)) {
+                *count += 1;
+            }
+        }
         let mut changed = false;
         for (n, row) in self.rows.iter_mut().enumerate() {
-            let point = points[n];
-            let coming = game.map.units().of_side(side).filter(|u| u.bound == Some(n as u8)).count();
+            let (point, coming) = (points[n], coming[n]);
             let text = match point {
                 None => format!("{n}: not set"),
                 Some(p) => {
-                    let there = game.map.units_at(p.at).len();
+                    // (Who stands in the fog is not the side's to know.)
+                    let units = game.map.units_at(p.at).iter().filter_map(|id| game.map.units().get(*id));
+                    let there = units.filter(|u| sight.sees(p.at) || u.side() == side).count();
                     let mut words = format!("{n}: {}", info::place(&game.map, p.at));
                     if there > 0 {
                         words.push_str(&format!(", {there} there"));
