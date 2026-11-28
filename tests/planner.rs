@@ -343,3 +343,54 @@ fn a_small_stack_takes_a_neutral_city_it_can_beat() {
 }
 
 const WASTE: Hex = Hex::new(5, 20);
+
+/// A planner that counts the build orders it gives, by round and city.
+struct Counting {
+    inner: Planner,
+    most: usize,
+    builds: std::collections::HashMap<(u32, hexlords::state::CityId), usize>,
+}
+
+impl agents::Agent for Counting {
+    fn next_order(&mut self, game: &Game, side: Side) -> Order {
+        let order = self.inner.next_order(game, side);
+        if let Order::Build { city, .. } = &order {
+            let n = self.builds.entry((game.turn(), *city)).or_default();
+            *n += 1;
+            self.most = self.most.max(*n);
+        }
+        order
+    }
+
+    fn refused(&mut self, order: &Order, why: &str) {
+        self.inner.refused(order, why);
+    }
+}
+
+/// Late, with its upkeep tight, a city building what it would send home was
+/// stopped; stopped, the upkeep was not tight, and the same city started it
+/// again; and so on to the turn's cap: four thousand build orders a game for
+/// one city, most of a saved game's steps. A city's work is set a few times
+/// a turn at most.
+#[test]
+fn a_citys_work_is_not_started_and_stopped_over_and_over() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/maps/continent");
+    let (game, _) = Game::load(&dir).unwrap();
+    let mut setup = Setup::solo(&game.map, None, "steady");
+    setup.set_players("red=steady,blue=steady,green=steady,yellow=steady").unwrap();
+    (setup.mode, setup.fog, setup.seed) = (hexlords::setup::Mode::Turns, Fog::On, 5);
+    let mut game = game.with_setup(setup);
+    let mut players: Vec<(Side, Counting)> = game
+        .setup()
+        .seats
+        .iter()
+        .map(|s| (s.side, Counting { inner: Planner::new(STEADY), most: 0, builds: Default::default() }))
+        .collect();
+    while game.turn() <= 60 && game.winner().is_none() {
+        let side = game.player();
+        let Some((_, agent)) = players.iter_mut().find(|(s, _)| *s == side) else { break };
+        agents::play_turn(&mut game, agent);
+    }
+    let most = players.iter().map(|(_, c)| c.most).max().unwrap_or(0);
+    assert!(most <= 4, "a city's work set {most} times in one turn");
+}

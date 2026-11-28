@@ -2080,7 +2080,13 @@ impl Planner {
             // another sent militia home for knights, again and again; built
             // when there was room, they were sent home a few hundred times a
             // game, for few more wins).
-            let worth_keeping = |p: &UnitProd| !late || !tight || p.strength + DISBAND_GAP > side_best;
+            // (Tight with it: its upkeep counted, as `junk_work` counts that
+            // of what a city builds. Counted without, the city stopped freed
+            // the upkeep, was not tight, started it again, and was stopped
+            // again: four thousand orders a game, for one city.)
+            let worth_keeping = |p: &UnitProd| {
+                !late || spare - i64::from(p.upkeep) >= 2 * strongest_upkeep || p.strength + DISBAND_GAP > side_best
+            };
             city.units
                 .iter()
                 .enumerate()
