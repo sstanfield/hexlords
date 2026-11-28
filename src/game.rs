@@ -1879,7 +1879,7 @@ impl Game {
         }
         // Nobody is left in the water with no ship, and nobody goes onto the
         // water with none to carry them.
-        let ids: Vec<UnitId> = going.iter().map(|(id, _, _)| *id).collect();
+        let mut ids: Vec<UnitId> = going.iter().map(|(id, _, _)| *id).collect();
         for (_, from, _) in &before {
             if !self.afloat(*from, &self.there_after(side, *from, &ids, &[])) {
                 return Err("that would leave units in the water with no ship to carry them".to_string());
@@ -1889,9 +1889,12 @@ impl Game {
             return Err("there is no room aboard for them there".to_string());
         }
         // Another side's units it did not see on the way: the move ends
-        // there, in a battle nobody looked for.
+        // there, in a battle nobody looked for. (On any of the ways: units
+        // sent from several hexes each went their own, and those after the
+        // first once went through a stack in the fog as if it were not
+        // there, the review of 2026-11-28.)
         let mut events = Vec::new();
-        let met = ways.first().and_then(|way| {
+        let met = ways.iter().find_map(|way| {
             way.iter().skip(1).copied().find(|h| *h != to && hostile(&self.map, side, *h) && !sight.sees(*h))
         });
         let to = match met {
@@ -1904,10 +1907,21 @@ impl Game {
                     };
                     *cost = there.unwrap_or(*cost);
                     if let Some(way) = ways.get_mut(i) {
-                        if let Some(stop) = way.iter().position(|h| *h == at) {
-                            way.truncate(stop + 1);
-                        }
+                        let stop = way.iter().position(|h| *h == at).unwrap_or(0);
+                        way.truncate(stop + 1);
                     }
+                }
+                // Of units sent from several hexes, those of the hexes
+                // whose way goes there meet them; the others stay where
+                // they are, as if they had not been sent.
+                let origins: Vec<Hex> =
+                    ways.iter().filter(|w| w.contains(&at)).filter_map(|w| w.first()).copied().collect();
+                if before.iter().any(|(_, from, _)| !origins.contains(from)) {
+                    ways.retain(|w| w.first().is_some_and(|from| origins.contains(from)));
+                    going.retain(|(_, from, _)| origins.contains(from));
+                    before.retain(|(_, from, _)| origins.contains(from));
+                    ids = going.iter().map(|(id, _, _)| *id).collect();
+                    goals.retain(|(id, _)| ids.contains(id));
                 }
                 events.push(Event::Surprise { side, at });
                 at
@@ -1940,9 +1954,14 @@ impl Game {
             return Err("there is no room there".to_string());
         }
         // What they see on the way stays seen this turn (as far as the one
-        // of them that sees farthest).
-        let reach = self.sight_of(&ids);
+        // of the stack that sees farthest: of those sent from the hex the
+        // way sets off from, not of all of them, units sent from several
+        // hexes each going its own way).
         for way in &ways {
+            let from = way.first().copied();
+            let stack: Vec<UnitId> =
+                going.iter().filter(|(_, at, _)| Some(*at) == from).map(|(id, _, _)| *id).collect();
+            let reach = self.sight_of(&stack);
             self.see_along(side, way, reach);
         }
         if battled {
