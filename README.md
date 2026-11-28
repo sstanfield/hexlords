@@ -360,7 +360,7 @@ with `--map`, and without it are not used.
   in `docs/map-format.md`): one person plays the side of the first city with
   a garrison, where the view starts, and the computer the others.
 - `--players red=person,blue=bold`: who plays which side: `person`, or an
-  agent of the computer's: `steady` (the default), `bold`, `careful` (the planner's styles), `simple`, `passive`, `cmd:<program>`
+  agent of the computer's: `steady` (the default), `bold`, `careful`, `novice` (the planner's styles; `novice` for beginners), `simple`, `passive`, `cmd:<program>`
   ([docs/agents.md](docs/agents.md), which has more: `steady/turns`, a
   planner that plays rounds as it plays turns, to measure against).
 - `--mode turns|rounds`: the sides play one after the other (turns, unless

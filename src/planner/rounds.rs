@@ -602,7 +602,7 @@ mod tests {
     /// too since that won there as well.
     #[test]
     fn it_sets_out_with_few_and_spends_its_gold() {
-        assert_eq!(STYLES.map(|style| style.muster), [3, 3, 4]);
+        assert_eq!(STYLES.map(|style| style.muster), [3, 3, 4, 5]);
         for mode in [Mode::Rounds, Mode::Turns] {
             let game = world(mode);
             let gold = i64::from(game.gold(Side::Red));

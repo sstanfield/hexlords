@@ -99,6 +99,8 @@ pub struct Style {
     /// too late to call an army home: green's eights took Azrubel, four in
     /// it, the round after blue saw them). At least `border`.
     pub home: usize,
+    /// Whether a fat stack coming calls its field army home (`recall`).
+    pub recall: bool,
 }
 
 /// Balanced: armies around a commander, cities defended as they are
@@ -119,6 +121,7 @@ pub const STEADY: Style = Style {
     founding: 2,
     fronts: 3,
     home: 6,
+    recall: true,
 };
 /// Fast and many: grabs the empty and weak cities first, few defenders,
 /// attacks at lower odds.
@@ -138,6 +141,7 @@ pub const BOLD: Style = Style {
     founding: 2,
     fronts: 2,
     home: 5,
+    recall: true,
 };
 /// Slow and sure: strong defenders, big armies, high odds.
 pub const CAREFUL: Style = Style {
@@ -156,9 +160,36 @@ pub const CAREFUL: Style = Style {
     founding: 2,
     fronts: 4,
     home: 8,
+    recall: true,
 };
 
-pub const STYLES: [Style; 3] = [STEADY, BOLD, CAREFUL];
+/// For a beginner (the owner, 2026-11-27: "eventually we will need 'dumber'
+/// AI players for beginners"): timid and slow. It waits for sure odds and a
+/// big army, shies from where it could be caught, builds cheap, answers
+/// half a threat, keeps its stacks apart, keeps its starting army home in
+/// the opening, keeps small garrisons, goes across the water on one front
+/// only, and does not call its army home when a fat stack comes. (Bold, at
+/// poor odds and walking into danger, it beat the steady planner.)
+pub const NOVICE: Style = Style {
+    name: "novice",
+    keep: 1,
+    dare: 75,
+    wear: 40,
+    guard: 50,
+    muster: 5,
+    speed: 10,
+    thrift: 60,
+    nerve: 60,
+    masses: false,
+    opening: 0,
+    border: 2,
+    founding: 0,
+    fronts: 0,
+    home: 2,
+    recall: false,
+};
+
+pub const STYLES: [Style; 4] = [STEADY, BOLD, CAREFUL, NOVICE];
 
 /// The style of a name.
 pub fn style(name: &str) -> Option<Style> {
@@ -1544,6 +1575,9 @@ impl Planner {
     /// were thirty hexes off for the six rounds green's eight came on, and
     /// Azrubel fell to them with four in it.)
     pub(super) fn recall(&mut self, game: &Game, (side, sight): (Side, &Sight), free: &[&Unit]) -> Option<Order> {
+        if !self.style.recall {
+            return None;
+        }
         let map = &game.map;
         let menaced: Vec<Hex> = self.menaced.iter().map(|(h, ..)| *h).collect();
         self.defending.retain(|(id, city)| map.units().get(*id).is_some() && menaced.contains(city));

@@ -77,7 +77,7 @@ const MAX_GOLD: u32 = 1000;
 pub const COMPUTER: &str = "steady";
 /// The computer's players a seat can have, in the order a click on its
 /// Computer button goes through them (`agents`, `planner`).
-pub const COMPUTERS: [&str; 4] = ["steady", "bold", "careful", "simple"];
+pub const COMPUTERS: [&str; 5] = ["steady", "bold", "careful", "novice", "simple"];
 
 /// The buttons of the `i`th game in progress: play on, delete.
 pub fn continue_id(i: usize) -> String {

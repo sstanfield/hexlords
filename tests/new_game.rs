@@ -95,6 +95,8 @@ fn start_hands_the_window_to_the_game_set_up_as_chosen() {
     push(&mut shell, &seat_id(Side::Yellow, false));
     push(&mut shell, &seat_id(Side::Yellow, false));
     push(&mut shell, &seat_id(Side::Yellow, false));
+    assert_eq!(says(&shell, &seat_id(Side::Yellow, false)).as_deref(), Some("Computer: novice"));
+    push(&mut shell, &seat_id(Side::Yellow, false));
     assert_eq!(says(&shell, &seat_id(Side::Yellow, false)).as_deref(), Some("Computer: simple"));
     push(&mut shell, START_ID);
     let session = shell.session().expect("the game");

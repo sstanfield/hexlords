@@ -394,3 +394,28 @@ fn a_citys_work_is_not_started_and_stopped_over_and_over() {
     let most = players.iter().map(|(_, c)| c.most).max().unwrap_or(0);
     assert!(most <= 4, "a city's work set {most} times in one turn");
 }
+
+/// The novice is the beginners' player (the owner, 2026-11-27): it loses to
+/// the steady planner, playing the same side on the same map.
+#[test]
+fn the_novice_loses_to_the_steady() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/maps/continent");
+    let mut steady = 0;
+    let mut novice = 0;
+    for (seed, players) in [(1, "red=novice,blue=steady"), (2, "red=steady,blue=novice"), (3, "red=novice,blue=steady")]
+    {
+        let (game, _) = Game::load(&dir).unwrap();
+        let mut setup = Setup::solo(&game.map, None, "passive");
+        setup.set_players(players).unwrap();
+        (setup.mode, setup.seed) = (hexlords::setup::Mode::Rounds, seed);
+        let mut game = game.with_setup(setup);
+        let outcome = headless::play(&mut game, 80, &mut |_, _| {}).unwrap();
+        let cities = |side: &str| {
+            let who = if players.starts_with(&format!("red={side}")) { Side::Red } else { Side::Blue };
+            outcome.standing.iter().find(|(s, ..)| *s == who).map_or(0, |(_, c, _)| *c)
+        };
+        steady += cities("steady");
+        novice += cities("novice");
+    }
+    assert!(novice < steady, "novice {novice} cities, steady {steady}");
+}

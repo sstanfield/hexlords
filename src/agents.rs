@@ -32,7 +32,7 @@ pub trait Agent {
 
 /// The agents there are, by name (and `cmd:<program> [<argument> ...]`, a
 /// program that plays: `docs/agents.md`).
-pub const NAMES: [&str; 5] = ["passive", "simple", "steady", "bold", "careful"];
+pub const NAMES: [&str; 6] = ["passive", "simple", "steady", "bold", "careful", "novice"];
 
 /// After a planner's name (`steady/turns`): it plays a game of rounds as it
 /// plays turns, not in its way for rounds (`planner::rounds`). For playing

@@ -61,6 +61,7 @@ done
 | `steady` | The computer's player unless another is chosen (`src/planner.rs`, below): armies around a commander, cities defended as they are threatened, attacks at fair odds |
 | `bold` | The planner, fast and many: grabs the empty and weak cities first, attacks at lower odds |
 | `careful` | The planner, slow and sure: answers threats with more defenders, big armies, high odds |
+| `novice` | The planner for a beginner to beat, timid and slow: waits for sure odds and a big army, shies from where it could be caught, builds cheap, answers half a threat, keeps its stacks apart, keeps its starting army home in the opening, small garrisons, one front across the water, and no army called home when a fat stack comes |
 | `steady/turns`, `bold/turns`, `careful/turns` | The planner playing a game of rounds as it plays turns, without what is its own in rounds (below): for playing the two against each other |
 | `cmd:<program> [<argument> ...]` | A program that plays (below) |
 
@@ -80,11 +81,13 @@ Computer button again takes the next (`new_game::COMPUTERS`).
 
 ### The planner
 
-`steady`, `bold` and `careful` are one agent, `planner::Planner`, in three
-styles (`planner::Style`: how many it keeps home, the odds it attacks at,
-how much of a threat it answers, how big an army it gathers, what its
-cities' work weighs, whether its stacks mass, how long its opening is:
-knobs, so that one day a weaker player for beginners is a style too).
+`steady`, `bold`, `careful` and `novice` are one agent, `planner::Planner`,
+in four styles (`planner::Style`: how many it keeps home, the odds it
+attacks at, how much of a threat it answers, how big an army it gathers,
+what its cities' work weighs, whether its stacks mass, how long its
+opening is, its garrisons under fog, its fronts across the water, whether
+it calls its army home: knobs; `novice` is the weaker player for
+beginners).
 Each turn, order by order, it:
 
 1. keeps its treasury in hand: what its cities build is what it can keep
