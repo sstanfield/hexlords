@@ -116,6 +116,22 @@ fn all_cities_lists_every_city_and_rings_the_chosen_one() {
     assert!(s.city_list().is_none() && !exists(&s, LIST_WINDOW_ID));
 }
 
+/// The review, 2026-11-28: the list of the player's cities stays open while
+/// the others play, and a city lost meanwhile went on saying what its new
+/// holder builds there.
+#[test]
+fn my_cities_does_not_say_what_a_lost_city_builds_for_its_new_holder() {
+    let mut s = session();
+    choose(&mut s, MENU_CITIES_ID, MY_CITIES_ID);
+    assert_eq!(s.city_list().unwrap().rows(), ["Wrenfold: building nothing"]);
+    let wrenfold = city_id(&s, WRENFOLD);
+    s.screen.game.map.city_mut(wrenfold).unwrap().side = Side::Blue;
+    assert!(s.screen.game.map.set_production(wrenfold, Some(0)));
+    s.pump();
+    let rows = s.city_list().unwrap().rows();
+    assert_eq!(rows, ["Wrenfold (blue)"], "as the list of all cities has it");
+}
+
 #[test]
 fn my_cities_lists_the_players_with_what_they_build() {
     let mut s = session();

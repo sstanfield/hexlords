@@ -1191,8 +1191,12 @@ impl CityList {
     pub fn refresh(&mut self, ui: &mut Ui, map: &Map, sight: &Sight) {
         for (text, id) in &mut self.rows {
             if let Some(city) = map.cities().get(*id) {
+                // (What a city of the player's own list builds is theirs to
+                // see only while it is theirs: one lost since the list
+                // opened shows as in the list of all.)
+                let own = self.own && city.side == self.player;
                 let row = if sight.sees(city.pos) {
-                    info::city_row(map, city, self.own)
+                    info::city_row(map, city, own)
                 } else {
                     format!("{} (not seen{})", city.name, info::last_held(sight, city))
                 };
