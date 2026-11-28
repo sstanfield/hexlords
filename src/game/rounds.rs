@@ -1145,8 +1145,9 @@ impl Game {
                 unit.stand_down();
             }
         }
-        for (way, count) in [(way_a, a.len()), (way_b, b.len())] {
-            self.see_along(side, &way);
+        for (way, ids) in [(way_a, &a), (way_b, &b)] {
+            let count = ids.len();
+            self.see_along(side, &way, self.sight_of(ids));
             self.seen_leaving(side, &way, count);
         }
         self.selected.retain(|id| !a.contains(id) && !b.contains(id));

@@ -116,7 +116,8 @@ fn walkers_are_not_taken_onto_the_water_by_the_flyers_way() {
                      unit boat\nname Boat\nstrength 1\nmoves 12\ntravels sea\nenter water 2, city 2\n";
         let cities = "city 0 0\nname Redhold\nside red\ncity 0 29\nname Bluemoor\nside blue\n";
         let mut game = start(&terrain, units, cities, Mode::Turns, Fog::On);
-        let (from, end) = (Hex::new(10, 2), Hex::new(10, 7));
+        // (Four hexes off the pond: eagles see three, as far as a city.)
+        let (from, end) = (Hex::new(10, 1), Hex::new(10, 7));
         let ids = vec![put(&mut game, Side::Red, "eagles", from), put(&mut game, Side::Red, "soldiers", from)];
         for row in 8..=12 {
             put(&mut game, Side::Blue, "boat", Hex::new(row, 5));

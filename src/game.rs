@@ -397,6 +397,11 @@ const PACE: u32 = 720;
 /// How far a side sees, with fog of war: from its units, and from its cities.
 pub const UNIT_SIGHT: u32 = 2;
 pub const CITY_SIGHT: u32 = 3;
+/// How far a unit of the air sees, with fog of war: as far as a city (the
+/// owner's word, 2026-11-28: "make flying units see as far as cities in FOW
+/// games. They are in the air so would have more visibility"). A stack sees
+/// as far as the unit of it that sees farthest (`Game::sight_of`).
+pub const AIR_SIGHT: u32 = CITY_SIGHT;
 
 /// What a side knows of the map (`Game::sight`): what it sees now (every
 /// hex, with no fog of war; else those near its units and cities); with total
@@ -1934,9 +1939,11 @@ impl Game {
         } else if !self.fits(to, &ids) {
             return Err("there is no room there".to_string());
         }
-        // What they see on the way stays seen this turn.
+        // What they see on the way stays seen this turn (as far as the one
+        // of them that sees farthest).
+        let reach = self.sight_of(&ids);
         for way in &ways {
-            self.see_along(side, way);
+            self.see_along(side, way, reach);
         }
         if battled {
             let (won, battle) = self.battle(side, &ids, to);
@@ -3011,6 +3018,13 @@ impl Game {
         pick(&soldiers).or_else(|| pick(&leaders))
     }
 
+    /// How far, with fog of war, the stack `ids` sees: `AIR_SIGHT` if one
+    /// of them flies, else `UNIT_SIGHT`.
+    pub fn sight_of(&self, ids: &[UnitId]) -> u32 {
+        let flies = ids.iter().any(|id| self.map.units().get(*id).is_some() && self.map.travel(*id) == Travel::Air);
+        if flies { AIR_SIGHT } else { UNIT_SIGHT }
+    }
+
     /// What `side` sees: everything without fog of war; with it, what is
     /// within [`UNIT_SIGHT`] of its units and [`CITY_SIGHT`] of its cities,
     /// now (the owner's word, 2026-11-22: "you should only see what the
@@ -3045,7 +3059,16 @@ impl Game {
             let here = self.map.units_at(u.pos());
             !here.contains(&u.id()) || here.iter().find(|id| id.side == side) == Some(&u.id())
         };
-        let units = self.map.units().of_side(side).filter(first).map(|u| (u.pos(), UNIT_SIGHT));
+        // (As far as the one of the stack that sees farthest: a flyer,
+        // `AIR_SIGHT`.)
+        let units = self.map.units().of_side(side).filter(first).map(|u| {
+            let mut here: Vec<UnitId> =
+                self.map.units_at(u.pos()).iter().copied().filter(|id| id.side == side).collect();
+            if here.is_empty() {
+                here.push(u.id());
+            }
+            (u.pos(), self.sight_of(&here))
+        });
         let cities = self.map.cities().iter().filter(|c| c.side == side).map(|c| (c.pos, CITY_SIGHT));
         for (at, reach) in units.chain(cities).filter(|(at, _)| self.map.contains(*at)) {
             see_around(&mut seen, (rows, cols), at, reach);
@@ -3654,7 +3677,7 @@ impl Game {
     /// with fog of war, what they saw on the way is seen until the order
     /// has been carried out and what was there has been noted
     /// (`note_sightings`).
-    fn see_along(&mut self, side: Side, way: &[Hex]) {
+    fn see_along(&mut self, side: Side, way: &[Hex], reach: u32) {
         if !self.setup.fog.on() || way.is_empty() {
             return;
         }
@@ -3665,7 +3688,7 @@ impl Game {
             *trail = vec![false; size];
         }
         for at in way {
-            see_around(trail, (rows, cols), *at, UNIT_SIGHT);
+            see_around(trail, (rows, cols), *at, reach);
         }
     }
 

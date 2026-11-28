@@ -400,7 +400,7 @@ impl Planner {
             } else if !sight.sees(target) {
                 let look = (0..map.rows())
                     .flat_map(|row| (0..map.cols()).map(move |col| Hex::new(row, col)))
-                    .filter(|h| *h != target && h.distance(target) <= crate::game::UNIT_SIGHT)
+                    .filter(|h| *h != target && h.distance(target) <= game.sight_of(&ids))
                     .filter(|h| all_reach(*h) && room(game, side, &ids, *h) && !self.is_blocked(*h, game))
                     .min_by_key(|h| (h.distance(here), h.row, h.col));
                 if let Some(look) = look {

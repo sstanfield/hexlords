@@ -624,3 +624,54 @@ fn a_city_taken_in_the_fog_cannot_be_undone() {
     game.apply(Order::Undo).unwrap();
     assert_eq!(game.map.city_at(FALLOW).map(|c| c.side), Some(Side::Grey));
 }
+
+/// Flyers see as far as a city (the owner's word, 2026-11-28: "make flying
+/// units see as far as cities in FOW games. They are in the air so would
+/// have more visibility"); a stack with one as far as it; and on its way.
+#[test]
+fn a_flyer_sees_as_far_as_a_city_and_so_does_its_stack() {
+    let mut rows = vec!["g".repeat(30); 30];
+    rows[5] = format!("{}c{}c{}", "g".repeat(5), "g".repeat(19), "g".repeat(4));
+    let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+    let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 5\nenter grass 2, city 1\n\
+                 unit hawks\nname Hawks\nstrength 2\nmoves 12\nprice 5\ntravels air\nenter grass 1, city 1, water 1\n";
+    let cities = "city 5 5\nname Redhold\nside red\nincome 12\ngarrison soldiers\n\
+                  city 5 25\nname Bluemoor\nside blue\nincome 9\ngarrison soldiers 2\n";
+    let build = |kinds: &[&str], at: Hex| {
+        let (mut map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let mut ids = Vec::new();
+        for name in kinds {
+            let kind = map.units().kind_named(name).unwrap();
+            let id = map.new_unit_of(Side::Red, kind).unwrap();
+            map.place_unit(id, at).unwrap();
+            ids.push(id);
+        }
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = Setup::solo(&game.map, Some(Side::Red), "passive");
+        setup.fog = Fog::On;
+        (game.with_setup(setup), ids)
+    };
+    assert_eq!(hexlords::game::AIR_SIGHT, CITY_SIGHT);
+    let three = Hex::new(15, 18);
+    assert_eq!(SCOUT.distance(three), 3);
+    // Soldiers alone see two hexes; hawks, or soldiers with hawks, three.
+    for (kinds, sees) in [(&["soldiers"][..], false), (&["hawks"][..], true), (&["soldiers", "hawks"][..], true)] {
+        let (game, ids) = build(kinds, SCOUT);
+        assert_eq!(game.sight(Side::Red).sees(three), sees, "{kinds:?}");
+        assert_eq!(game.sight_of(&ids), if sees { CITY_SIGHT } else { UNIT_SIGHT }, "{kinds:?}");
+    }
+    // On its way: hawks that fly past a hex three off it saw what was
+    // there, and remember the stack they passed.
+    let (mut game, ids) = build(&["hawks"], Hex::new(20, 10));
+    let kind = game.map.units().kind_named("soldiers").unwrap();
+    let blue = game.map.new_unit_of(Side::Blue, kind).unwrap();
+    game.map.place_unit(blue, Hex::new(17, 15)).unwrap();
+    assert!(!game.sight(Side::Red).sees(Hex::new(17, 15)));
+    game.apply(Order::Move { units: ids.clone(), to: Hex::new(20, 20) }).unwrap();
+    let way = game.map.units().get(ids[0]).unwrap().pos();
+    assert!(way.distance(Hex::new(17, 15)) > 3, "it ends out of sight of the stack: {way:?}");
+    assert!(
+        game.sight(Side::Red).ghosts().iter().any(|g| g.at == Hex::new(17, 15) && g.side == Side::Blue),
+        "seen on the way, remembered"
+    );
+}

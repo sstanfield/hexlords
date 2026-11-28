@@ -7,7 +7,7 @@
 //!
 //! Not a port: the C++ had no help.
 
-use crate::game::{CITY_SIGHT, Game, HARD_ODDS, UNIT_SIGHT, emerge_chance};
+use crate::game::{AIR_SIGHT, CITY_SIGHT, Game, HARD_ODDS, UNIT_SIGHT, emerge_chance};
 use crate::help::HelpSection;
 use crate::info;
 use crate::setup::{Fog, TurnOrder};
@@ -684,7 +684,9 @@ fn orders_sections(order: &str) -> Vec<HelpSection> {
 }
 
 fn sight(game: &Game) -> Vec<HelpSection> {
-    let near = format!("You see what is within {UNIT_SIGHT} hexes of your units and {CITY_SIGHT} of your cities");
+    let near = format!(
+        "You see what is within {UNIT_SIGHT} hexes of your units, {AIR_SIGHT} of those that fly, and {CITY_SIGHT} of your cities"
+    );
     let fog = match game.setup().fog {
         Fog::Off => "Off in this game: the whole map is seen.".to_string(),
         Fog::On => format!(

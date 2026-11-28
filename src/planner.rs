@@ -1410,7 +1410,7 @@ impl Planner {
             } else if !sight.sees(target) {
                 let look = (0..map.rows())
                     .flat_map(|row| (0..map.cols()).map(move |col| Hex::new(row, col)))
-                    .filter(|h| *h != target && h.distance(target) <= crate::game::UNIT_SIGHT)
+                    .filter(|h| *h != target && h.distance(target) <= game.sight_of(&ids))
                     .filter(|h| {
                         all_reach(*h)
                             && map

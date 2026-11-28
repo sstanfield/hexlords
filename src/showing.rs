@@ -12,7 +12,7 @@
 
 use std::collections::VecDeque;
 
-use crate::game::{Sight, UNIT_SIGHT};
+use crate::game::Sight;
 use crate::render::Moving;
 use crate::state::{Hex, Map, Side, UnitId};
 use crate::view::MapView;
@@ -24,13 +24,15 @@ pub const WAY_MS: u64 = 1500;
 
 /// A stack that went: its units, its side, its way (the first hex where
 /// it was, the last where it went), and whether it is the person's at the
-/// screen (as it goes, they see what it sees).
+/// screen (as it goes, they see what it sees), and how far it sees
+/// (`Game::sight_of`: a flyer as far as a city).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Going {
     pub units: Vec<UnitId>,
     pub side: Side,
     pub way: Vec<Hex>,
     pub own: bool,
+    pub reach: u32,
 }
 
 impl Going {
@@ -161,7 +163,7 @@ pub struct Showing {
     /// What the person at the screen knew before what is shown happened;
     /// and the hexes their stacks shown so far have been to.
     before: Option<Sight>,
-    reached: Vec<Hex>,
+    reached: Vec<(Hex, u32)>,
 }
 
 impl Showing {
@@ -233,7 +235,7 @@ impl Showing {
                         return Now::Going(started.then(|| going.way.clone()));
                     }
                     if going.own {
-                        self.reached.extend(going.way.iter().copied());
+                        self.reached.extend(going.way.iter().map(|h| (*h, going.reach)));
                     }
                     self.current = None;
                 }
@@ -243,7 +245,7 @@ impl Showing {
                         let ways = |own: bool| all.iter().filter(|g| g.own == own).map(|g| g.way.clone()).collect();
                         return Now::Together(started.then(|| (ways(true), ways(false))));
                     }
-                    let own = all.iter().filter(|g| g.own).flat_map(|g| g.way.iter().copied());
+                    let own = all.iter().filter(|g| g.own).flat_map(|g| g.way.iter().map(|h| (*h, g.reach)));
                     self.reached.extend(own);
                     self.current = None;
                 }
@@ -291,12 +293,12 @@ impl Showing {
     }
 
     /// The hexes the person's own stacks have been to so far, at `now_ms`.
-    fn opened(&self, now_ms: u64) -> Vec<Hex> {
+    fn opened(&self, now_ms: u64) -> Vec<(Hex, u32)> {
         let mut opened = self.reached.clone();
         if let Some((shown, since)) = &self.current {
             for going in goings(shown).iter().filter(|g| g.own) {
                 let (i, _) = going.at(now_ms.saturating_sub(*since), length_ms(shown));
-                opened.extend(going.way.iter().take(i + 1).copied());
+                opened.extend(going.way.iter().take(i + 1).map(|h| (*h, going.reach)));
             }
         }
         opened
@@ -310,7 +312,7 @@ impl Showing {
 
     /// Where the person's own stacks shown going are at `now_ms`: the one
     /// going, the hex it is on; those still to go, where they set off from.
-    fn stands(&self, now_ms: u64) -> Vec<Hex> {
+    fn stands(&self, now_ms: u64) -> Vec<(Hex, u32)> {
         let mut stands = Vec::new();
         let current = self.current.iter().map(|(shown, since)| (shown, Some(*since)));
         let all = current.chain(self.queue.iter().map(|shown| (shown, None)));
@@ -320,10 +322,10 @@ impl Showing {
                 continue;
             }
             let (i, along) = since.map_or((0, 0.0), |since| going.at(now_ms.saturating_sub(since), length));
-            stands.push(going.way[i]);
+            stands.push((going.way[i], going.reach));
             // (Between two hexes it sees from both.)
             if along > 0.0 {
-                stands.extend(going.way.get(i + 1).copied());
+                stands.extend(going.way.get(i + 1).map(|h| (*h, going.reach)));
             }
         }
         stands
@@ -338,7 +340,7 @@ impl Showing {
     pub fn sight(&self, after: &Sight, now_ms: u64) -> Option<Sight> {
         let before = self.before.as_ref()?;
         let (opened, stands) = (self.opened(now_ms), self.stands(now_ms));
-        let within = |hexes: &[Hex], hex: Hex| hexes.iter().any(|o| o.distance(hex) <= UNIT_SIGHT);
+        let within = |hexes: &[(Hex, u32)], hex: Hex| hexes.iter().any(|(o, reach)| o.distance(hex) <= *reach);
         Some(before.opening(after, &|hex| within(&opened, hex), &|hex| within(&stands, hex)))
     }
 }
@@ -346,10 +348,12 @@ impl Showing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::UNIT_SIGHT;
 
     fn going(way: &[(u16, u16)]) -> Going {
         let units = vec![UnitId { side: Side::Red, index: 0, generation: 0 }];
-        Going { units, side: Side::Red, way: way.iter().map(|(r, c)| Hex::new(*r, *c)).collect(), own: true }
+        let way = way.iter().map(|(r, c)| Hex::new(*r, *c)).collect();
+        Going { units, side: Side::Red, way, own: true, reach: UNIT_SIGHT }
     }
 
     #[test]
@@ -395,6 +399,7 @@ mod tests {
             side: Side::Blue,
             way: vec![Hex::new(9, 9), Hex::new(9, 10)],
             own: false,
+            reach: UNIT_SIGHT,
         };
         let (mine, theirs) = (own.units[0], other.units[0]);
         showing.push(Shown::Together(vec![other.clone(), own.clone()]), &Sight::all());
@@ -452,6 +457,7 @@ mod tests {
                 side: Side::Red,
                 way: way.iter().copied().map(hex).collect(),
                 own: true,
+                reach: UNIT_SIGHT,
             })
         };
         // The rider (3) and the garrison (0, 1) take the same step, shown

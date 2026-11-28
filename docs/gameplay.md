@@ -378,7 +378,11 @@ and the rules use integers, not floats.
    and how many stand in them, never what they build or where its units go.
    **Fog of war** is a choice when the game is set up (the new game screen,
    `--fog`, `Setup::fog`): a side sees what is within 2 hexes of its units
-   (`UNIT_SIGHT`) and 3 of its cities (`CITY_SIGHT`) (`Game::sight`); the
+   (`UNIT_SIGHT`), 3 of those that fly (`AIR_SIGHT`, the owner's word
+   2026-11-28: "make flying units see as far as cities in FOW games. They
+   are in the air so would have more visibility"; a stack as far as the one
+   of it that sees farthest, `Game::sight_of`, on its way too) and 3 of its
+   cities (`CITY_SIGHT`) (`Game::sight`); the
    rest of the map is dimmed: its terrain and where its cities are show,
    but no units, and a city in the colors of who held it when the side saw
    it last (`Sight::holder`; nobody's, if it never did; a side is told who

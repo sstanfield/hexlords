@@ -2078,9 +2078,11 @@ impl Session {
                 Event::Moved { unit, way, .. } if self.options.show_moves && way.len() > 1 => {
                     let Some(side) = self.screen.game.map.units().get(unit).map(|u| u.side()) else { continue };
                     // The units of a stack went together, one event each.
+                    let reach = self.screen.game.sight_of(&[unit]);
                     if let Some(Shown::Going(going)) = shown.last_mut() {
                         if going.way == way && going.side == side {
                             going.units.push(unit);
+                            going.reach = going.reach.max(reach);
                             continue;
                         }
                     }
@@ -2088,7 +2090,7 @@ impl Session {
                     let after = self.replay_after.as_ref().unwrap_or(&self.sight);
                     let seen = |h: &Hex| before.sees(*h) || after.sees(*h);
                     if own || seer == Side::Grey || way.iter().any(seen) {
-                        shown.push(Shown::Going(Going { units: vec![unit], side, way, own }));
+                        shown.push(Shown::Going(Going { units: vec![unit], side, way, own, reach }));
                     }
                 }
                 // (Told in a line, with Options: the map shows where all
