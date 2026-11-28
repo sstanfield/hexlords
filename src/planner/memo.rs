@@ -8,7 +8,9 @@
 //! is who stands there, how strong, with how much movement, and who holds
 //! the city: so it is kept until one of those changes within that
 //! distance, and is the same as the one worked out anew. (With fog of war
-//! what a side knows changes as it goes: nothing is kept.)
+//! what a side knows changes as its units go: in turns nothing is kept; in
+//! rounds nothing goes while the orders are given, and what it knows is
+//! the same all the round, so they are kept as without fog.)
 //!
 //! Not a port: the C++ had no players.
 
@@ -51,7 +53,7 @@ impl Memo {
             .collect();
         units.sort_by_key(|(id, ..)| (id.side.index(), id.index, id.generation));
         let cities: Vec<(Hex, Side)> = map.cities().iter().map(|c| (c.pos, c.side)).collect();
-        if self.at != Some(at) || game.setup().fog.on() || cities.len() != self.cities.len() {
+        if self.at != Some(at) || changes_sight(game) || cities.len() != self.cities.len() {
             self.ranges.clear();
             self.foes.clear();
         } else {
@@ -99,10 +101,17 @@ impl Memo {
 
     /// `unit`'s range as its side knows the map (`Game::known_range`).
     pub(super) fn range(&mut self, game: &Game, unit: &Unit, sight: &Sight) -> Rc<MoveRange> {
-        if game.setup().fog.on() {
+        if changes_sight(game) {
             return Rc::new(game.known_range(unit, sight));
         }
         let key = (unit.id(), unit.pos(), unit.movement, unit.move_cost);
         self.ranges.entry(key).or_insert_with(|| Rc::new(game.known_range(unit, sight))).clone()
     }
+}
+
+/// True if what a side knows of the map may change between its orders: with
+/// fog of war, in turns (its units go as it gives them orders). In rounds
+/// they go when the round plays out.
+fn changes_sight(game: &Game) -> bool {
+    game.setup().fog.on() && game.setup().mode != crate::setup::Mode::Rounds
 }

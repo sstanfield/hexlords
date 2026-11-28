@@ -318,8 +318,17 @@ impl Planner {
             // A small stack joins the army first, if the army is near; the
             // army's own, while small, waits for them. (Not for a city of
             // nobody's it sees and is likely to take as it is.)
-            let target = self.objective(game, (side, sight), here, lead, ids.len());
-            let target = self.shared_target(game, sight, (here, lead), target);
+            // (Its target, worked out when it is needed: for a small stack,
+            // to know whether it waits; else once it marches. Worked out for
+            // every stack, it was a third and more of the planner's time,
+            // for stacks that then joined another, or waited.)
+            let early = if ids.len() < style.muster {
+                let target = self.objective(game, (side, sight), here, lead, ids.len());
+                Some(self.shared_target(game, sight, (here, lead), target))
+            } else {
+                None
+            };
+            let target = early.flatten();
             let takes = |t: Hex| {
                 map.city_at(t).is_some_and(|c| c.side == Side::Grey)
                     && (map.units_at(t).is_empty() || game.battle_forecast(&ids, t).is_some_and(|f| f.odds >= dare))
@@ -354,6 +363,13 @@ impl Planner {
             if small && map.city_at(here).is_some_and(|c| c.side == side) {
                 continue;
             }
+            let target = match early {
+                Some(target) => target,
+                None => {
+                    let target = self.objective(game, (side, sight), here, lead, ids.len());
+                    self.shared_target(game, sight, (here, lead), target)
+                }
+            };
             let Some(target) = target else {
                 // Nothing it knows of to go for: it goes to see more.
                 match self.explore(game, (side, sight), (&ids, lead), &frontier) {

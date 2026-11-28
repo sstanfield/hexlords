@@ -476,7 +476,7 @@ impl Planner {
         let wanted = if fronts == 0 || ferries.len() < SECOND_SHIPS || self.second.is_none() {
             0
         } else {
-            ferries.len() / fronts
+            (ferries.len() / fronts).max(1)
         };
         self.seconds.retain(|id| ferries.iter().any(|f| f.id() == *id));
         // (Free to change fronts: not loading, and nobody aboard at sea.)

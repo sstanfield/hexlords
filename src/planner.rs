@@ -234,8 +234,11 @@ pub struct Planner {
     menaced: Vec<(Hex, f64, u32)>,
     recalled: Vec<(Hex, f64)>,
     /// Its units sent home to a city a fat stack menaces, each with the
-    /// city: they keep to it while it is menaced (`recall`).
-    defending: Vec<(UnitId, Hex)>,
+    /// city and the last round it was menaced: they keep to it while it is,
+    /// and `DEFEND_ROUNDS` after (`recall`).
+    defending: Vec<(UnitId, Hex, u32)>,
+    /// Its capital, kept while it holds it (`Planner::seat`).
+    seat: Option<CityId>,
     /// Where its armies gather this turn: its commander's hex at the start
     /// of the turn (or its biggest stack's).
     hub: Option<Hex>,
@@ -299,6 +302,7 @@ impl Planner {
             menaced: Vec::new(),
             recalled: Vec::new(),
             defending: Vec::new(),
+            seat: None,
             hub: None,
             blocked: Vec::new(),
             refusals: 0,
@@ -602,7 +606,9 @@ fn strongest_stack(game: &Game, mut units: Vec<UnitId>, target: Hex) -> Vec<Unit
 /// commander), and a march: how far the fastest goes in a turn on open
 /// ground, about.
 fn soldiering(game: &Game) -> (u32, u32) {
-    let kinds: Vec<_> = game.map.units().kinds().iter().filter(|k| k.commander == 0).collect();
+    // (Those that walk: a fast ship or flyer made a march of the sea's.)
+    let kinds: Vec<_> =
+        game.map.units().kinds().iter().filter(|k| k.commander == 0 && k.travel == Travel::Land).collect();
     let typical = kinds.iter().map(|k| k.strength).sum::<u32>() / (kinds.len() as u32).max(1);
     let march = kinds.iter().map(|k| k.moves).max().unwrap_or(0) / 2;
     (typical, march.max(2))
@@ -611,8 +617,12 @@ fn soldiering(game: &Game) -> (u32, u32) {
 /// How many marches off a fat stack menaces a city; how many units make a
 /// stack fat; for how many rounds one seen is remembered.
 const MENACE_MARCHES: u32 = 2;
-/// How many marches off its stacks are called home from (`recall`).
+/// How many marches off its stacks are called home from (`recall`); for
+/// how many rounds after its city is no longer menaced a stack called home
+/// keeps to it (a stack between two cities was nearest one, then the other,
+/// and the army called home went from one to the other).
 const RECALL_MARCHES: u32 = 3;
+const DEFEND_ROUNDS: u32 = 2;
 /// How many marches from another side's city its capital is a frontier one
 /// (`Style::home`).
 const HOME_MARCHES: u32 = 3;
@@ -685,22 +695,19 @@ pub(super) fn menace(
     (seen.max(remembered), nearest)
 }
 
-/// The strength of a typical soldier of `side`: of the kinds its cities
-/// build (that are no commander), on the average; `None` if they build none.
+/// The strength of a typical soldier of `side`, as far as its side sees: of
+/// its soldiers on the map (that walk), on the average; `None` if it sees
+/// none. (Not what its cities build: the view hides that of other sides'
+/// cities.)
 fn soldier_of(game: &Game, side: Side) -> Option<u32> {
     let map = &game.map;
-    let units = map.units();
-    let mut kinds: Vec<u32> = map
-        .cities()
-        .iter()
-        .filter(|c| c.side == side)
-        .flat_map(|c| c.units.iter())
-        .filter_map(|p| units.kind_named(&p.basename).and_then(|k| units.kind(k)))
-        .filter(|k| k.commander == 0 && k.travel != Travel::Sea)
-        .map(|k| k.strength)
+    let seen: Vec<u32> = map
+        .units()
+        .of_side(side)
+        .filter(|u| map.contains(u.pos()) && !map.is_commander(u.id()) && map.travel(u.id()) == Travel::Land)
+        .map(|u| u.power())
         .collect();
-    kinds.sort_unstable();
-    (!kinds.is_empty()).then(|| kinds.iter().sum::<u32>() / kinds.len() as u32)
+    (!seen.is_empty()).then(|| seen.iter().sum::<u32>() / seen.len() as u32)
 }
 
 pub(super) fn threat(game: &Game, side: Side, hex: Hex, sight: &Sight) -> f64 {
@@ -947,6 +954,8 @@ impl Planner {
                     .map(|u| u.pos())
             });
         }
+        // Its capital, kept (`seat`).
+        self.seat(game, side);
         // (The second half of a swap, first.)
         if let Some(order) = self.swap.take() {
             return order;
@@ -1171,8 +1180,17 @@ impl Planner {
             // nobody's it sees and is likely to take as it is, empty or held
             // by a few: that, it goes and takes; every neutral city has a
             // garrison, and the armies waited while others took them.)
-            let target = self.objective(game, (side, &sight), here, lead, ids.len());
-            let target = self.shared_target(game, &sight, (here, lead), target);
+            // (Its target, worked out when it is needed: for a small stack,
+            // to know whether it waits; else once it marches. Worked out for
+            // every stack, it was a third and more of the planner's time,
+            // for stacks that then joined another, or waited.)
+            let early = if ids.len() < style.muster {
+                let target = self.objective(game, (side, &sight), here, lead, ids.len());
+                Some(self.shared_target(game, &sight, (here, lead), target))
+            } else {
+                None
+            };
+            let target = early.flatten();
             let takes = |t: Hex| {
                 map.city_at(t).is_some_and(|c| c.side == Side::Grey)
                     && (map.units_at(t).is_empty()
@@ -1215,6 +1233,13 @@ impl Planner {
             if small && map.city_at(here).is_some_and(|c| c.side == side) {
                 continue;
             }
+            let target = match early {
+                Some(target) => target,
+                None => {
+                    let target = self.objective(game, (side, &sight), here, lead, ids.len());
+                    self.shared_target(game, &sight, (here, lead), target)
+                }
+            };
             let Some(target) = target else {
                 // Nothing it knows of to go for: it goes to see more.
                 match self.explore(game, (side, &sight), (&ids, lead), &frontier) {
@@ -1308,8 +1333,14 @@ impl Planner {
                     .iter()
                     .filter_map(|id| map.units().get(*id))
                     .any(|u| u.planned && u.route.last().is_some_and(|end| *end != h));
-                let coming = if rounds { game.joining(side, h) } else { Vec::new() };
                 let bigger = count > size || (count == size && (h.row, h.col) < (here.row, here.col));
+                // (The cheap tests first: the search together, and who is on
+                // the way there, for every hex it had units on, were a tenth
+                // of its time.)
+                if !(count > 0 && bigger && !leaves && !map.open_water(h) && !self.is_blocked(h, game)) {
+                    return None;
+                }
+                let coming = if rounds { game.joining(side, h) } else { Vec::new() };
                 // (All of them, or the strongest of them that fit: a stack
                 // made whole with its best.)
                 let room = MAX_STACK.saturating_sub(soldiers(&mates) + soldiers(&coming));
@@ -1323,10 +1354,12 @@ impl Planner {
                 }
                 let mut all = sent.clone();
                 all.extend(coming.iter().copied());
-                let fits =
-                    room > 0 && soldiers(&sent) > 0 && wary::room(game, side, &all, h) && game.go_together(&sent, h);
-                (count > 0 && bigger && fits && !leaves && !map.open_water(h) && reach(h) && !self.is_blocked(h, game))
-                    .then_some((count, h, sent))
+                let fits = room > 0
+                    && soldiers(&sent) > 0
+                    && reach(h)
+                    && wary::room(game, side, &all, h)
+                    && game.go_together(&sent, h);
+                fits.then_some((count, h, sent))
             })
             .max_by_key(|(count, h, _)| {
                 (*count, std::cmp::Reverse(h.distance(here)), std::cmp::Reverse((h.row, h.col)))
@@ -1459,7 +1492,7 @@ impl Planner {
         }
         let map = &game.map;
         let units = map.units();
-        let city = map.cities().get(capital(game, side)?)?;
+        let city = map.cities().get(self.seat?)?;
         let held = map.units_at(city.pos).iter().filter(|id| id.side == side && !map.is_commander(**id)).count();
         let leads =
             |p: &UnitProd| units.kind_named(&p.basename).and_then(|k| units.kind(k)).is_some_and(|k| k.commander > 0);
@@ -1524,7 +1557,7 @@ impl Planner {
             let could: f64 = best.iter().take(room).sum();
             // (Its capital, and its last few cities, it holds to the end.)
             let held = map.cities().iter().filter(|c| c.side == side).count();
-            let home = map.city_at(*city).is_some_and(|c| Some(c.id) == capital(game, side)) || held <= LAST_CITIES;
+            let home = map.city_at(*city).is_some_and(|c| Some(c.id) == self.seat) || held <= LAST_CITIES;
             if *threatened > 0.0 && could < *threatened * FUTILE && !home {
                 continue;
             }
@@ -1580,13 +1613,23 @@ impl Planner {
         }
         let map = &game.map;
         let menaced: Vec<Hex> = self.menaced.iter().map(|(h, ..)| *h).collect();
-        self.defending.retain(|(id, city)| map.units().get(*id).is_some() && menaced.contains(city));
-        if self.menaced.is_empty() {
+        let turn = game.turn();
+        for (_, city, last) in &mut self.defending {
+            if menaced.contains(city) {
+                *last = turn;
+            }
+        }
+        self.defending.retain(|(id, city, last)| {
+            map.units().get(*id).is_some()
+                && map.city_at(*city).is_some_and(|c| c.side == side)
+                && *last + DEFEND_ROUNDS >= turn
+        });
+        if self.menaced.is_empty() && self.defending.is_empty() {
             return None;
         }
         let (_, march) = soldiering(game);
         let reach = RECALL_MARCHES * march;
-        let capital = capital(game, side).and_then(|id| map.cities().get(id)).map(|c| c.pos);
+        let capital = self.seat.and_then(|id| map.cities().get(id)).map(|c| c.pos);
         let held = map.cities().iter().filter(|c| c.side == side).count();
         let soldier = |u: &Unit| map.travel(u.id()) == Travel::Land && !map.is_commander(u.id());
         let value = |u: &Unit| worth(u.fighting_power(), game);
@@ -1603,25 +1646,26 @@ impl Planner {
                 .min_by_key(|h| (h.distance(here), h.row, h.col))
                 .filter(|by| *by != here)
         };
-        // Those sent before go on.
-        for (id, city) in self.defending.clone() {
+        // Those sent before go on (at the pace of the slowest of them).
+        for (id, city, _) in self.defending.clone() {
             let Some(unit) = free.iter().copied().find(|u| u.id() == id && !self.done.contains(&id)) else {
                 continue;
             };
             let here = unit.pos();
-            let ids: Vec<UnitId> = self
-                .defending
+            let stack: Vec<&Unit> = free
                 .iter()
-                .filter(|(other, c)| *c == city && free.iter().any(|u| u.id() == *other && u.pos() == here))
-                .map(|(other, _)| *other)
-                .filter(|other| !self.done.contains(other))
+                .copied()
+                .filter(|u| u.pos() == here && !self.done.contains(&u.id()))
+                .filter(|u| self.defending.iter().any(|(other, c, _)| *other == u.id() && *c == city))
                 .collect();
+            let ids: Vec<UnitId> = stack.iter().map(|u| u.id()).collect();
             self.done.extend(ids.iter().copied());
             if here == city {
                 continue;
             }
+            let lead = stack.iter().copied().min_by_key(|u| u.movement).unwrap_or(unit);
             let Some(to) = post(&ids, here, city) else { continue };
-            if let Some(order) = advance(game, (side, sight), (&ids, unit), to, &blocked) {
+            if let Some(order) = advance(game, (side, sight), (&ids, lead), to, &blocked) {
                 return Some(order);
             }
         }
@@ -1631,21 +1675,22 @@ impl Planner {
             if self.is_blocked(city, game) {
                 continue;
             }
-            let near: f64 =
-                free.iter().filter(|u| soldier(u) && u.pos().distance(city) <= march).map(|u| value(u)).sum();
+            // (Those near it too, sent like the others: counted as there
+            // and left free, they went on for their city, and the one
+            // menaced fell.)
             let sent: f64 = self
                 .defending
                 .iter()
-                .filter(|(_, c)| *c == city)
-                .filter_map(|(id, _)| map.units().get(*id))
-                .filter(|u| u.pos().distance(city) > march)
+                .filter(|(_, c, _)| *c == city)
+                .filter_map(|(id, ..)| map.units().get(*id))
+                .filter(|u| u.pos() != city)
                 .map(value)
                 .sum();
-            // Its free stacks within reach, not near, nearest first.
+            // Its free stacks within reach, nearest first.
             let mut hexes: Vec<Hex> = free
                 .iter()
                 .filter(|u| soldier(u) && !self.done.contains(&u.id()))
-                .filter(|u| u.pos().distance(city) <= reach && u.pos().distance(city) > march)
+                .filter(|u| u.pos() != city && u.pos().distance(city) <= reach)
                 .map(|u| u.pos())
                 .collect();
             hexes.sort_by_key(|h| (h.distance(city), h.row, h.col));
@@ -1653,14 +1698,14 @@ impl Planner {
             let could: f64 = free
                 .iter()
                 .filter(|u| soldier(u) && !self.done.contains(&u.id()))
-                .filter(|u| u.pos().distance(city) <= reach && u.pos().distance(city) > march)
+                .filter(|u| u.pos() != city && u.pos().distance(city) <= reach)
                 .map(|u| value(u))
                 .sum();
             let home = Some(city) == capital || held <= LAST_CITIES;
-            if near + sent + could < lacks * FUTILE && !home {
+            if sent + could < lacks * FUTILE && !home {
                 continue;
             }
-            let mut wanted = lacks - near - sent;
+            let mut wanted = lacks - sent;
             for here in hexes {
                 if wanted <= 0.0 {
                     break;
@@ -1673,7 +1718,7 @@ impl Planner {
                 };
                 wanted -= stack.iter().filter(|u| soldier(u)).map(|u| value(u)).sum::<f64>();
                 self.done.extend(ids.iter().copied());
-                self.defending.extend(ids.iter().map(|id| (*id, city)));
+                self.defending.extend(ids.iter().map(|id| (*id, city, turn)));
                 let Some(to) = post(&ids, here, city) else { continue };
                 if let Some(order) = advance(game, (side, sight), (&ids, lead), to, &blocked) {
                     return Some(order);
@@ -1681,6 +1726,20 @@ impl Planner {
             }
         }
         None
+    }
+
+    /// Its capital (`capital`): the city the map marks, while it holds it;
+    /// else the one it took for its capital, while it holds it; else
+    /// `capital`'s choice. (Chosen anew each order, blue's capital became
+    /// yellow's, once blue took it: the first city in the file that builds
+    /// commanders.)
+    fn seat(&mut self, game: &Game, side: Side) -> Option<CityId> {
+        let map = &game.map;
+        let held = |id: &CityId| map.cities().get(*id).is_some_and(|c| c.side == side);
+        let marked = map.cities().iter().find(|c| c.side == side && c.capital == Some(side)).map(|c| c.id);
+        let seat = marked.or(self.seat.filter(held)).or_else(|| capital(game, side));
+        self.seat = seat;
+        seat
     }
 
     /// Its cities, before anything else: who stays home (in each city, its
@@ -1759,7 +1818,7 @@ impl Planner {
                 return Err(Order::Walls { city: *city });
             }
         }
-        let capital = capital(game, side);
+        let capital = self.seat;
         let fog = game.setup().fog.on();
         // A typical soldier's strength (`threat`'s).
         let typical = {
@@ -1826,6 +1885,7 @@ impl Planner {
                     let holder = sight.holder(c);
                     let unseen = !sight.sees(c.pos) && sight.held(c.pos).is_none();
                     ((holder != side && holder != Side::Grey) || unseen)
+                        && sight.knows(c.pos)
                         && c.pos.distance(city.pos) <= reach
                         && walks(c.pos)
                 })
@@ -2325,6 +2385,38 @@ impl Planner {
 mod tests {
     use super::*;
     use crate::state::scenario::{self, Scenario};
+
+    /// A side's capital once chosen stays its capital while it holds it:
+    /// blue's became yellow's, once blue took it (listed first, and it
+    /// builds commanders); and a side's soldiers are reckoned by those seen,
+    /// not by what its cities build (the view hides that).
+    #[test]
+    fn a_capital_stays_where_it_was_and_soldiers_are_reckoned_by_those_seen() {
+        let mut rows = vec!["g".repeat(20); 20];
+        for (r, c) in [(2, 2), (10, 10)] {
+            rows[r].replace_range(c..c + 1, "c");
+        }
+        let terrain = format!("20\n20\n{}\n", rows.join("\n"));
+        let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nenter grass 2\n\
+                     unit giants\nname Giants\nstrength 9\nmoves 12\nenter grass 2\n\
+                     unit captain\nname Captain\nstrength 2\nmoves 12\ncommander 1\nenter grass 2\n";
+        let cities = "city 2 2\nname Yellowcap\nside yellow\nproduce captain 3\n\
+                      city 10 10\nname Bluecap\nside blue\nproduce captain 3\nproduce soldiers 1\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let mut game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut planner = Planner::new(STEADY);
+        let bluecap = game.map.city_at(Hex::new(10, 10)).unwrap().id;
+        assert_eq!(planner.seat(&game, Side::Blue), Some(bluecap));
+        let yellowcap = game.map.city_at(Hex::new(2, 2)).unwrap().id;
+        game.map.city_mut(yellowcap).unwrap().side = Side::Blue;
+        assert_eq!(planner.seat(&game, Side::Blue), Some(bluecap), "still Bluecap");
+        // Yellow's giants seen: a yellow soldier is a giant, whatever its
+        // cities build.
+        let giants = game.map.units().kind_named("giants").unwrap();
+        let id = game.map.new_unit_of(Side::Yellow, giants).unwrap();
+        game.map.place_unit(id, Hex::new(5, 5)).unwrap();
+        assert_eq!(soldier_of(&game, Side::Yellow), Some(9));
+    }
 
     /// A side's capital: the city the map says is, while it holds it; else
     /// the one that builds its commanders; else its richest, the first of

@@ -1245,3 +1245,65 @@ fn under_fog_a_capital_facing_another_side_keeps_its_home_guard() {
         assert!(home >= STEADY.home, "{mode:?}: its home guard stays ({home})");
     }
 }
+
+#[test]
+fn a_stack_near_a_menaced_capital_is_called_into_it_too() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // As `a_fat_stack_coming_calls_the_army_home`, the army four hexes
+        // from Redhold, within a march: it was counted as there, left free,
+        // and went on for Westwick.
+        let mut rows = vec!["g".repeat(30); 30];
+        for (r, c) in [(15, 15), (15, 1), (28, 28)] {
+            rows[r].replace_range(c..c + 1, "c");
+        }
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n\
+                     unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n\
+                     unit giants\nname Giants\nstrength 9\nmoves 10\nenter grass 2, city 1\n";
+        let cities = "city 15 15\nname Redhold\nside red\ncapital red\nincome 30\ngarrison militia 2\n\
+                      city 15 1\nname Westwick\nincome 10\ngarrison levy\n\
+                      city 28 28\nname Bluemoor\nside blue\nwalls 5\ngarrison levy 8\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut s = Setup::solo(&game.map, None, "passive");
+        s.set_players("red=steady,blue=passive").unwrap();
+        s.mode = mode;
+        let mut game = game.with_setup(s);
+        let (redhold, camp) = (Hex::new(15, 15), Hex::new(15, 11));
+        place(&mut game, Side::Red, "militia", camp, 4);
+        place(&mut game, Side::Blue, "giants", Hex::new(15, 24), 8);
+        let army: Vec<UnitId> = game.map.units_at(camp).to_vec();
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        let goes = |id: &UnitId| {
+            let u = game.map.units().get(*id).unwrap();
+            u.route.last().copied().unwrap_or(u.pos()).distance(redhold)
+        };
+        let nearest = army.iter().map(goes).min().unwrap();
+        assert!(nearest < 4, "{mode:?}: the army comes in (to {nearest} hexes of Redhold, from 4)");
+    }
+}
+
+#[test]
+fn under_total_fog_a_city_never_known_is_not_faced() {
+    // Redhold with eight militia, blue's Bluegate fourteen hexes off, never
+    // seen under total fog: Redhold keeps the border's four, not its home
+    // guard (the view keeps where the unknown cities are, and the home
+    // guard looked at them).
+    let mut rows = vec!["g".repeat(30); 30];
+    rows[5].replace_range(5..6, "c");
+    rows[5].replace_range(19..20, "c");
+    let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+    let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n";
+    let cities = "city 5 5\nname Redhold\nside red\ncapital red\nincome 30\ngarrison militia 8\n\
+                  city 5 19\nname Bluegate\nside blue\nwalls 5\ngarrison militia 8\n";
+    let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    let mut s = Setup::solo(&game.map, None, "steady");
+    s.set_players("red=steady,blue=passive").unwrap();
+    (s.mode, s.fog) = (Mode::Turns, hexlords::setup::Fog::Total);
+    let mut game = game.with_setup(s);
+    let redhold = Hex::new(5, 5);
+    agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+    let home = game.map.units().of_side(Side::Red).filter(|u| u.pos() == redhold).count();
+    assert!(home < STEADY.home, "no home guard against what it never knew ({home})");
+}

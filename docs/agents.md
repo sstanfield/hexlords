@@ -151,8 +151,9 @@ Each turn, order by order, it:
    more, on the march, on land that walks to it) two marches from the
    city of its nearest to it, worth more than the city holds: the city
    keeps all it holds, and its free stacks within three marches come home
-   to it, into it while it has room, else to stand by it, as many as it
-   lacks, and keep to it while it is menaced (the capital first, then the
+   to it (those within a march of it too), into it while it has room, else
+   to stand by it, as many as it lacks, at the pace of the slowest of
+   them, and keep to it while it is menaced and two rounds after (the capital first, then the
    city the nearest stack menaces; one all of them would not save is left
    to its walls, but for its capital and last four) (the owner,
    2026-11-28: "we need the AI to put up a reasonable defence": blue's six
