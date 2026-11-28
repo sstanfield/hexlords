@@ -951,3 +951,37 @@ fn in_turns_a_ship_in_port_does_not_hold_the_army_there() {
         .count();
     assert!(left < 4, "the militia marched: {left} of four still in Redhold");
 }
+
+#[test]
+fn a_city_whose_water_is_under_its_bridge_is_a_port() {
+    // Red's island, Redhold on it, its only water a bridge over the inlet
+    // east of it (the sea beyond); Bluemoor across. Redhold builds a ship:
+    // it was no port to the planner (Alqarin's, white's on ondaril).
+    let mut rows = vec!["w".repeat(30); 30];
+    for row in rows.iter_mut().take(16).skip(5) {
+        row.replace_range(3..17, &"g".repeat(14));
+    }
+    for row in rows.iter_mut().take(16).skip(5) {
+        row.replace_range(22..28, &"g".repeat(6));
+    }
+    rows[10].replace_range(12..17, "cWwww");
+    rows[10].replace_range(25..26, "c");
+    let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+    let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 6\nupkeep 1\nenter grass 2, city 1, road 1, bridge 1\n\
+                 unit transport\nname Transport\nstrength 1\nmoves 16\nprice 8\nupkeep 1\ntravels sea\ncarries 4\n\
+                 enter water 2, city 2, bridge 3\n";
+    let cities = "city 10 12\nname Redhold\nside red\nincome 30\nproduce soldiers 2\nproduce transport 3\ngarrison soldiers 4\n\
+                  city 10 25\nname Bluemoor\nside blue\nincome 10\ngarrison soldiers\n";
+    let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    let redhold = Hex::new(10, 12);
+    assert!(!game.map.neighbours(redhold).any(|h| game.map.open_water(h)), "its water is the bridge's");
+    let mut setup = Setup::solo(&game.map, None, "passive");
+    setup.set_players("red=steady,blue=passive").unwrap();
+    (setup.mode, setup.gold) = (Mode::Turns, 60);
+    let mut game = game.with_setup(setup);
+    agents::play_turn(&mut game, &mut Planner::new(STEADY));
+    let city = game.map.city_at(redhold).unwrap();
+    let builds = city.production().map(|p| p.basename.clone());
+    assert_eq!(builds.as_deref(), Some("transport"), "Redhold builds a ship");
+}

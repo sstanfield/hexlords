@@ -93,7 +93,8 @@ impl TileType {
 /// cannot enter.** Units share these tables (see `Units::acquire_move_cost`).
 ///
 /// `road` and `bridge` are what a step along a road costs, on land and over
-/// water (see `movement::step_cost`). `shore` has no tiles yet.
+/// water (see `movement::step_cost`); a ship's `bridge` is what it pays to go
+/// under one. `shore` has no tiles yet.
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
 pub struct MoveCost {
     pub grass: u16,
@@ -131,6 +132,15 @@ impl MoveCost {
             "bridge" => &mut self.bridge,
             _ => return None,
         })
+    }
+
+    /// True if these are a ship's prices: it enters water and no land (the
+    /// reader holds a ship, `travels sea`, to that).
+    pub fn sails(&self) -> bool {
+        self.water > 0
+            && [self.grass, self.forest, self.swamp, self.desert, self.hill, self.mountain, self.road]
+                .iter()
+                .all(|p| *p == 0)
     }
 
     /// Every word with its price (0: cannot be entered), in the order of

@@ -289,7 +289,7 @@ impl Planner {
         let main = across.main();
         let own: Vec<Hex> =
             map.cities().iter().filter(|c| c.side == side && across.piece(c.pos) == main).map(|c| c.pos).collect();
-        let ports: Vec<Hex> = own.iter().copied().filter(|h| map.neighbours(*h).any(|n| map.open_water(n))).collect();
+        let ports: Vec<Hex> = own.iter().copied().filter(|h| map.by_the_sea(*h)).collect();
         let mut found = Vec::new();
         if !ports.is_empty() {
             // Steps by land from its cities, and by sea from its ports.
@@ -312,9 +312,8 @@ impl Planner {
                 steps
             };
             let land = search(own.clone(), &|h| across.piece(h) == main);
-            let water: Vec<Hex> =
-                ports.iter().flat_map(|p| map.neighbours(*p)).filter(|h| map.open_water(*h)).collect();
-            let sea = search(water, &|h| map.open_water(h));
+            let water: Vec<Hex> = ports.iter().flat_map(|p| map.neighbours(*p)).filter(|h| map.sea(*h)).collect();
+            let sea = search(water, &|h| map.sea(h));
             // (What is near by land first: a side that shipped its army off
             // to a far coast while the cities beside it were nobody's lost
             // its capital.)
@@ -398,7 +397,7 @@ impl Planner {
             .cities()
             .iter()
             .filter(|c| c.side == side && across.piece(c.pos) == across.main())
-            .filter(|c| map.neighbours(c.pos).any(|h| map.open_water(h)))
+            .filter(|c| map.by_the_sea(c.pos))
             .map(|c| c.pos)
             .collect();
         let mut by_sea: Vec<(u32, bool)> = Vec::new();
@@ -683,7 +682,7 @@ impl Planner {
                     .cities()
                     .iter()
                     .filter(|c| c.side == side && across.piece(c.pos) == across.main())
-                    .filter(|c| map.neighbours(c.pos).any(|h| map.open_water(h)))
+                    .filter(|c| map.by_the_sea(c.pos))
                     .min_by_key(|c| (c.pos.distance(here), c.pos.row, c.pos.col));
                 let to = port.map(|c| {
                     let full = MAX_STACK.saturating_sub(map.units_at(c.pos).len()) < LEAST_ABOARD + 1;
@@ -797,7 +796,7 @@ impl Planner {
             .cities()
             .iter()
             .filter(|c| c.side == side && across.piece(c.pos) == across.main())
-            .filter(|c| map.neighbours(c.pos).any(|h| map.open_water(h)))
+            .filter(|c| map.by_the_sea(c.pos))
             .min_by_key(|c| (c.pos.distance(here), c.pos.row, c.pos.col))?;
         let aboard: Vec<UnitId> = riders.iter().copied().chain([ship.id()]).collect();
         let full = if riders.is_empty() {
@@ -831,7 +830,7 @@ impl Planner {
             .cities()
             .iter()
             .filter(|c| c.side == side && across.piece(c.pos) == across.main())
-            .filter(|c| map.neighbours(c.pos).any(|h| map.open_water(h)))
+            .filter(|c| map.by_the_sea(c.pos))
             .min_by_key(|c| (c.pos.distance(goal), c.pos.row, c.pos.col))?;
         if port.pos.distance(goal) + STAGE_SLACK >= here.distance(goal) {
             return None;
@@ -865,7 +864,7 @@ impl Planner {
             .cities()
             .iter()
             .filter(|c| c.side == side && across.far(c.pos))
-            .filter(|c| map.neighbours(c.pos).any(|h| map.open_water(h)))
+            .filter(|c| map.by_the_sea(c.pos))
             .map(|c| c.pos)
             .filter(|h| soldiers(*h) < HOLD && room(*h))
             .collect();
@@ -1284,7 +1283,9 @@ fn sea_joins(map: &Map, port: Hex, shore: &dyn Fn(Hex) -> bool) -> bool {
     let cols = usize::from(map.cols());
     let at = |h: Hex| usize::from(h.row) * cols + usize::from(h.col);
     let mut seen = vec![false; usize::from(map.rows()) * cols];
-    let mut todo: Vec<Hex> = map.neighbours(port).filter(|h| map.open_water(*h)).collect();
+    // (Under bridges too: a ship goes there. Alqarin, whose only water was
+    // under its bridge, was no port.)
+    let mut todo: Vec<Hex> = map.neighbours(port).filter(|h| map.sea(*h)).collect();
     for h in &todo {
         seen[at(*h)] = true;
     }
@@ -1293,7 +1294,7 @@ fn sea_joins(map: &Map, port: Hex, shore: &dyn Fn(Hex) -> bool) -> bool {
             return true;
         }
         for there in map.neighbours(here) {
-            if !seen[at(there)] && map.open_water(there) {
+            if !seen[at(there)] && map.sea(there) {
                 seen[at(there)] = true;
                 todo.push(there);
             }

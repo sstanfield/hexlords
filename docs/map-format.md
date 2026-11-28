@@ -144,7 +144,10 @@ it.
 
 **Ships and flyers.** A ship (`travels sea`) goes over water and into its own
 side's cities, its ports, and nowhere else: its `enter` names `water`, and
-may name `city` and `bridge`, nothing on land; a ship is no commander. It
+may name `city` and `bridge`, nothing on land; a ship is no commander. A
+ship goes under a bridge, from the water or from a port, for its `bridge`
+price (a little more than its `water`, say: a bridge is in the way), or for
+its `water` price without one. It
 carries land units (`carries`), who step aboard from the shore and land on
 their own points; a ship takes a place in its stack like any unit, so a
 full stack at sea is the ships and those aboard together (`docs/gameplay.md`,

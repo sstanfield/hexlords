@@ -123,7 +123,7 @@ impl Planner {
             let port = map
                 .cities()
                 .iter()
-                .filter(|c| c.side == side && map.neighbours(c.pos).any(|h| map.open_water(h)))
+                .filter(|c| c.side == side && map.by_the_sea(c.pos))
                 .min_by_key(|c| (c.pos.distance(here), c.pos.row, c.pos.col));
             if let Some(port) = port {
                 if map.city_at(here).is_some() || here.distance(port.pos) <= 1 {

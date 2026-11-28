@@ -404,6 +404,16 @@ impl Map {
         self.tile(hex).is_some_and(|t| t.kind == TileType::Water && !t.road)
     }
 
+    /// True if a ship goes on `hex`: water, open or under a bridge.
+    pub fn sea(&self, hex: Hex) -> bool {
+        self.tile(hex).is_some_and(|t| t.kind == TileType::Water)
+    }
+
+    /// True if `hex` is a port's: water a ship goes on is beside it.
+    pub fn by_the_sea(&self, hex: Hex) -> bool {
+        self.neighbours(hex).any(|h| self.sea(h))
+    }
+
     /// True if `id` has room on `hex`: a hex holds [`MAX_STACK`] units that
     /// are not commanders, and one commander besides ([`fits`]).
     pub fn has_room(&self, hex: Hex, id: UnitId) -> bool {

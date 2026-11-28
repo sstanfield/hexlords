@@ -341,8 +341,15 @@ impl<'a> Ways<'a> {
 /// and a mountain pass can only be entered along the road, and a road is no
 /// help to a unit that crosses it. A unit without a road price pays for the
 /// terrain as if no road were there.
+///
+/// A ship ([`MoveCost::sails`]) goes under a bridge, from wherever it comes,
+/// for its bridge price if it has one (the owner, 2026-11-27: a little more
+/// than open water), else for its water price.
 pub fn step_cost(map: &Map, costs: &MoveCost, from: Hex, to: Hex) -> Option<u16> {
     let tile = map.tile(to)?;
+    if tile.kind == TileType::Water && tile.road && costs.sails() && costs.bridge > 0 {
+        return Some(costs.bridge);
+    }
     let terrain = costs.entry(tile.kind);
     if tile.road && map.joins_roads(from) {
         let along = if tile.kind == TileType::Water { costs.bridge } else { costs.road };
@@ -843,6 +850,33 @@ mod tests {
         assert_eq!(step_cost(&map, &slow_roads, a, b), Some(3));
         // Off the map is no step.
         assert_eq!(step_cost(&map, &foot(), a, Hex::new(40, 40)), None);
+    }
+
+    #[test]
+    fn a_ship_goes_under_a_bridge_for_its_bridge_price() {
+        let mut map = grass();
+        // Column 10 a river, a road over it at row 10, a city on the bank at
+        // the road's end.
+        for row in 0..20 {
+            set(&mut map, row, 10, TileType::Water);
+        }
+        for col in 8..=12 {
+            road(&mut map, 10, col);
+        }
+        set(&mut map, 10, 9, TileType::City);
+        let (bridge, above, city) = (Hex::new(10, 10), Hex::new(9, 10), Hex::new(10, 9));
+        let ship = MoveCost { water: 2, city: 2, bridge: 3, ..MoveCost::default() };
+        assert!(ship.sails() && !foot().sails());
+        // From the water, and from the city along the road: its bridge price.
+        assert_eq!(step_cost(&map, &ship, above, bridge), Some(3));
+        assert_eq!(step_cost(&map, &ship, city, bridge), Some(3));
+        // On out to open water: its water price.
+        assert_eq!(step_cost(&map, &ship, bridge, Hex::new(11, 10)), Some(2));
+        // A ship with no bridge price goes under for its water price (as
+        // maps made before it did).
+        assert_eq!(step_cost(&map, &MoveCost { bridge: 0, ..ship }, above, bridge), Some(2));
+        // Those who walk cross it as before.
+        assert_eq!(step_cost(&map, &foot(), city, bridge), Some(2));
     }
 
     #[test]
