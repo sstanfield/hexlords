@@ -71,6 +71,7 @@ pub mod setup;
 pub mod shell;
 pub mod showing;
 pub mod simulation;
+pub mod stack_bar;
 pub mod state;
 pub mod temple_window;
 pub mod view;

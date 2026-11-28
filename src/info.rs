@@ -1094,6 +1094,13 @@ pub fn city_lines_for(map: &Map, city: &City, room: usize, known: Known) -> Vec<
     }
 }
 
+/// [`city_lines_for`] in brief, for a sidebar: what it is (its name,
+/// holder, walls, taxes and garrison) and what it builds, not what it can.
+pub fn city_brief(map: &Map, city: &City, known: Known) -> Vec<String> {
+    let lines = city_lines_for(map, city, 0, known);
+    lines.into_iter().take_while(|l| !l.starts_with("Can build")).collect()
+}
+
 pub fn city_lines(map: &Map, city: &City, room: usize) -> Vec<String> {
     let mut lines = vec![city.name.clone()];
     lines.push(holder(city.side));
