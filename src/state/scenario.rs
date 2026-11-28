@@ -661,8 +661,10 @@ pub fn parse_unit_sets(text: &str) -> Result<Vec<UnitSet>, ScenarioError> {
                 return error(file, line, format!("\"{key}\" is given twice for {name}"));
             }
             let dir = value.trim_end_matches('/');
+            // (A `:` would be a drive on Windows, `C:/x`, which a path
+            // joined to it is not inside.)
             let bad = value.starts_with('/')
-                || value.contains('\\')
+                || value.contains(['\\', ':'])
                 || dir.split('/').any(|part| part.is_empty() || part == "." || part == "..");
             if bad {
                 return error(file, line, format!("a set's {key} is a directory inside the assets, not \"{value}\""));
@@ -1053,6 +1055,14 @@ set NATO Icons
                 "assets/units line 2: a set's units is a directory inside the assets, not \"../b\"",
             ),
             ("set A\nunits /b\n", "assets/units line 2: a set's units is a directory inside the assets, not \"/b\""),
+            (
+                "set A\nunits C:/b\n",
+                "assets/units line 2: a set's units is a directory inside the assets, not \"C:/b\"",
+            ),
+            (
+                "set A\nunits a\nopunits b\\c\n",
+                "assets/units line 3: a set's opunits is a directory inside the assets, not \"b\\c\"",
+            ),
             (
                 "set A\nunits a\nopunits a//b\n",
                 "assets/units line 3: a set's opunits is a directory inside the assets, not \"a//b\"",
