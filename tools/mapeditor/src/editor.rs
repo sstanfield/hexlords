@@ -403,9 +403,7 @@ impl Editor {
                 }
                 MapCommand::Release => {
                     self.stroke = None;
-                    if self.history.commit() > 0 {
-                        self.terrain_done();
-                    }
+                    self.step_done();
                 }
                 MapCommand::Key(MapKey::Enter) if self.mode == Mode::Terrain => self.use_tool_at_cursor(),
                 // Esc, in the cities or the units: back to the terrain.
@@ -606,7 +604,7 @@ impl Editor {
                 if let Some(kind) = TileType::from_char(ch) {
                     self.set_brush(kind);
                     self.paint(self.map().cursor);
-                    self.history.commit();
+                    self.step_done();
                 }
             }
         }
@@ -664,7 +662,6 @@ impl Editor {
 
     fn changed(&mut self, changed: bool) {
         if changed {
-            self.unkept = true;
             self.modified = true;
             self.unkept = true;
             self.armed = None;
@@ -684,7 +681,15 @@ impl Editor {
     /// Enter or Space: the tool at the cursor, as one step.
     fn use_tool_at_cursor(&mut self) {
         self.use_tool(self.map().cursor);
-        self.history.commit();
+        self.step_done();
+    }
+
+    /// A gesture on the terrain is over: a step, and the map made again
+    /// from it and the records (as at the end of a drag).
+    fn step_done(&mut self) {
+        if self.history.commit() > 0 {
+            self.terrain_done();
+        }
     }
 
     /// Paint along the pointer's way from `from` to `to` (points of the map
@@ -749,6 +754,8 @@ impl Editor {
             Undone::Records((units, cities)) => {
                 self.units = Records::parse("unit", &units);
                 self.cities = Records::parse("city", &cities);
+                // (The city being moved may be another record now, or none.)
+                self.moving = None;
                 let _ = self.rebuild();
                 self.keep_choices();
                 self.show_panel();
@@ -767,16 +774,23 @@ impl Editor {
         Some(PathBuf::from(name))
     }
 
-    /// Write the map to the file named in the sidebar. For a map directory
-    /// that is its terrain file; its units and cities are text, edited as
-    /// text, and what they have to say about the new terrain (a city that is
-    /// no longer on a city tile) is said after the saving.
+    /// Write the map to the file named in the sidebar. A map with units and
+    /// cities is a directory, its three files; one without, saved into a map
+    /// directory, is its terrain file, the directory's units and cities left
+    /// as they are, and under a new name without `.map` a new map directory
+    /// (its units and cities none yet). What the game has to say of the whole after it (a city
+    /// that is no longer on a city tile) is said after the saving.
     pub fn save(&mut self) {
         self.keep_forms();
         let Some(path) = self.typed_path() else { return };
         self.history.commit();
-        // A map with units or cities is a directory: its three files.
-        let directory = path.is_dir() || (self.has_records && path.extension().is_none());
+        // A map with units or cities is a directory: its three files. One
+        // without, saved into a map directory there is, is its terrain (the
+        // directory's units and cities stay as they are, not written empty);
+        // under a new name without `.map`, a new map directory, so that it
+        // can be given units and cities.
+        let new_directory = path.extension().is_none() && !path.exists();
+        let directory = if self.has_records { path.is_dir() || path.extension().is_none() } else { new_directory };
         if directory {
             self.save_directory(path);
             return;
@@ -930,7 +944,7 @@ impl Editor {
     fn replace_map(&mut self, map: Map, path: Option<PathBuf>) {
         self.screen.set_game(Game::new(map));
         (self.units, self.cities, self.has_records) = (Records::empty("unit"), Records::empty("city"), false);
-        (self.city, self.unit) = (None, None);
+        (self.city, self.unit, self.moving) = (None, None, None);
         self.drafts.clear();
         self.history.clear();
         self.stroke = None;
@@ -1163,6 +1177,8 @@ impl Editor {
     pub fn set_mode(&mut self, mode: Mode) {
         self.keep_forms();
         self.mode = mode;
+        // (A city being moved stays: the map's clicks are the mode's now.)
+        self.moving = None;
         let id = match mode {
             Mode::Terrain => tbid!("mode_terrain"),
             Mode::Cities => tbid!("mode_cities"),
@@ -1299,8 +1315,7 @@ impl Editor {
             .min();
         // (A pixel of the minimap is a few hexes on a big map.)
         let reach = (u32::from(self.map().rows().max(self.map().cols())) / 40).max(3);
-        if let Some((d, i)) = near.filter(|(d, _)| *d <= reach) {
-            let _ = d;
+        if let Some((_, i)) = near.filter(|(d, _)| *d <= reach) {
             self.choose_city(i);
         }
     }
@@ -1333,13 +1348,8 @@ impl Editor {
         } else if let Some(i) = n(&forms::picture_id, self.pictures.len()) {
             self.pick_picture(i);
         } else if self.put_choice(id) {
-        } else if let Some(i) = self.city.and_then(|c| {
-            let builders = forms::builders(&self.cities, self.unit.map_or("", |u| self.units.records[u].head.as_str()));
-            let _ = c;
-            (0..builders.len()).find(|n| TbId::new(&forms::builder_id(*n)) == id).map(|n| builders[n])
-        }) {
-            self.choose_city(i);
         } else if let Some(i) = self.unit.and_then(|u| {
+            // A city that builds the unit shown (unit mode's "Built in").
             let builders = forms::builders(&self.cities, &self.units.records[u].head);
             (0..builders.len()).find(|n| TbId::new(&forms::builder_id(*n)) == id).map(|n| builders[n])
         }) {
@@ -1613,7 +1623,7 @@ impl Editor {
     /// back. Not into the water, nor onto another city.
     pub fn move_city(&mut self, to: Hex) {
         let Some(i) = self.moving.take() else { return };
-        let from_head = self.cities.records[i].head.clone();
+        let Some(from_head) = self.cities.records.get(i).map(|r| r.head.clone()) else { return };
         let pos: Vec<u16> = from_head.split_whitespace().filter_map(|w| w.parse().ok()).collect();
         let Some(from) = (pos.len() == 2).then(|| Hex::new(pos[0], pos[1])) else { return };
         let refuse = |editor: &mut Editor, why: &str| {
@@ -1754,7 +1764,7 @@ fn bad_id(units: &Records, id: &str) -> Option<String> {
 /// away, empty), a key of several lines set to them.
 fn write_fields(record: &mut Record, read: &[(String, Vec<String>)]) {
     for (key, values) in read {
-        // (A unit's id is its head, renamed apart: `apply_unit`.)
+        // (A unit's id is its head, renamed apart: `keep_unit`.)
         if key == "id" {
             continue;
         }

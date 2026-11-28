@@ -740,12 +740,79 @@ fn a_map_directory_is_opened_and_saved_whole() {
         "{}",
         e.message()
     );
+    // So does painting it away with its letter, or with Enter, at once, as
+    // a click does.
+    for paint in ["key:g", "press:terrain_g,enter"] {
+        key(&mut e, 'z', Modifiers::CTRL);
+        assert!(!e.message().contains("do not fit"), "{}", e.message());
+        script::run(&mut e, &format!("cursor:4:4,{paint}")).unwrap();
+        assert!(e.message().starts_with("The cities do not fit the terrain now: "), "{paint}: {}", e.message());
+    }
     // A new city tile without an entry is said too, more quietly.
     key(&mut e, 'z', Modifiers::CTRL);
     push(&mut e, "terrain_c");
     script::run(&mut e, "cursor:8:8,click:8:8").unwrap();
     push(&mut e, "save");
     assert!(e.message().ends_with("(the city tile at (8, 8) has no entry in cities.txt)"), "{}", e.message());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The README and the panel say: to give a single terrain file units and
+/// cities, save it under a directory's name (no `.map`) and open that.
+/// That made a terrain file with no extension, which opened as a terrain
+/// file again.
+#[test]
+fn a_terrain_saved_under_a_new_name_without_map_is_a_map_directory() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor_terrain_to_new_mapdir");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&dir);
+    let mut map = Map::new(20, 30, TileType::Grass).unwrap();
+    map.tile_mut(Hex::new(5, 5)).unwrap().kind = TileType::City;
+    let mut e = editor_on(map);
+    set_file(&mut e, &dir);
+    push(&mut e, "save");
+    assert!(dir.is_dir(), "{}", e.message());
+    let whole = hexlords::state::scenario::load(&dir).unwrap();
+    assert_eq!((whole.map.rows(), whole.map.cols()), (20, 30));
+    assert_eq!(whole.map.tile(Hex::new(5, 5)).unwrap().kind, TileType::City);
+    // Opened, it is a map directory: a city may be given its record.
+    push(&mut e, "open");
+    push(&mut e, "mode_cities");
+    script::run(&mut e, "cursor:5:5").unwrap();
+    e.add_city();
+    assert_eq!(e.cities().records.len(), 1, "{}", e.message());
+    push(&mut e, "save");
+    assert_eq!(hexlords::state::scenario::load(&dir).unwrap().map.cities().len(), 1, "{}", e.message());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A map with no units or cities of its own (a terrain file, a new map)
+/// saved into a map directory there is: its terrain, and the directory's
+/// units and cities as they were. (They were written empty: lost.)
+#[test]
+fn a_terrain_saved_into_a_map_directory_keeps_its_units_and_cities() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor_terrain_into_mapdir");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut rows = vec!["g".repeat(20); 20];
+    rows[4] = "ggggcggggggggggggggg".to_string();
+    std::fs::write(dir.join("terrain.map"), format!("20\n20\n{}\n", rows.join("\n"))).unwrap();
+    let (units, cities) = ("unit riders\nmoves 9\nenter grass 2\n", "city 4 4\nname Wrenfold\ngarrison riders\n");
+    std::fs::write(dir.join("units.txt"), units).unwrap();
+    std::fs::write(dir.join("cities.txt"), cities).unwrap();
+    // A new map of 20 x 20 forest, with a city tile where Wrenfold is.
+    let mut map = Map::new(20, 20, TileType::Forest).unwrap();
+    map.tile_mut(Hex::new(4, 4)).unwrap().kind = TileType::City;
+    let mut e = editor_on(map);
+    set_file(&mut e, &dir);
+    push(&mut e, "save");
+    assert!(e.message().starts_with("Saved "), "{}", e.message());
+    assert!(!e.message().contains("but:"), "{}", e.message());
+    let terrain = std::fs::read_to_string(dir.join("terrain.map")).unwrap();
+    assert_eq!(terrain.lines().nth(2), Some("ffffffffffffffffffff"));
+    assert_eq!(std::fs::read_to_string(dir.join("units.txt")).unwrap(), units);
+    assert_eq!(std::fs::read_to_string(dir.join("cities.txt")).unwrap(), cities);
+    assert!(!e.modified());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

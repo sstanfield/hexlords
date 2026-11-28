@@ -347,11 +347,19 @@ impl Generated {
     }
 
     /// `mapgen.txt`: the config, seed, size and cities and all, that makes
-    /// this map again.
+    /// this map again. Its seed is the try that made it, so it is the first
+    /// map taken (`accept best N` would make N others and keep the best of
+    /// them); and of a map no try made pass, the only one made (more tries
+    /// would go on to others).
     pub fn config_text(&self) -> String {
+        let mut config = self.config.clone();
+        config.accept = config::Accept::First;
+        if !self.failures.is_empty() {
+            config.attempts = 1;
+        }
         format!(
             "# mapgen's config for this map: `mapgen gen --config mapgen.txt` makes it again.\n{}",
-            self.config.to_text(Some(&self.plan))
+            config.to_text(Some(&self.plan))
         )
     }
 

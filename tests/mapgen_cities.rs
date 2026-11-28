@@ -6,7 +6,7 @@
 //! reads, garrisons and all, each side's capital marked; a neutral city
 //! held by one light unit, its taxes following its walls.
 
-use hexlords::mapgen::cities::{CAPITAL_TAXES, hemmed, taxes, tier};
+use hexlords::mapgen::cities::{CAPITAL_TAXES, degrees, hemmed, taxes, tier};
 use hexlords::mapgen::cleanup::{JOIN_MIN, JOIN_WATER};
 use hexlords::mapgen::config::Config;
 use hexlords::mapgen::generate;
@@ -135,6 +135,29 @@ fn no_capital_is_hemmed_in() {
             let capitals: Vec<Hex> = made.state.cities.iter().filter(|c| c.side != Side::Grey).map(|c| c.hex).collect();
             assert_eq!(hemmed(&capitals), 0.0, "{size} seed {seed}: {capitals:?}");
         }
+    }
+}
+
+/// The angles `hemmed` weighs are worked out from `+ - * /` and `sqrt`
+/// alone (the system's `atan2` may differ in its last bits between
+/// platforms, and the capitals' places follow them), and they are atan2's,
+/// to a hair, all round.
+#[test]
+fn the_angles_between_capitals_are_atan2s() {
+    let mut worst: f64 = 0.0;
+    for i in -60..=60 {
+        for j in -60..=60 {
+            let (y, x) = (f64::from(i) * 0.37, f64::from(j) * 1.5);
+            if (x, y) == (0.0, 0.0) {
+                continue;
+            }
+            worst = worst.max((degrees(y, x) - y.atan2(x).to_degrees()).abs());
+        }
+    }
+    assert!(worst < 1e-9, "{worst}");
+    let exact = [(0.0, 1.0, 0.0), (1.0, 0.0, 90.0), (0.0, -1.0, 180.0), (-1.0, 0.0, -90.0), (1.0, 1.0, 45.0)];
+    for (y, x, want) in exact {
+        assert!((degrees(y, x) - want).abs() < 1e-12, "{y} {x}: {}", degrees(y, x));
     }
 }
 

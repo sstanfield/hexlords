@@ -65,6 +65,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
 }
 
 /// What `gen` and `batch` were asked.
+#[derive(Debug)]
 struct Ask {
     config: Config,
     seeded: bool,
@@ -78,6 +79,11 @@ struct Ask {
 
 fn read(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// True if a config's text sets the seed (a `seed` line, not a comment).
+fn sets_seed(text: &str) -> bool {
+    text.lines().any(|l| l.split('#').next().unwrap_or("").split_whitespace().next() == Some("seed"))
 }
 
 fn parse(args: &[String]) -> Result<Ask, String> {
@@ -98,17 +104,21 @@ fn parse(args: &[String]) -> Result<Ask, String> {
         match flag {
             "--preset" => {
                 let name = value(i, flag)?;
-                ask.config = if Path::new(&name).is_file() {
-                    Config::default().with_text(&read(Path::new(&name))?)?
+                // (It starts the knobs afresh: a seed given before is gone,
+                // and one in its file is the seed.)
+                (ask.config, ask.seeded) = if Path::new(&name).is_file() {
+                    let text = read(Path::new(&name))?;
+                    (Config::default().with_text(&text).map_err(|e| format!("{name}: {e}"))?, sets_seed(&text))
                 } else {
-                    Config::preset(&name)?
+                    (Config::preset(&name)?, false)
                 };
                 i += 2;
             }
             "--config" => {
                 let path = PathBuf::from(value(i, flag)?);
-                ask.config = ask.config.with_text(&read(&path)?).map_err(|e| format!("{}: {e}", path.display()))?;
-                ask.seeded |= read(&path)?.lines().any(|l| l.trim_start().starts_with("seed"));
+                let text = read(&path)?;
+                ask.config = ask.config.with_text(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+                ask.seeded |= sets_seed(&text);
                 i += 2;
             }
             "--units" => {
@@ -123,7 +133,11 @@ fn parse(args: &[String]) -> Result<Ask, String> {
                 let v = value(i, flag)?;
                 let (a, b) = v.split_once("..").ok_or(format!("--seeds: \"{v}\" is not A..B"))?;
                 let n = |s: &str| s.parse::<u64>().map_err(|_| format!("--seeds: \"{v}\" is not A..B"));
-                ask.seeds = Some((n(a)?, n(b)?));
+                let (a, b) = (n(a)?, n(b)?);
+                if b < a {
+                    return Err(format!("--seeds: \"{v}\": B is less than A"));
+                }
+                ask.seeds = Some((a, b));
                 i += 2;
             }
             "--preview" => (ask.preview, i) = (true, i + 1),
@@ -187,7 +201,7 @@ fn make(batch: bool, args: &[String]) -> Result<ExitCode, String> {
         tries += made.attempts;
         sheet.push((seed, img));
     }
-    let n = (b + 1).saturating_sub(a).max(1);
+    let n = (b - a).saturating_add(1);
     lines.push_str(&format!(
         "{n} maps, {failing} failing; {:.1} tries and {:.2} s a map\n",
         f64::from(tries) / n as f64,
@@ -262,4 +276,46 @@ fn write(made: &Generated, dir: &Path, picture: bool, layers: bool) -> Result<(I
         }
     }
     Ok((img, summary))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask(args: &[&str]) -> Result<Ask, String> {
+        parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    /// A seed is the map's when a flag, a config or a preset's file gives
+    /// one; else the clock's. A preset starts the knobs afresh, its seed too.
+    #[test]
+    fn the_seed_given_is_the_one_used() {
+        let dir = std::env::temp_dir().join(format!("mapgen-args-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (with, without) = (dir.join("with.txt"), dir.join("without.txt"));
+        std::fs::write(&with, "# my preset\nseed 77   # this one\nsides 2\n").unwrap();
+        std::fs::write(&without, "# seed 5, once\nsides 3\n").unwrap();
+        let path = |p: &PathBuf| p.display().to_string();
+        let a = ask(&["--preset", &path(&with)]).unwrap();
+        assert!(a.seeded && a.config.seed == 77 && a.config.sides == 2);
+        let a = ask(&["--seed", "9", "--preset", &path(&without)]).unwrap();
+        assert!(!a.seeded, "the seed before the preset is gone with the knobs");
+        let a = ask(&["--seed", "9", "--preset", "classic"]).unwrap();
+        assert!(!a.seeded);
+        let a = ask(&["--preset", "classic", "--config", &path(&with)]).unwrap();
+        assert!(a.seeded && a.config.seed == 77);
+        let a = ask(&["--config", &path(&without)]).unwrap();
+        assert!(!a.seeded, "a seed in a comment is none");
+        let a = ask(&["--preset", "classic", "--seed", "4"]).unwrap();
+        assert!(a.seeded && a.config.seed == 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_batch_of_seeds_runs_up() {
+        assert_eq!(ask(&["--seeds", "3..5"]).unwrap().seeds, Some((3, 5)));
+        assert_eq!(ask(&["--seeds", "4..4"]).unwrap().seeds, Some((4, 4)));
+        assert!(ask(&["--seeds", "5..2"]).unwrap_err().contains("B is less than A"));
+        assert!(ask(&["--seeds", "5"]).is_err());
+    }
 }

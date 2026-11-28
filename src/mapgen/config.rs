@@ -286,16 +286,17 @@ fn amount(key: &str, value: &str) -> Result<Amount, String> {
 fn amount_text(a: Amount, per_hex: bool) -> String {
     match a {
         Amount::Count(n) => n.to_string(),
-        Amount::Rate(r) if per_hex && r > 0.0 => format!("1/{}", trim(1.0 / r)),
+        // (As one in so many hexes if that reads back as the same rate.)
+        Amount::Rate(r) if per_hex && r > 0.0 && 1.0 / (1.0 / r) == r => format!("1/{}", trim(1.0 / r)),
         Amount::Rate(r) => trim_rate(r),
     }
 }
 
-/// A number as short as it can be written.
+/// A number as short as it can be written and still read back the same:
+/// `mapgen.txt` makes the same map again, and a knob rounded would not
+/// (`water 0.123456` was written 0.1235).
 fn trim(x: f64) -> String {
-    let s = format!("{x:.4}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    s.to_string()
+    format!("{x}")
 }
 
 /// A rate, always with a point, so it reads back as a rate.
@@ -506,6 +507,9 @@ impl Config {
             Some(p) => {
                 line("size", format!("{}x{}", p.rows, p.cols));
                 line("cities", p.cities.to_string());
+                // (The size and the cities alone would say another density,
+                // and the cities' spacing follows it.)
+                line("density", trim(p.density));
             }
             None => {
                 match self.size {
@@ -578,8 +582,9 @@ impl Config {
     }
 
     /// The size, the cities and their density: of the three, the two given
-    /// say the third (one left out takes its default). Warns of a density
-    /// far from the usual, and of fewer than 3 cities a side.
+    /// say the third (one left out takes its default; all three given, as
+    /// `mapgen.txt` has them, are each as given). Warns of a density far
+    /// from the usual, and of fewer than 3 cities a side.
     pub fn plan(&self) -> Result<Plan, String> {
         let land_share = 1.0 - self.water.clamp(0.0, 0.95);
         let default_density = 170.0;
@@ -593,9 +598,9 @@ impl Config {
             Size::Named(n) => shape(f64::from(SIZES.iter().find(|(m, _)| *m == n).map_or(0, |(_, h)| *h))),
         });
         let (rows, cols, cities, density) = match (given_size, self.cities, self.density) {
-            (Some((r, c)), Some(cities), _) => {
+            (Some((r, c)), Some(cities), density) => {
                 let land = f64::from(r) * f64::from(c) * land_share;
-                (r, c, cities, land / f64::from(cities.max(1)))
+                (r, c, cities, density.unwrap_or(land / f64::from(cities.max(1))))
             }
             (Some((r, c)), None, density) => {
                 let density = density.unwrap_or(default_density);
@@ -713,6 +718,47 @@ mod tests {
         assert_eq!((resolved.plan().unwrap().rows, resolved.plan().unwrap().cols), (plan.rows, plan.cols));
         assert_eq!(resolved.plan().unwrap().cities, plan.cities);
         assert!(Config::default().with_text("nonsense 3\n").unwrap_err().contains("no knob"));
+    }
+
+    /// `mapgen.txt` makes the map again: every knob reads back as it was,
+    /// however many places it has, and the plan comes out the same, its
+    /// density too (the cities' spacing follows it).
+    #[test]
+    fn a_config_written_reads_back_exactly() {
+        let mut c = Config::default();
+        for (key, value) in [
+            ("water", "0.123456789"),
+            ("feature_scale", "1.23456"),
+            ("coastal_cities", "0.333333333333"),
+            ("hill_ring", "0.87654321"),
+            ("lakes", "3/7"),
+            ("rivers", "1/2500"),
+            ("ruins", "0.2468013"),
+            ("mix", "grass 53.12345 mountain 13.5 hill 15.25 forest 14.125 swamp 3.0001 desert 1"),
+        ] {
+            c.set(key, value).unwrap();
+        }
+        let again = Config::default().with_text(&c.to_text(None)).unwrap();
+        assert_eq!(again, c);
+        assert!(c.to_text(None).contains("rivers           1/2500\n"), "{}", c.to_text(None));
+        // The plan, every way two or three of size, cities and density give it.
+        for (size, cities, density) in
+            [(None, None, None), (Some("tiny"), None, None), (Some("100x100"), None, Some("dense"))]
+        {
+            let mut c = c.clone();
+            if let Some(s) = size {
+                c.set("size", s).unwrap();
+            }
+            if let Some(n) = cities {
+                c.set("cities", n).unwrap();
+            }
+            if let Some(d) = density {
+                c.set("density", d).unwrap();
+            }
+            let plan = c.plan().unwrap();
+            let resolved = Config::default().with_text(&c.to_text(Some(&plan))).unwrap();
+            assert_eq!(resolved.plan().unwrap(), plan, "{size:?} {density:?}");
+        }
     }
 
     #[test]

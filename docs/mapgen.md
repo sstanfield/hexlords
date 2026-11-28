@@ -35,8 +35,10 @@ cargo run -p mapgen --release -- check assets/maps/continent
 ```
 
 - `gen` writes one map: `terrain.map`, `cities.txt`, `units.txt` (the units
-  template's, word for word), `mapgen.txt` (the whole config, seed, size and
-  cities included: `--config mapgen.txt` makes the map again), `stats.txt`
+  template's, word for word), `mapgen.txt` (the whole config, seed, size,
+  cities and density included, every number as it was: `--config
+  mapgen.txt` makes the map again; its seed is the try that made the map,
+  so it says `accept first`, and of a map no try made pass, `attempts 1`), `stats.txt`
   (everything `stats` says, and each target with its value and a mark),
   `preview.png` (with `--preview`) and `layers/` (with `--layers`: the
   elevation, the moisture, the ridge score, in grey). Without `--seed`, a

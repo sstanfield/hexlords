@@ -1,7 +1,7 @@
 [package]
 name = "mapgen"
 description = "The Hexlords random map generator's command line: make maps, measure them, check them."
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.86"
 license = "Zlib"
