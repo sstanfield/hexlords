@@ -1377,6 +1377,8 @@ impl Planner {
     fn homes(&mut self, game: &Game, side: Side, sight: &Sight) -> Result<(Vec<UnitId>, Vec<Short>), Order> {
         let map = &game.map;
         let style = self.style;
+        // Its walkers' land, in pieces (`overseas`).
+        let land = self.across(game, side, sight);
         // Who stays home: in each city, its strongest, as many as its threat
         // calls for and at least `keep` (one more in its capital). Threat and
         // defence are weighed by what they are worth under the rules: with
@@ -1454,18 +1456,23 @@ impl Planner {
             let keep = if opening { 0 } else { style.keep + usize::from(is_capital) };
             // (Under fog, near another side's city, at least `border`.)
             // (Another side's city as far as it knows, one it has never seen,
-            // or another side's stack it saw.)
+            // or another side's stack it saw: on its land, where it could walk
+            // to it. Across the water, what comes comes by ship, and what its
+            // ships could put ashore is its threat: white's island cities, a
+            // strait from the mainland, kept four each, and twenty of its
+            // army stayed home.)
+            let walks = |h: Hex| land.piece(h) != 0 && land.piece(h) == land.piece(city.pos);
             let border = fog
                 && (map.cities().iter().any(|c| {
                     let holder = sight.holder(c);
                     let unseen = !sight.sees(c.pos) && sight.held(c.pos).is_none();
                     c.pos.distance(city.pos) <= FRONTIER
+                        && walks(c.pos)
                         && sight.knows(c.pos)
                         && ((holder != side && holder != Side::Grey) || unseen)
-                }) || sight
-                    .ghosts()
-                    .iter()
-                    .any(|g| g.side != side && g.side != Side::Grey && g.at.distance(city.pos) <= FRONTIER));
+                }) || sight.ghosts().iter().any(|g| {
+                    g.side != side && g.side != Side::Grey && g.at.distance(city.pos) <= FRONTIER && walks(g.at)
+                }));
             let keep = if border && !opening { keep.max(style.border) } else { keep };
             let mut here: Vec<&Unit> = map
                 .units_at(city.pos)

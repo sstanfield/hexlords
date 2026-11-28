@@ -124,9 +124,12 @@ Each turn, order by order, it:
    nothing of what is out there) (green came for blue's, empty, in round 13; blue held its
    capital to round 26 to 70 after, or to the end); under fog of war a city
    within fifteen hexes of another side's city, of one it has never seen,
-   or of another side's stack it saw, keeps four at the least, its style's
-   `border`: it cannot see a threat coming, and one unit fell to any
-   stack), and free units that can get in come, the first
+   or of another side's stack it saw, on land it could walk from, keeps
+   four at the least, its style's `border`: it cannot see a threat coming,
+   and one unit fell to any stack (across the water, what comes comes by
+   ship, and its threat counts what ships it sees could put ashore:
+   white's island cities kept four each, and twenty of its army stayed
+   home), and free units that can get in come, the first
    there first, as many as it lacks (and has room for) and no more, and
    none to a city all it could send would not make up half of what it
    lacks (a fat stack would only kill them there, one stack after

@@ -352,6 +352,53 @@ fn under_fog_a_city_near_the_enemy_keeps_four() {
 }
 
 #[test]
+fn under_fog_a_city_across_the_water_from_the_enemy_is_no_border_city() {
+    for (mode, strait) in [(Mode::Turns, true), (Mode::Rounds, true), (Mode::Turns, false)] {
+        // As above, under fog, and a strait between Redhold and Bluegate
+        // (column 11, no bridge); Millford, nobody's, far south of Redhold
+        // (out of the frontier's reach), for what is free to go for. Across the water, Redhold keeps its usual
+        // two: what comes, comes by ship (white's island cities kept four
+        // each, and twenty of its army stayed home). Without the strait,
+        // four.
+        let mut rows = vec!["g".repeat(30); 30];
+        if strait {
+            for row in rows.iter_mut() {
+                row.replace_range(11..12, "w");
+            }
+        }
+        rows[5].replace_range(5..6, "c");
+        rows[5].replace_range(17..18, "c");
+        rows[26].replace_range(5..6, "c");
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n\
+                     unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n";
+        let cities = "city 5 5\nname Redhold\nside red\nincome 30\ngarrison militia 7\n\
+                      city 5 17\nname Bluegate\nside blue\nwalls 5\ngarrison militia 8\n\
+                      city 26 5\nname Millford\nincome 10\ngarrison levy\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut s = Setup::solo(&game.map, None, "steady");
+        s.set_players("red=steady,blue=passive").unwrap();
+        s.mode = mode;
+        s.fog = hexlords::setup::Fog::On;
+        let mut game = game.with_setup(s);
+        let redhold = Hex::new(5, 5);
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        let home = game
+            .map
+            .units()
+            .of_side(Side::Red)
+            .filter(|u| u.route.last().copied().unwrap_or(u.pos()) == redhold)
+            .count();
+        if strait {
+            assert!(home < 4, "{mode:?}: across the water, its usual two ({home})");
+        } else {
+            assert!(home >= 4, "{mode:?}: by land, four ({home})");
+        }
+    }
+}
+
+#[test]
 fn a_city_it_could_not_hold_is_not_fed_its_army_one_stack_at_a_time() {
     for mode in [Mode::Turns, Mode::Rounds] {
         // Red holds six cities; Eastwick, not its capital, a levy, with
