@@ -28,7 +28,7 @@
 use std::path::{Path, PathBuf};
 
 use turbo_ferret::widgets::{ImageWidget, Slider};
-use turbo_ferret::{LayoutParams, Modifiers, Size, TbId, Visibility, WidgetId};
+use turbo_ferret::{LayoutParams, Modifiers, Size, TbId, Ui, Visibility, WidgetId};
 
 use crate::agents::{self, Agents};
 use crate::game::{Game, SEE_ALL, Sight};
@@ -110,6 +110,9 @@ const MAP_WIDTH_SHARE: f32 = 0.75;
 const MINIMAP_HEIGHT_SHARE: f32 = 0.3;
 const SPACING_DP: i32 = 5;
 const LINE_DP: i32 = 20;
+/// The room a scroll bar takes, in dp (the list of sides and cities taken
+/// leaves it).
+const SCROLL_BAR_DP: i32 = 18;
 /// A side's disc in the list of sides, and the room after it, in dp.
 const DISC_DP: i32 = 14;
 const DISC_GAP_DP: i32 = 5;
@@ -234,7 +237,11 @@ pub struct Simulation {
     city_lines: Vec<Line>,
     city_shown: usize,
     events: WidgetId,
-    events_scroll: WidgetId,
+    /// What scrolls under the buttons: the sides and the list, and their
+    /// headings.
+    lists_scroll: WidgetId,
+    lists: WidgetId,
+    headings: [WidgetId; 2],
     /// What the list was made from (how many records it has, the mark shown),
     /// and where each row's city is.
     events_of: Option<(usize, Option<usize>)>,
@@ -379,7 +386,9 @@ impl Simulation {
             city_lines,
             city_shown: 0,
             events: find(&screen, "sim_events")?,
-            events_scroll: find(&screen, "sim_events_scroll")?,
+            lists_scroll: find(&screen, "sim_lists_scroll")?,
+            lists: find(&screen, "sim_lists")?,
+            headings: [find(&screen, "sim_sides_heading")?, find(&screen, "sim_events_heading")?],
             events_of: None,
             event_places: Vec::new(),
             holders: Vec::new(),
@@ -737,7 +746,7 @@ impl Simulation {
         self.screen.set_clear_top(bar_h);
         let h = (window_h - bar_h - spacing).max(0);
         let line_h = dp(&self.screen, LINE_DP);
-        let (disc, disc_gap) = (dp(&self.screen, DISC_DP), dp(&self.screen, DISC_GAP_DP));
+        let disc = dp(&self.screen, DISC_DP);
         let ui = &mut self.screen.ui;
         for line in [&self.status, &self.hex_line, &self.picked_title, &self.picked_line] {
             ui.set_layout_params(line.widget, Some(LayoutParams::fixed(map_w, line_h)));
@@ -746,10 +755,7 @@ impl Simulation {
         for line in self.city_lines.iter().chain([&self.when, &self.game_line]) {
             ui.set_layout_params(line.widget, Some(LayoutParams::fixed(side_w, line_h)));
         }
-        // A side's lines have what its disc leaves of the width.
-        for line in &self.side_lines {
-            ui.set_layout_params(line.widget, Some(LayoutParams::fixed((side_w - disc - disc_gap).max(0), line_h)));
-        }
+        // (A side's lines: `size_lists`.)
         for (widget, _) in &self.side_discs {
             ui.set_layout_params(*widget, Some(LayoutParams::fixed(disc, disc)));
         }
@@ -765,28 +771,41 @@ impl Simulation {
         let map_h = (h - spacing - panel_h).max(0);
         let minimap_h = (h as f32 * MINIMAP_HEIGHT_SHARE) as i32;
         self.screen.set_map_sizes(Size::new(map_w, map_h), Size::new(side_w, minimap_h));
-        self.size_events();
+        self.size_lists();
     }
 
-    /// The list of what happened has the height the rest of the sidebar
-    /// leaves it, down to the window's bottom; laid out now (it was made
-    /// after the frame's layout).
-    fn size_events(&mut self) {
+    /// The sides and the list of what happened have the height the rest of
+    /// the sidebar leaves them, down to the window's bottom, and scroll
+    /// there; laid out now (the list was made after the frame's layout). A
+    /// side's lines have what its disc leaves of the width, and the scroll
+    /// bar when there is one (eight sides, a larger interface).
+    fn size_lists(&mut self) {
         let ui = &mut self.screen.ui;
-        let spacing = ui.dimension_converter().dp_to_px(SPACING_DP);
+        let dp = |ui: &Ui, dp: i32| ui.dimension_converter().dp_to_px(dp);
+        let (spacing, line_h, bar) = (dp(ui, SPACING_DP), dp(ui, LINE_DP), dp(ui, SCROLL_BAR_DP));
+        let (disc, disc_gap) = (dp(ui, DISC_DP), dp(ui, DISC_GAP_DP));
         let w = ui.layout_params(self.sidebar).and_then(|lp| lp.max_w).unwrap_or(200);
         let mut top = ui.to_root(self.sidebar, turbo_ferret::Point::ZERO).y;
         for child in ui.children(self.sidebar).to_vec() {
-            if child == self.events_scroll {
+            if child == self.lists_scroll {
                 break;
             }
             if ui.node(child).is_some_and(|n| n.visibility() != Visibility::Gone) {
                 top += ui.preferred_size_free(child).pref.h + spacing;
             }
         }
-        let h = (ui.viewport().h - top).max(ui.dimension_converter().dp_to_px(40));
-        ui.set_layout_params(self.events_scroll, Some(LayoutParams::fixed(w, h)));
-        if let Some(parent) = ui.parent(self.events_scroll) {
+        let h = (ui.viewport().h - top).max(dp(ui, 40));
+        let overflows = ui.preferred_size_free(self.lists).pref.h > h;
+        let inner = if overflows { w - bar } else { w };
+        for line in &self.side_lines {
+            ui.set_layout_params(line.widget, Some(LayoutParams::fixed((inner - disc - disc_gap).max(0), line_h)));
+        }
+        for heading in self.headings {
+            let heading_h = ui.preferred_size_free(heading).pref.h;
+            ui.set_layout_params(heading, Some(LayoutParams::fixed(inner.max(0), heading_h)));
+        }
+        ui.set_layout_params(self.lists_scroll, Some(LayoutParams::fixed(w, h)));
+        if let Some(parent) = ui.parent(self.lists_scroll) {
             ui.invalidate_layout(parent);
         }
         self.screen.settle();
@@ -970,7 +989,7 @@ impl Simulation {
         let city_shown = city.len().min(CITY_LINES);
         if city_shown != self.city_shown {
             self.city_shown = city_shown;
-            self.size_events();
+            self.size_lists();
         }
     }
 
@@ -1033,7 +1052,7 @@ impl Simulation {
             ui.remove(child);
         }
         let side_w = ui.layout_params(self.sidebar).and_then(|lp| lp.max_w).unwrap_or(200);
-        let bar = ui.dimension_converter().dp_to_px(18);
+        let bar = ui.dimension_converter().dp_to_px(SCROLL_BAR_DP);
         if rows.is_empty() {
             build::text(ui, self.events, "None yet");
         }
@@ -1044,7 +1063,7 @@ impl Simulation {
             build::text_from_left(ui, row);
         }
         self.event_places = rows.iter().map(|(_, at)| at.unwrap_or(Hex::new(u16::MAX, u16::MAX))).collect();
-        self.size_events();
+        self.size_lists();
     }
 
     /// The cursor goes to a hex and the view to the middle of it.
