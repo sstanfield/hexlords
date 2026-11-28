@@ -1546,7 +1546,7 @@ impl Session {
         let ui = &mut self.screen.ui;
         let parts = build::window(ui, root, GAME_OVER_ID, "Game over");
         let round = self.screen.game.turn();
-        build::heading(ui, parts.content, &format!("{} wins, in round {round}.", side_name(winner)));
+        build::heading(ui, parts.content, &format!("{} wins, in round {round}.", title(side_name(winner))));
         let space = ui.dimension_converter().dp_to_px(SPACING_DP * 2);
         build::gap(ui, parts.content, space);
         let buttons = build::row(ui, parts.content, space);

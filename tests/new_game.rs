@@ -304,7 +304,7 @@ fn the_end_says_who_won_and_offers_a_new_game() {
     assert_eq!(s.screen.game.winner(), Some(Side::Red));
     assert!(exists(s, GAME_OVER_ID));
     let says: Vec<String> = descendants(s, GAME_OVER_ID);
-    assert!(says.iter().any(|t| t == "red wins, in round 1."), "{says:?}");
+    assert!(says.iter().any(|t| t == "Red wins, in round 1."), "a sentence, with its capital: {says:?}");
     // The turn ends no more.
     s.end_turn();
     assert_eq!(s.screen.game.turn(), 1);
