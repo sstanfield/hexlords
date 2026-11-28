@@ -45,15 +45,20 @@ TBLayout: id: main_layout, axis: y, distribution-position: left top, position: l
 			# The city last clicked, a line at a time (Simulation makes
 			# them; none while no city is).
 			TBLayout: id: sim_city, axis: y, distribution-position: top, position: left, spacing: 0
-			# Each side: a row with its color (a disc, crossed out once it
-			# is out) and a line, and a second line (Simulation makes them).
-			TBTextField: id: sim_sides_heading, skin: Heading, text-align: left, text: Sides
-			TBLayout: id: sim_sides, axis: y, distribution-position: top, position: left, spacing: 0
-			# The cities taken and the sides that went out, the last first: a
-			# click goes to the city.
-			TBTextField: id: sim_events_heading, skin: Heading, text-align: left, text: Cities taken
-			TBScrollContainer: id: sim_events_scroll, scroll-mode: y-auto, adapt-content: 1
-				TBLayout: id: sim_events, axis: y, distribution-position: top, position: left, spacing: 1
+			# The sides and the cities taken scroll together, down to the
+			# window's bottom (with eight sides, or a larger interface, they
+			# do not all fit): the minimap and the buttons stay.
+			TBScrollContainer: id: sim_lists_scroll, scroll-mode: y-auto, adapt-content: 1
+				TBLayout: id: sim_lists, axis: y, distribution-position: top, position: left, spacing: 5
+					# Each side: a row with its color (a disc, crossed out once
+					# it is out) and a line, and a second line (Simulation
+					# makes them).
+					TBTextField: id: sim_sides_heading, skin: Heading, text-align: center, text: Sides
+					TBLayout: id: sim_sides, axis: y, distribution-position: top, position: left, spacing: 0
+					# The cities taken and the sides that went out, the last
+					# first: a click goes to the city.
+					TBTextField: id: sim_events_heading, skin: Heading, text-align: center, text: Cities taken
+					TBLayout: id: sim_events, axis: y, distribution-position: top, position: left, spacing: 1
 # All about the unit under the pointer, in a box over its box: Simulation
 # fills it, places it and shows it while the pointer is on one. It takes no
 # input, so it never comes between the pointer and what is under it.

@@ -541,3 +541,65 @@ fn watching_and_clicking_change_nothing_of_the_game() {
     headless::play(&mut alone, 40, &mut |_, _| {}).unwrap();
     assert_eq!(sim.live().digest(), alone.digest(), "the same game, step for step");
 }
+
+/// A random map with eight sides, every side the computer's.
+fn eight_sides() -> Game {
+    use hexlords::mapgen::config::{Config, Size as MapSize};
+    let units = std::fs::read_to_string(assets().join("mapgen/units.txt")).unwrap();
+    let mut config = Config { seed: 3, size: Some(MapSize::Named("large")), ..Config::default() };
+    config.set("sides", "8").unwrap();
+    let made = hexlords::mapgen::generate(&config, &units, "mapgen/units.txt").unwrap();
+    let game =
+        Game::from_scenario(hexlords::state::Scenario { map: made.map().unwrap(), assets: None, warnings: Vec::new() });
+    let mut setup = Setup::solo(&game.map, None, "steady");
+    let players: Vec<String> = Setup::sides_of(&game.map).iter().map(|s| format!("{}=steady", side_name(*s))).collect();
+    setup.set_players(&players.join(",")).unwrap();
+    setup.seed = 7;
+    assert_eq!(setup.seats.len(), 8);
+    game.with_setup(setup)
+}
+
+/// The review, 2026-11-28: with eight sides at 150% (and a city clicked),
+/// the sides' lines and the cities taken went off the bottom of a 1024 x
+/// 768 window, where nothing could bring them back. Each can be scrolled
+/// to now, and then shows in the window, under the buttons.
+#[test]
+fn eight_sides_at_150_can_all_be_seen() {
+    let mut sim = Simulation::new(&assets(), Size::new(1024, 768), 144, eight_sides()).expect("it starts");
+    while sim.event_lines() == ["None yet"] && sim.playing() {
+        sim.next_round();
+    }
+    assert!(sim.playing(), "round {}: {:?}", sim.live().turn(), sim.stuck());
+    sim.toggle_pause();
+    let city = sim.screen.game.map.cities().iter().next().map(|c| c.pos).unwrap();
+    click(&mut sim, city);
+    assert!(!sim.city().is_empty());
+    let find = |sim: &Simulation, id: &str| {
+        let ui = &sim.screen.ui;
+        ui.find(ui.root(), TbId::new(id)).unwrap_or_else(|| panic!("no {id}"))
+    };
+    let buttons = sim.screen.area(find(&sim, "sim_buttons"));
+    let minimap = sim.screen.area(find(&sim, "mini_map"));
+    let viewport = sim.screen.ui.viewport();
+    let sides = find(&sim, "sim_sides");
+    let mut rows: Vec<_> = sim.screen.ui.children(sides).to_vec();
+    rows.push(find(&sim, "sim_events_heading"));
+    rows.push(find(&sim, &event_id(0)));
+    assert_eq!(rows.len(), 8 * 2 + 2);
+    // None is squeezed onto the next.
+    let areas: Vec<_> = rows.iter().map(|row| sim.screen.area(*row)).collect();
+    for (i, pair) in areas.windows(2).enumerate() {
+        assert!(pair[1].y >= pair[0].y + pair[0].h, "rows {i} and {}: {areas:?}", i + 1);
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        sim.screen.ui.scroll_into_view_recursive(row);
+        sim.screen.settle();
+        let r = sim.screen.area(row);
+        assert!(r.h > 0, "row {i}: {r:?}");
+        assert!(r.y >= buttons.y + buttons.h && r.y + r.h <= viewport.h, "row {i}: {r:?} in {viewport:?}");
+        // (The minimap, the slider and the buttons stay where they are: the
+        // list goes under them, not the whole sidebar.)
+        assert_eq!(sim.screen.area(find(&sim, "mini_map")), minimap, "row {i}");
+        assert_eq!(sim.screen.area(find(&sim, "sim_buttons")), buttons, "row {i}");
+    }
+}

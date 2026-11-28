@@ -958,6 +958,19 @@ fn a_map_with_sets_of_pictures_is_drawn_with_its_first() {
     assert!(e.message().starts_with("Opened "), "{}", e.message());
     assert_eq!(e.picture_set().map(|s| s.name.as_str()), Some("Signs"));
     assert_eq!(e.screen.pictures.as_ref().map(|s| s.name.as_str()), Some("Signs"), "what the window draws with");
+    // Saved somewhere else, it is drawn as it will be read from there: its
+    // assets did not go with it (the review, 2026-11-28: it was drawn with
+    // the old place's set, and offered its pictures, until opened again).
+    let elsewhere = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor-picture-sets-elsewhere");
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    set_file(&mut e, &elsewhere);
+    push(&mut e, "save");
+    assert!(e.message().starts_with("Saved "), "{}", e.message());
+    assert_eq!(e.picture_set(), None);
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    set_file(&mut e, &dir);
+    push(&mut e, "open");
+    assert_eq!(e.picture_set().map(|s| s.name.as_str()), Some("Signs"));
     // A new map has none.
     push(&mut e, "new");
     assert_eq!(e.picture_set(), None);

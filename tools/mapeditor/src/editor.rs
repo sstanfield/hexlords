@@ -827,8 +827,10 @@ impl Editor {
 
     /// The map is saved: nothing is changed, and its autosave directory goes.
     /// (Not the drafts: the game cannot read them, and they stay to be
-    /// mended. The status line says so.)
+    /// mended. The status line says so.) Saved somewhere else, it is drawn
+    /// with the pictures there (its assets do not go with it).
     fn saved(&mut self) {
+        self.find_pictures();
         if let Some(draft) = self.drafts.last() {
             let what = match draft.form {
                 'c' => "a city's",
