@@ -3,6 +3,7 @@
 //! C++: src/state/city.h, src/state/city.cpp (UnitProd, City, CityManager)
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use super::hex::Hex;
 use super::units::Side;
@@ -202,20 +203,67 @@ pub struct Cities {
     /// Where each city is, by hex, made when first asked (`at`). (The
     /// rules ask what city is on a hex for every hex a way is sought
     /// through: going down the list each time was much of a long game's
-    /// time on a map of many cities.)
+    /// time on a map of many cities; then a search of a sorted list was,
+    /// asked several times for each hex of each way: now a hex is looked
+    /// up at once.)
     index: RefCell<Index>,
 }
 
 /// Where the cities are (`Cities::index`).
 #[derive(Clone, Debug, Default)]
 struct Index {
-    /// Each hex with a city, and the first city on it, by hex; `None`: to
-    /// be made again.
-    by_hex: Option<Vec<(Hex, u32)>>,
+    /// The first city on each hex; `None`: to be made again. (Shared by
+    /// the copies of the map, which are many: a view for every order an
+    /// agent gives.)
+    by_hex: Option<Rc<ByHex>>,
     /// The cities lent out to be changed since it was made (`get_mut`),
     /// each with where it was: one that is somewhere else now (nothing
     /// moves a city, but nothing stops it) has it made again.
     lent: Vec<(u32, Hex)>,
+}
+
+/// Each hex's first city (`Cities::at`): row-major over the rows and
+/// columns as far as the farthest city, its place in the list and one, or
+/// 0 for none. Empty if that would be too big (cities far off any map
+/// there can be, made by hand): then the list is gone through.
+#[derive(Debug)]
+struct ByHex {
+    cols: usize,
+    first: Vec<u32>,
+}
+
+impl ByHex {
+    /// The most hexes it keeps: more than the biggest map has.
+    const MOST: usize = 1 << 20;
+
+    fn of(cities: &[City]) -> ByHex {
+        let rows = cities.iter().map(|c| usize::from(c.pos.row) + 1).max().unwrap_or(0);
+        let cols = cities.iter().map(|c| usize::from(c.pos.col) + 1).max().unwrap_or(0);
+        if rows.saturating_mul(cols) > ByHex::MOST {
+            return ByHex { cols: 0, first: Vec::new() };
+        }
+        let mut first = vec![0u32; rows * cols];
+        for (i, city) in cities.iter().enumerate() {
+            let cell = &mut first[usize::from(city.pos.row) * cols + usize::from(city.pos.col)];
+            if *cell == 0 {
+                *cell = i as u32 + 1;
+            }
+        }
+        ByHex { cols, first }
+    }
+
+    /// The place in the list of the first city on `pos`.
+    fn find(&self, cities: &[City], pos: Hex) -> Option<usize> {
+        if self.first.is_empty() && !cities.is_empty() {
+            return cities.iter().position(|c| c.pos == pos);
+        }
+        let col = usize::from(pos.col);
+        if col >= self.cols {
+            return None;
+        }
+        let i = *self.first.get(usize::from(pos.row) * self.cols + col)?;
+        i.checked_sub(1).map(|i| i as usize)
+    }
 }
 
 impl Cities {
@@ -295,23 +343,23 @@ impl Cities {
 
     /// The city on a hex, if there is one. C++: Map::getCity
     pub fn at(&self, pos: Hex) -> Option<&City> {
-        // (A few are quicker gone through.)
-        if self.cities.len() <= 16 {
-            return self.cities.iter().find(|c| c.pos == pos);
-        }
-        let mut index = self.index.borrow_mut();
-        let index = &mut *index;
-        if index.lent.drain(..).any(|(i, was)| self.cities.get(i as usize).is_none_or(|c| c.pos != was)) {
-            index.by_hex = None;
-        }
-        let by_hex = index.by_hex.get_or_insert_with(|| {
-            let mut by_hex: Vec<(Hex, u32)> = self.cities.iter().enumerate().map(|(i, c)| (c.pos, i as u32)).collect();
-            by_hex.sort_unstable();
-            by_hex.dedup_by_key(|(hex, _)| *hex);
-            by_hex
-        });
-        let i = by_hex.binary_search_by_key(&pos, |(hex, _)| *hex).ok()?;
-        self.cities.get(by_hex[i].1 as usize)
+        // (As it is most often: made, and nothing lent since.)
+        let found = match self.index.try_borrow() {
+            Ok(index) if index.lent.is_empty() => index.by_hex.as_ref().map(|by_hex| by_hex.find(&self.cities, pos)),
+            _ => None,
+        };
+        let found = match found {
+            Some(found) => found,
+            None => {
+                let mut index = self.index.borrow_mut();
+                let index = &mut *index;
+                if index.lent.drain(..).any(|(i, was)| self.cities.get(i as usize).is_none_or(|c| c.pos != was)) {
+                    index.by_hex = None;
+                }
+                index.by_hex.get_or_insert_with(|| Rc::new(ByHex::of(&self.cities))).find(&self.cities, pos)
+            }
+        };
+        self.cities.get(found?)
     }
 }
 
@@ -380,6 +428,24 @@ mod tests {
             assert_eq!(at(&cities, 6, 6), Some(c));
             assert!(at(&cities, 9, 1).is_none());
         }
+    }
+
+    /// Cities far off any map there can be (made by hand) are found too:
+    /// by going down the list, not by a picture of hexes that big.
+    #[test]
+    fn cities_far_off_are_found_too() {
+        let mut cities = Cities::new();
+        assert!(cities.at(Hex::new(0, 0)).is_none());
+        let a = cities.new_city("Alder", Hex::new(3, 4), 0);
+        let far = cities.new_city("Yonder", Hex::new(u16::MAX, u16::MAX), 0);
+        let b = cities.new_city("Birch", Hex::new(3, 4), 0);
+        assert_eq!(cities.at(Hex::new(u16::MAX, u16::MAX)).map(|c| c.id), Some(far));
+        assert_eq!(cities.at(Hex::new(3, 4)).map(|c| c.id), Some(a));
+        assert!(cities.at(Hex::new(4, 3)).is_none());
+        cities.get_mut(far).unwrap().pos = Hex::new(1, 1);
+        assert_eq!(cities.at(Hex::new(1, 1)).map(|c| c.id), Some(far));
+        cities.get_mut(a).unwrap().pos = Hex::new(2, 2);
+        assert_eq!(cities.at(Hex::new(3, 4)).map(|c| c.id), Some(b));
     }
 
     #[test]
