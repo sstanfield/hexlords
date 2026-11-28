@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use hexlords::game::{Game, describe_terrain};
 use hexlords::gui::{MapCommand, MapKey, RootCommand};
 use hexlords::help::{HelpSection, command_key};
+use hexlords::render::PictureSet;
 use hexlords::screen::{MapScreen, Scene};
 use hexlords::state::{Hex, Map, TileType, scenario};
 use turbo_ferret::edit::CaretPos;
@@ -278,7 +279,7 @@ impl Editor {
         if let Some(path) = editor.path.clone().filter(|p| p.is_dir()) {
             editor.load_records(&path);
         }
-        editor.pictures = pictures(&editor.assets, editor.path.as_deref());
+        editor.find_pictures();
         editor.show_map_in_fields();
         editor.apply_layout_sizes();
         editor.screen.settle();
@@ -914,7 +915,7 @@ impl Editor {
         } else {
             self.restore_autosave();
         }
-        self.pictures = pictures(&self.assets, Some(&path));
+        self.find_pictures();
         self.show_panel();
     }
 
@@ -943,6 +944,7 @@ impl Editor {
 
     fn replace_map(&mut self, map: Map, path: Option<PathBuf>) {
         self.screen.set_game(Game::new(map));
+        self.screen.pictures = None;
         (self.units, self.cities, self.has_records) = (Records::empty("unit"), Records::empty("city"), false);
         (self.city, self.unit, self.moving) = (None, None, None);
         self.drafts.clear();
@@ -1039,11 +1041,33 @@ impl Editor {
     }
 }
 
+impl Editor {
+    /// The set of the map's pictures its units are drawn with, if it has
+    /// sets (`assets/units` a file): its first, every unit drawn as ours.
+    /// And the pictures a unit's `image` may name.
+    fn find_pictures(&mut self) {
+        let map_assets = self.path.as_deref().map(|map| map.join(scenario::ASSETS_DIR));
+        self.screen.pictures = PictureSet::for_map(map_assets.as_deref(), None);
+        self.pictures = pictures(&self.assets, self.path.as_deref(), self.screen.pictures.as_ref());
+    }
+
+    /// The set of the map's pictures its units are drawn with, if it has
+    /// sets.
+    pub fn picture_set(&self) -> Option<&PictureSet> {
+        self.screen.pictures.as_ref()
+    }
+}
+
 /// The pictures a unit's `image` may name: the game's units' (`units/*.png`
-/// of the asset directory), and the map's own (its `assets/units`).
-fn pictures(assets: &Path, map: Option<&Path>) -> Vec<String> {
+/// of the asset directory), and the map's own (its `assets/units`, or the
+/// set of them it is drawn with, `set`).
+fn pictures(assets: &Path, map: Option<&Path>, set: Option<&PictureSet>) -> Vec<String> {
     let mut out = Vec::new();
-    let dirs = [Some(assets.join("units")), map.map(|m| m.join(scenario::ASSETS_DIR).join("units"))];
+    let dirs = [
+        Some(assets.join("units")),
+        map.map(|m| m.join(scenario::ASSETS_DIR).join("units")),
+        set.map(|set| set.units().to_path_buf()),
+    ];
     for dir in dirs.into_iter().flatten() {
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
