@@ -1043,7 +1043,14 @@ impl Game {
         let side = self.player();
         let last = self.undo.take();
         if order == Order::Undo {
-            return self.take_back(side, last);
+            // (Refused, it changes nothing: what can be taken back still
+            // can be.)
+            let kept = last.clone();
+            let done = self.take_back(side, last);
+            if done.is_err() {
+                self.undo = kept;
+            }
+            return done;
         }
         // In rounds, a side that has done gives way to the next, or the
         // round plays out: it keeps what happens itself, side by side.
@@ -4401,6 +4408,26 @@ mod tests {
     use crate::state::MAX_STACK;
 
     const START: Hex = Hex::new(50, 50);
+
+    /// An undo that is refused changes nothing: what could be taken back
+    /// still can be (it was lost, and the game was another for a refused
+    /// order, which a saved game does not keep).
+    #[test]
+    fn an_undo_refused_keeps_what_can_be_taken_back() {
+        let mut game = grassland();
+        let rider = game.map.units_at(START)[0];
+        game.apply(Order::Move { units: vec![rider], to: Hex::new(50, 52) }).unwrap();
+        assert!(game.can_undo());
+        // (Moved by hand, it is not where the order left it.)
+        game.map.move_unit(rider, Hex::new(50, 53)).unwrap();
+        let before = game.digest();
+        assert!(game.apply(Order::Undo).is_err());
+        assert_eq!(game.digest(), before);
+        assert!(game.can_undo());
+        game.map.move_unit(rider, Hex::new(50, 52)).unwrap();
+        game.apply(Order::Undo).unwrap();
+        assert_eq!(game.map.units().get(rider).map(|u| u.pos()), Some(START));
+    }
 
     /// What the sides see is not noted again while the map stands as it
     /// did when it was (`Game::noted`): only when noting it again would
