@@ -42,7 +42,7 @@ use crate::patrol_window::{self, PatrolClick, PatrolWindow};
 use crate::platform::WEB;
 use crate::production_window::{self, ProductionClick, ProductionWindow};
 use crate::rally_window::{self, RallyClick, RallyWindow};
-use crate::render::{BATTLE_BORDER, BATTLE_FLASH, OWN_WAY_BORDER, SELECTED_BORDER, city_icon, coin_icon};
+use crate::render::{BATTLE_BORDER, BATTLE_FLASH, OWN_WAY_BORDER, PictureSet, SELECTED_BORDER, city_icon, coin_icon};
 use crate::replay::{Replay, Step, Timeline};
 use crate::screen::{FULLSCREEN_ID, HELP_KEYS_ID, MapScreen, QUIT_ID, Scene, ZOOM_IN_ID, ZOOM_OUT_ID};
 use crate::setup::Controller;
@@ -2258,7 +2258,37 @@ impl Session {
     /// The icon of a unit (`stack_bar::Icons`), drawn the first time it is
     /// asked for.
     fn icon(&mut self, key: &IconKey) -> ImageHandle {
+        self.icons.set_viewer(self.ours());
         self.icons.get(&mut self.screen.ui, key)
+    }
+
+    /// The side whose units are drawn as ours, with the pictures of ours
+    /// of the set chosen (`Icons`): the person at the screen; none when
+    /// nobody plays here (every unit as ours).
+    fn ours(&self) -> Option<Side> {
+        Some(self.seer()).filter(|side| *side != Side::Grey)
+    }
+
+    /// Draw the units with the set of the map's pictures `set` (none: as
+    /// its assets have them), on the map and in the panels and windows:
+    /// what shows is drawn again.
+    pub fn use_pictures(&mut self, set: Option<PictureSet>) {
+        self.icons.use_set(set.as_ref());
+        self.screen.pictures = set;
+        self.stack_bar.forget();
+        (self.orders_key, self.orders_icons) = (None, Vec::new());
+        self.refresh();
+    }
+
+    /// The set of the map's pictures the units are drawn with, if one is.
+    pub fn pictures(&self) -> Option<&PictureSet> {
+        self.screen.pictures.as_ref()
+    }
+
+    /// The image the `i`th box of the stack shows (0: the leader's): its
+    /// name says which picture it is (`stack_bar::Icons::get`).
+    pub fn slot_image(&self, i: usize) -> ImageHandle {
+        self.stack_bar.image(&self.screen.ui, i)
     }
 
     /// Bring the panels up to date with the game.
@@ -2403,6 +2433,7 @@ impl Session {
         self.status.set(&mut self.screen, &status);
         self.hex_title.set(&mut self.screen, &title);
         self.unit_line.set(&mut self.screen, &line);
+        self.icons.set_viewer(self.ours());
         self.stack_bar.show(&mut self.screen.ui, &mut self.icons, &units, &leader_word);
         self.stack_bar.show_tip(&mut self.screen.ui, &tip, tip_at);
         // The city, in lines (the owner's word, 2026-11-24: the sidebar

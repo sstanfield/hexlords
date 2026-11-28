@@ -13,6 +13,12 @@
 //!   assets/        pictures to use instead of the game's (optional)
 //! ```
 //!
+//! In the assets, `units` may be a file instead of a directory: the sets of
+//! pictures the units may be drawn with ([`parse_unit_sets`]), one chosen
+//! on the new game screen. It is read here, with the map's other files,
+//! because it is one of them and its mistakes are said as theirs are; what
+//! the pictures are made of is the renderer's (`render::textures`).
+//!
 //! `units.txt` and `cities.txt` are lists of records. A record starts with a
 //! line `unit <id>` or `city <row> <column>`; the lines after it, up to the
 //! next record, are `key value`. Empty lines and lines that start with `#`
@@ -36,6 +42,9 @@ pub const UNITS_FILE: &str = "units.txt";
 pub const CITIES_FILE: &str = "cities.txt";
 /// The directory, in a map directory, of pictures that replace the game's.
 pub const ASSETS_DIR: &str = "assets";
+/// In a map's assets: the units' pictures, a directory (`units/<name>.png`)
+/// or a file of sets of them ([`parse_unit_sets`]).
+pub const UNIT_PICTURES: &str = "units";
 
 /// A map, read.
 #[derive(Clone, Debug)]
@@ -78,6 +87,8 @@ fn error<T>(file: &str, line: usize, message: impl Into<String>) -> Result<T, Sc
 struct Record<'a> {
     line: usize,
     head: Vec<&'a str>,
+    /// The first line after the keyword, as it is (trimmed).
+    rest: &'a str,
     fields: Vec<(usize, &'a str, &'a str)>,
 }
 
@@ -91,7 +102,12 @@ fn records<'a>(file: &str, text: &'a str, keyword: &str) -> Result<Vec<Record<'a
         }
         let (key, value) = line.split_once(char::is_whitespace).map_or((line, ""), |(k, v)| (k, v.trim()));
         if key == keyword {
-            out.push(Record { line: number, head: value.split_whitespace().collect(), fields: Vec::new() });
+            out.push(Record {
+                line: number,
+                head: value.split_whitespace().collect(),
+                rest: value,
+                fields: Vec::new(),
+            });
         } else if let Some(record) = out.last_mut() {
             if value.is_empty() {
                 return error(file, number, format!("\"{key}\" needs a value"));
@@ -606,6 +622,75 @@ pub fn load_with_source(path: &Path) -> Result<(Scenario, MapSource), ScenarioEr
     Ok((Scenario { map, assets, warnings }, MapSource { name, terrain, units, cities }))
 }
 
+/// A set of pictures for the units, a record of a map's `assets/units`
+/// file: its name, the directory of the pictures of the viewer's own units,
+/// and that of the others', if they have their own. The directories are
+/// inside the map's assets, `/` between their parts, with no `/` at the end.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnitSet {
+    /// The line its record starts on.
+    pub line: usize,
+    pub name: String,
+    pub units: String,
+    pub opunits: Option<String>,
+}
+
+/// Read a map's `assets/units` file (`docs/map-format.md`): its sets of
+/// pictures, in the file's order, at least one. A record starts with `set
+/// <name>` (the rest of the line, spaces and all); then `units <dir>`, which
+/// it must have, and `opunits <dir>`, which it may.
+pub fn parse_unit_sets(text: &str) -> Result<Vec<UnitSet>, ScenarioError> {
+    let file = &format!("{ASSETS_DIR}/{UNIT_PICTURES}");
+    let mut sets: Vec<UnitSet> = Vec::new();
+    for record in records(file, text, "set")? {
+        let name = record.rest.to_string();
+        if name.is_empty() {
+            return error(file, record.line, "expected \"set <name>\"");
+        }
+        if let Some(other) = sets.iter().find(|s| s.name == name) {
+            return error(file, record.line, format!("there are two sets called \"{name}\" (line {})", other.line));
+        }
+        let (mut units, mut opunits) = (None, None);
+        for (line, key, value) in record.fields {
+            let slot = match key {
+                "units" => &mut units,
+                "opunits" => &mut opunits,
+                _ => return error(file, line, format!("\"{key}\" is not one of units, opunits")),
+            };
+            if slot.is_some() {
+                return error(file, line, format!("\"{key}\" is given twice for {name}"));
+            }
+            let dir = value.trim_end_matches('/');
+            let bad = value.starts_with('/')
+                || value.contains('\\')
+                || dir.split('/').any(|part| part.is_empty() || part == "." || part == "..");
+            if bad {
+                return error(file, line, format!("a set's {key} is a directory inside the assets, not \"{value}\""));
+            }
+            *slot = Some(dir.to_string());
+        }
+        let Some(units) = units else { return error(file, record.line, format!("{name} has no \"units\"")) };
+        sets.push(UnitSet { line: record.line, name, units, opunits });
+    }
+    if sets.is_empty() {
+        return error(file, 0, "no sets: expected \"set <name>\"");
+    }
+    Ok(sets)
+}
+
+/// The sets of pictures in a map's asset directory: `None` if its `units`
+/// is not a file (a directory of pictures, or nothing). A mistake names the
+/// file by its whole path.
+pub fn unit_sets(assets: &Path) -> Result<Option<Vec<UnitSet>>, ScenarioError> {
+    let path = assets.join(UNIT_PICTURES);
+    if !files::is_file(&path) {
+        return Ok(None);
+    }
+    let whole = |e: ScenarioError| ScenarioError { file: path.display().to_string(), ..e };
+    let text = files::read_to_string(&path).or_else(|e| error(&path.display().to_string(), 0, e.to_string()))?;
+    parse_unit_sets(&text).map(Some).map_err(whole)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -918,6 +1003,80 @@ city 12 14
             "{e}"
         );
         assert!(load(&dir.join("nothing.map")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const SETS: &str = "\
+# The pictures the units may be drawn with.
+set Pictures
+  units    pictures/
+
+set NATO Icons
+  units    nato_icons/units/
+  opunits  nato_icons/op-units
+";
+
+    #[test]
+    fn the_sets_of_pictures_are_read() {
+        let sets = parse_unit_sets(SETS).unwrap();
+        let set = |line, name: &str, units: &str, opunits: Option<&str>| UnitSet {
+            line,
+            name: name.to_string(),
+            units: units.to_string(),
+            opunits: opunits.map(str::to_string),
+        };
+        assert_eq!(
+            sets,
+            [
+                set(2, "Pictures", "pictures", None),
+                set(5, "NATO Icons", "nato_icons/units", Some("nato_icons/op-units"))
+            ]
+        );
+    }
+
+    #[test]
+    fn what_is_wrong_with_the_sets_is_said_with_its_line() {
+        let message = |text: &str| parse_unit_sets(text).map_or_else(|e| e.to_string(), |_| "it was read".to_string());
+        for (text, why) in [
+            ("", "assets/units: no sets: expected \"set <name>\""),
+            ("# nothing\n\n", "assets/units: no sets: expected \"set <name>\""),
+            ("units pictures/\n", "assets/units line 1: expected \"set ...\", found \"units\""),
+            ("set\nunits a\n", "assets/units line 1: expected \"set <name>\""),
+            ("set A\n", "assets/units line 1: A has no \"units\""),
+            ("set A\nopunits b\n", "assets/units line 1: A has no \"units\""),
+            ("set A\nunits a\nset A\nunits b\n", "assets/units line 3: there are two sets called \"A\" (line 1)"),
+            ("set A\nunits a\nunits b\n", "assets/units line 3: \"units\" is given twice for A"),
+            ("set A\nunits a\npictures b\n", "assets/units line 3: \"pictures\" is not one of units, opunits"),
+            ("set A\nunits\n", "assets/units line 2: \"units\" needs a value"),
+            (
+                "set A\nunits ../b\n",
+                "assets/units line 2: a set's units is a directory inside the assets, not \"../b\"",
+            ),
+            ("set A\nunits /b\n", "assets/units line 2: a set's units is a directory inside the assets, not \"/b\""),
+            (
+                "set A\nunits a\nopunits a//b\n",
+                "assets/units line 3: a set's opunits is a directory inside the assets, not \"a//b\"",
+            ),
+        ] {
+            assert_eq!(message(text), why, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_maps_units_are_a_directory_or_a_file_of_sets() {
+        let dir = std::env::temp_dir().join(format!("hexlords-unit-sets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("plain/units")).unwrap();
+        assert_eq!(unit_sets(&dir.join("plain")), Ok(None), "a directory of pictures");
+        assert_eq!(unit_sets(&dir.join("none")), Ok(None), "no pictures");
+        std::fs::create_dir_all(dir.join("sets")).unwrap();
+        std::fs::write(dir.join("sets").join(UNIT_PICTURES), SETS).unwrap();
+        let sets = unit_sets(&dir.join("sets")).unwrap().unwrap();
+        assert_eq!(sets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Pictures", "NATO Icons"]);
+        std::fs::write(dir.join("sets").join(UNIT_PICTURES), "set A\n").unwrap();
+        let e = unit_sets(&dir.join("sets")).unwrap_err();
+        assert_eq!(e.file, dir.join("sets").join(UNIT_PICTURES).display().to_string());
+        assert!(e.to_string().ends_with("units line 1: A has no \"units\""), "{e}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

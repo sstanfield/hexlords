@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use turbo_ferret::image::{Limits, png};
 use turbo_ferret::{Image, ResourceLoader};
 
+use crate::state::scenario::{self, UnitSet};
+
 /// Read and decode a PNG file (a path relative to the asset directory) to
 /// straight-alpha RGBA, top row first.
 pub fn load_image(loader: &mut dyn ResourceLoader, path: &str) -> Result<Image, String> {
@@ -18,31 +20,130 @@ pub fn load_image(loader: &mut dyn ResourceLoader, path: &str) -> Result<Image, 
     png::decode(&bytes, &Limits::DEFAULT).map_err(|e| format!("{path}: {e}"))
 }
 
+/// A set of pictures for the units, of a map's `assets/units` file
+/// (`scenario::UnitSet`), its directories found: the viewer's own units are
+/// drawn from `units`, the others' from `opunits` (or `units` too, if it has
+/// none). Which set is the person's choice (the new game screen), and none
+/// of the game's: no rule sees it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PictureSet {
+    pub name: String,
+    units: PathBuf,
+    opunits: Option<PathBuf>,
+}
+
+/// A path inside a directory, `/` between its parts.
+fn inside(dir: &Path, path: &str) -> PathBuf {
+    path.split('/').fold(dir.to_path_buf(), |file, part| file.join(part))
+}
+
+impl PictureSet {
+    /// The set `set` of the map whose asset directory is `map_assets`.
+    pub fn new(map_assets: &Path, set: &UnitSet) -> PictureSet {
+        let opunits = set.opunits.as_deref().map(|dir| inside(map_assets, dir));
+        PictureSet { name: set.name.clone(), units: inside(map_assets, &set.units), opunits }
+    }
+
+    /// The directory of the viewer's own units' pictures, and of the others'.
+    pub fn units(&self) -> &Path {
+        &self.units
+    }
+
+    pub fn opunits(&self) -> &Path {
+        self.opunits.as_deref().unwrap_or(&self.units)
+    }
+
+    /// The sets of a map's pictures (none: its `units` is a directory, or
+    /// not there, or it has no assets), or what is wrong with the file.
+    pub fn all_of(map_assets: Option<&Path>) -> Result<Vec<PictureSet>, String> {
+        let Some(dir) = map_assets else { return Ok(Vec::new()) };
+        let sets = scenario::unit_sets(dir).map_err(|e| e.to_string())?;
+        Ok(sets.unwrap_or_default().iter().map(|set| PictureSet::new(dir, set)).collect())
+    }
+
+    /// Of `sets`, the one called `wanted`, else the first.
+    pub fn choose(sets: &[PictureSet], wanted: Option<&str>) -> Option<PictureSet> {
+        sets.iter().find(|s| Some(s.name.as_str()) == wanted).or(sets.first()).cloned()
+    }
+
+    /// The set a map's units are drawn with: the one called `wanted` if
+    /// the map has it, else its first (none if it has no sets). A file of
+    /// sets that cannot be read is said, and the units are drawn as if it
+    /// were not there: the pictures are no reason not to play.
+    pub fn for_map(map_assets: Option<&Path>, wanted: Option<&str>) -> Option<PictureSet> {
+        match PictureSet::all_of(map_assets) {
+            Ok(sets) => PictureSet::choose(&sets, wanted),
+            Err(e) => {
+                crate::platform::complain(&format!("the units' pictures: {e}"));
+                None
+            }
+        }
+    }
+}
+
 /// Where the map's pictures are looked for: a map's own asset directory first,
 /// if it brought one, then the game's. So a map replaces a picture by having a
-/// file of the same path (`docs/map-format.md`).
+/// file of the same path (`docs/map-format.md`). With a set of the map's
+/// pictures chosen ([`PictureSet`]), a unit's picture (a path in `units/`)
+/// is looked for in the set's directory first.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AssetDirs {
     dirs: Vec<PathBuf>,
+    set: Option<PictureSet>,
 }
+
+/// The directory a unit's `image` is in, which a set of pictures stands for.
+const UNITS_PREFIX: &str = "units/";
 
 impl AssetDirs {
     pub fn new(game: &Path, map: Option<&Path>) -> AssetDirs {
-        AssetDirs { dirs: map.into_iter().chain([game]).map(Path::to_path_buf).collect() }
+        AssetDirs { dirs: map.into_iter().chain([game]).map(Path::to_path_buf).collect(), set: None }
+    }
+
+    /// The same, the units drawn with `set` (none: as the directories have
+    /// them).
+    pub fn with_set(self, set: Option<&PictureSet>) -> AssetDirs {
+        AssetDirs { set: set.cloned(), ..self }
+    }
+
+    /// The set of pictures the units are drawn with, if one is chosen.
+    pub fn set(&self) -> Option<&PictureSet> {
+        self.set.as_ref()
     }
 
     /// The file a path (relative to an asset directory, `/` between its
-    /// parts) names: in the first directory that has it.
+    /// parts) names: in the first directory that has it. A unit's picture
+    /// is the viewer's own (`find_as`).
     pub fn find(&self, path: &str) -> Option<PathBuf> {
-        self.dirs
-            .iter()
-            .map(|dir| path.split('/').fold(dir.clone(), |file, part| file.join(part)))
-            .find(|f| crate::files::is_file(f))
+        self.find_as(path, false)
     }
 
-    /// Read and decode a PNG file to straight-alpha RGBA, top row first.
+    /// The file of a picture, for a unit of the viewer's (`enemy` false) or
+    /// of another side's. With a set chosen, a unit's picture
+    /// (`units/<name>`) is the set's: `<opunits>/<name>` for another side's
+    /// (or, if that is not there, `<units>/<name>`), `<units>/<name>` for
+    /// the viewer's; one the set does not have is looked for as without a
+    /// set.
+    pub fn find_as(&self, path: &str, enemy: bool) -> Option<PathBuf> {
+        if let (Some(set), Some(name)) = (&self.set, path.strip_prefix(UNITS_PREFIX)) {
+            let dirs = if enemy { vec![set.opunits(), set.units()] } else { vec![set.units()] };
+            if let Some(file) = dirs.into_iter().map(|dir| inside(dir, name)).find(|f| crate::files::is_file(f)) {
+                return Some(file);
+            }
+        }
+        self.dirs.iter().map(|dir| inside(dir, path)).find(|f| crate::files::is_file(f))
+    }
+
+    /// Read and decode a PNG file to straight-alpha RGBA, top row first (a
+    /// unit's picture: the viewer's own).
     pub fn image(&self, path: &str) -> Result<Image, String> {
-        let file = self.find(path).ok_or_else(|| {
+        self.image_as(path, false).map(|(image, _)| image)
+    }
+
+    /// Read and decode a picture for a unit of the viewer's or of another
+    /// side's (`find_as`), and say which file it is.
+    pub fn image_as(&self, path: &str, enemy: bool) -> Result<(Image, PathBuf), String> {
+        let file = self.find_as(path, enemy).ok_or_else(|| {
             let dirs: Vec<String> = self.dirs.iter().map(|d| d.display().to_string()).collect();
             format!("{path}: no such file (assets: {})", dirs.join(", "))
         })?;
@@ -51,7 +152,7 @@ impl AssetDirs {
         if image.size.w <= 0 || image.size.h <= 0 {
             return Err(format!("{}: an empty image", file.display()));
         }
-        Ok(image)
+        Ok((image, file))
     }
 
     /// Load a PNG file as a texture.
@@ -197,6 +298,71 @@ mod tests {
         assert!(e.starts_with("units/none.png: no such file"), "{e}");
         let e = plain.image("layouts/main.tb.txt").unwrap_err();
         assert!(e.contains("main.tb.txt"), "{e}");
+        std::fs::remove_dir_all(&own).unwrap();
+    }
+
+    #[test]
+    fn a_set_of_pictures_draws_the_viewers_units_and_the_others_apart() {
+        let game = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let own = std::env::temp_dir().join(format!("hexlords-picture-sets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&own);
+        for dir in ["signs", "nato/ours", "nato/theirs"] {
+            std::fs::create_dir_all(own.join(dir)).unwrap();
+        }
+        let copy = |from: &str, to: &str| std::fs::copy(game.join(from), own.join(to)).unwrap();
+        copy("units/militia.png", "signs/militia.png");
+        copy("units/militia.png", "nato/ours/militia.png");
+        copy("units/militia.png", "nato/theirs/militia.png");
+        // (The cavalry only friendly, in the NATO set.)
+        copy("units/cavalry.png", "nato/ours/cavalry.png");
+        std::fs::write(
+            own.join("units"),
+            "set Signs\n  units signs/\nset NATO\n  units nato/ours/\n  opunits nato/theirs/\n",
+        )
+        .unwrap();
+
+        let sets = PictureSet::all_of(Some(&own)).unwrap();
+        assert_eq!(sets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Signs", "NATO"]);
+        assert_eq!(PictureSet::choose(&sets, Some("NATO")), Some(sets[1].clone()));
+        assert_eq!(PictureSet::choose(&sets, Some("Gone")), Some(sets[0].clone()), "not there: the first");
+        assert_eq!(PictureSet::choose(&sets, None), Some(sets[0].clone()));
+        assert_eq!(PictureSet::choose(&[], Some("NATO")), None);
+        assert_eq!(PictureSet::for_map(Some(&own), Some("NATO")).map(|s| s.name), Some("NATO".to_string()));
+
+        let plain = AssetDirs::new(&game, Some(&own));
+        let signs = plain.clone().with_set(Some(&sets[0]));
+        let nato = plain.clone().with_set(Some(&sets[1]));
+        assert_ne!(signs, nato, "a renderer takes its pictures again when the set changes");
+        assert_eq!(nato.set().map(|s| s.name.as_str()), Some("NATO"));
+        // Ours and theirs.
+        assert_eq!(nato.find_as("units/militia.png", false), Some(own.join("nato/ours/militia.png")));
+        assert_eq!(nato.find_as("units/militia.png", true), Some(own.join("nato/theirs/militia.png")));
+        assert_eq!(nato.find("units/militia.png"), Some(own.join("nato/ours/militia.png")), "find: ours");
+        let (_, file) = nato.image_as("units/militia.png", true).unwrap();
+        assert_eq!(file, own.join("nato/theirs/militia.png"));
+        // Theirs not in the set: ours; neither: the game's.
+        assert_eq!(nato.find_as("units/cavalry.png", true), Some(own.join("nato/ours/cavalry.png")));
+        assert_eq!(nato.find_as("units/archers.png", true), Some(game.join("units/archers.png")));
+        // A set without opunits draws the others as ours.
+        assert_eq!(signs.find_as("units/militia.png", true), Some(own.join("signs/militia.png")));
+        // Only a unit's picture is the set's.
+        assert_eq!(nato.find("tiles/grass_tile.png"), Some(game.join("tiles/grass_tile.png")));
+        // No set: as ever (the map's units are a file, so the game's).
+        assert_eq!(plain.find_as("units/militia.png", true), Some(game.join("units/militia.png")));
+        assert_eq!(plain.set(), None);
+
+        // A map whose units are a directory, or that has no assets, has no sets.
+        std::fs::remove_file(own.join("units")).unwrap();
+        std::fs::create_dir_all(own.join("units")).unwrap();
+        assert_eq!(PictureSet::all_of(Some(&own)), Ok(Vec::new()));
+        assert_eq!(PictureSet::all_of(None), Ok(Vec::new()));
+        assert_eq!(PictureSet::for_map(Some(&own), Some("NATO")), None);
+        std::fs::remove_dir_all(&own).unwrap();
+        // A file that cannot be read is an error, and no set.
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("units"), "set NATO\n").unwrap();
+        assert!(PictureSet::all_of(Some(&own)).unwrap_err().contains("NATO has no \"units\""));
+        assert_eq!(PictureSet::for_map(Some(&own), None), None);
         std::fs::remove_dir_all(&own).unwrap();
     }
 }

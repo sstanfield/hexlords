@@ -30,7 +30,7 @@ use crate::gui::build;
 use crate::gui::{self, MapCommand, MapKey, MapWidget, MiniMapCommand, MiniMapWidget, RootCommand, RootWindow};
 use crate::help::{self, HelpSection};
 use crate::minimap_view::MiniMapView;
-use crate::render::RANGE_OVERLAY;
+use crate::render::{PictureSet, RANGE_OVERLAY};
 use crate::state::{Direction, Hex};
 use crate::view::MapView;
 
@@ -97,6 +97,10 @@ pub struct MapScreen {
     pub view: MapView,
     /// What the minimap shows.
     pub mini_view: MiniMapView,
+    /// The set of the map's pictures its units are drawn with, if it has
+    /// sets (`assets/units` a file) and one was chosen: the person's choice,
+    /// not the game's (the map keeps it whatever game it shows).
+    pub pictures: Option<PictureSet>,
     root_window: WidgetId,
     map: WidgetId,
     minimap: WidgetId,
@@ -216,6 +220,7 @@ impl MapScreen {
             help: None,
             clear_top: 0,
             help_title: String::new(),
+            pictures: None,
         })
     }
 

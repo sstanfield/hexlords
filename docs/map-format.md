@@ -215,6 +215,47 @@ a side's city (`assets/tiles/city_red_tile.png`), a road
 (`assets/roads/road_09.png`). `docs/tiles.md` says what each picture
 has to look like.
 
+### Sets of pictures for the units: `assets/units` a file
+
+A map may draw its units in more than one way: as pictures, say, or as
+military symbols, with signs of their own for the other sides' units. Then
+`assets/units` is a file instead of a directory, a list of records as
+`cities.txt` is: a set starts with `set <name>` (the name is the rest of the
+line, and may have spaces); under it, `units <dir>`, the directory of the
+pictures of the player's own units, which a set must have, and `opunits
+<dir>`, those of the other sides' units, which it may (without it, theirs are
+drawn as one's own). The directories are inside the map's `assets/`.
+
+```
+# The ways this map's units may be drawn.
+set Pictures
+  units    pictures/
+
+set NATO Icons
+  units    nato_icons/units/
+  opunits  nato_icons/op-units/
+```
+
+A unit's `image` stays as it was, `units/light_infantry.png`: with a set
+chosen, it is the set's `nato_icons/units/light_infantry.png` for the
+player's own units and `nato_icons/op-units/light_infantry.png` for the
+others' (or the set's own one, if it has no picture for theirs). A picture
+the set does not have is looked for as if there were no set: in the game's
+assets. Only `image`s in `units/` are the sets'.
+
+When a map has two sets or more, the new game screen asks which to draw the
+units with (the first at first; then the one chosen last, if the map has a
+set of that name). The choice is the player's, not the game's: it changes
+nothing in the play, and a saved game is played on with the set chosen
+last. In the game, the player at the screen's units are drawn with the
+set's own pictures and the other sides' with its `opunits` (on the map the
+others' stacks are banners, so that is their units in the stack's boxes,
+the battles and the windows); a game that nobody at the screen plays draws
+every unit as its own. The editor draws them with the first set. A file
+that cannot be read draws the units as if it were not there; `--check`
+says what is wrong with it, with its line, and that a set's directory is
+not there, and warns of each unit a set has no picture of.
+
 ## How the grid lies on the screen
 
 The hexes are flat-topped (a flat edge at the top and the bottom, a point to
@@ -273,7 +314,7 @@ prints the size, how many hexes of each terrain and how many roads, bridges
 and passes there are, every kind of unit and every city, and a warning for
 every short or missing row, for lines after the last row, and, in a map
 directory, for every city tile without a record, every city that builds a
-ship away from the water and every unit's picture that is nowhere. A mistake is an error with its file and line. To look
+ship away from the water, every unit's picture that is nowhere and every picture a set of them lacks. A mistake is an error with its file and line. To look
 at the map and touch it up:
 
 ```sh

@@ -39,7 +39,7 @@ use crate::help::{HelpSection, command_key, fullscreen_keys};
 use crate::info;
 use crate::orders::Event;
 use crate::platform::{Clock, WEB};
-use crate::render::{SELECTED_BORDER, side_disc};
+use crate::render::{PictureSet, SELECTED_BORDER, side_disc};
 use crate::replay::Timeline;
 use crate::save::{self, Loaded};
 use crate::screen::{FULLSCREEN_ID, HELP_KEYS_ID, MapScreen, QUIT_ID, Scene, ZOOM_IN_ID, ZOOM_OUT_ID};
@@ -271,6 +271,21 @@ impl Simulation {
         let mut timeline = Timeline::begin(&game);
         timeline.mark(&game);
         Simulation::with_timeline(assets, viewport, dpi, game, timeline)
+    }
+
+    /// Draw the units with the set of the map's pictures `set` (none: as
+    /// its assets have them). Nobody watching is a side, so every unit is
+    /// drawn with the set's pictures of ours.
+    pub fn use_pictures(&mut self, set: Option<PictureSet>) {
+        self.icons.use_set(set.as_ref());
+        self.screen.pictures = set;
+        self.stack_bar.forget();
+        self.refresh_picked();
+    }
+
+    /// The set of the map's pictures the units are drawn with, if one is.
+    pub fn pictures(&self) -> Option<&PictureSet> {
+        self.screen.pictures.as_ref()
     }
 
     /// Watch a saved game (`save::load_marked`, with its timeline marked at
