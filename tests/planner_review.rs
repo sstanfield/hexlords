@@ -1581,3 +1581,69 @@ fn under_fog_a_stack_goes_straight_for_a_city_of_nobody_s_it_would_likely_take()
         assert_eq!(goes == Some(farfield), straight, "seen {seen}: {goes:?}");
     }
 }
+
+#[test]
+fn a_picket_comes_back_once_the_army_is_too_few_for_it() {
+    // One picket for ten soldiers at the most: with fifteen, one goes out;
+    // the six in the field lost, nine are left, and the picket is called
+    // off (late in a game, three of an army of seven were on patrol, and
+    // no side could finish another).
+    let mut game = facing(Mode::Turns, hexlords::setup::Fog::On, "");
+    camp(&mut game, 6);
+    let camped: Vec<UnitId> = game.map.units_at(Hex::new(25, 3)).to_vec();
+    let mut planner = Planner::new(Style { opening: 0, ..STEADY });
+    agents::play_turn(&mut game, &mut planner);
+    assert_eq!(beats(&game).len(), 1);
+    for id in camped {
+        game.map.kill_unit(id);
+    }
+    agents::play_turn(&mut game, agents::by_name("passive").unwrap().as_mut());
+    agents::play_turn(&mut game, &mut planner);
+    assert!(beats(&game).is_empty(), "{:?}", beats(&game));
+}
+
+/// Red's orders in `game`, carried out, until one `stop` picks (that one is
+/// not carried out), at most `n`.
+fn orders_until(
+    game: &mut Game,
+    planner: &mut Planner,
+    n: usize,
+    stop: &dyn Fn(&hexlords::orders::Order) -> bool,
+) -> Option<hexlords::orders::Order> {
+    use agents::Agent;
+    for _ in 0..n {
+        let order = planner.next_order(&game.view_for(Side::Red), Side::Red);
+        if stop(&order) {
+            return Some(order);
+        }
+        if order == hexlords::orders::Order::EndTurn {
+            return None;
+        }
+        if let Err(why) = game.apply(order.clone()) {
+            planner.refused(&order, &why);
+        }
+    }
+    None
+}
+
+#[test]
+fn a_standing_reserve_does_not_strike_again_where_the_game_refused_it() {
+    // Three militia on Redhold's reserve post, a blue one in sight within
+    // a march: they strike it. The game refuses the move (something unseen
+    // in the way, likely): they leave that hex be for a while, as every
+    // other strike does, not ask again and again.
+    use hexlords::orders::Order;
+    let mut game = facing(Mode::Turns, hexlords::setup::Fog::On, "");
+    let (redhold, bluegate) = (Hex::new(5, 5), Hex::new(5, 19));
+    let post = game.map.neighbours(redhold).min_by_key(|h| (h.distance(bluegate), h.row, h.col)).unwrap();
+    place(&mut game, Side::Red, "militia", post, 4);
+    camp(&mut game, 8);
+    let prey = Hex::new(4, 8);
+    place(&mut game, Side::Blue, "militia", prey, 1);
+    let mut planner = Planner::new(Style { opening: 0, ..STEADY });
+    let strike = |o: &Order| matches!(o, Order::Move { to, .. } if *to == prey);
+    let order = orders_until(&mut game, &mut planner, 20, &strike).expect("the reserve strikes");
+    agents::Agent::refused(&mut planner, &order, "something is in the way");
+    let again = agents::Agent::next_order(&mut planner, &game.view_for(Side::Red), Side::Red);
+    assert!(!strike(&again), "{again:?}");
+}

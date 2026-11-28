@@ -2023,14 +2023,25 @@ impl Planner {
         let fronts = if on { self.fronts(game, side, sight) } else { Vec::new() };
         let map = &game.map;
         let (_, march) = soldiering(game);
-        // (Those whose city faces nobody now: free, and off patrol once
-        // given another order.)
-        let released: Vec<UnitId> = self
-            .pickets
+        let soldier = |u: &Unit| map.travel(u.id()) == Travel::Land && !map.is_commander(u.id());
+        // (One for each `PICKET_SOLDIERS` of its soldiers, at the most: late
+        // in a game, three of an army of seven went on patrol, and no side
+        // could finish another. Counted of those that keep no city, blue,
+        // all in its garrisons, had none, and lost more.)
+        let soldiers = map.units().of_side(side).filter(|u| map.contains(u.pos()) && soldier(u)).count();
+        let most = self.style.pickets.min(soldiers / PICKET_SOLDIERS);
+        // (Those whose city faces nobody now, and those past `most`, the
+        // cities first in `fronts` keeping theirs: free, and off patrol
+        // once given another order. Counted only as they were sent, the
+        // pickets of an army that had since dwindled stayed out.)
+        let kept: Vec<Hex> = fronts
             .iter()
-            .filter(|(_, (city, _))| !fronts.iter().any(|(c, _)| c == city))
-            .map(|(id, _)| *id)
+            .map(|(c, _)| *c)
+            .filter(|c| self.pickets.iter().any(|(_, (city, _))| city == c))
+            .take(most)
             .collect();
+        let released: Vec<UnitId> =
+            self.pickets.iter().filter(|(_, (city, _))| !kept.contains(city)).map(|(id, _)| *id).collect();
         if !released.is_empty() {
             self.pickets.retain(|(id, _)| !released.contains(id));
             self.done.retain(|id| !released.contains(id));
@@ -2039,13 +2050,6 @@ impl Planner {
             self.covered = (game.turn(), Vec::new());
         }
         let land = self.across(game, side, sight);
-        let soldier = |u: &Unit| map.travel(u.id()) == Travel::Land && !map.is_commander(u.id());
-        // (One for each `PICKET_SOLDIERS` of its soldiers, at the most: late
-        // in a game, three of an army of seven went on patrol, and no side
-        // could finish another. Counted of those that keep no city, blue,
-        // all in its garrisons, had none, and lost more.)
-        let soldiers = map.units().of_side(side).filter(|u| map.contains(u.pos()) && soldier(u)).count();
-        let most = self.style.pickets.min(soldiers / PICKET_SOLDIERS);
         let mut count = 0;
         for (city, foe) in fronts {
             if count >= most {
@@ -2234,6 +2238,9 @@ impl Planner {
                 .filter(|u| u.side() != side && u.side() != Side::Grey && map.contains(u.pos()))
                 .map(|u| u.pos())
                 .filter(|h| sight.sees(*h) && h.distance(home) <= march && map.city_at(*h).is_none())
+                // (Not where the game refused to send it: the same strike
+                // was asked again order after order.)
+                .filter(|h| !self.is_blocked(*h, game))
                 .collect();
             prey.sort_by_key(|h| (h.distance(home), h.row, h.col));
             prey.dedup();
