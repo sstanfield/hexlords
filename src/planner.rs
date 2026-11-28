@@ -2089,7 +2089,10 @@ impl Planner {
             };
             let Some(unit) = free
                 .iter()
+                // (On the city's land: chosen across the water, it had no
+                // way to the beat, and the city none.)
                 .filter(|u| soldier(u) && !taken(u) && u.pos().distance(city) <= 2 * march)
+                .filter(|u| land.piece(u.pos()) == land.piece(city))
                 .max_by_key(|u| (u.base_move_points, std::cmp::Reverse(u.fighting_power()), u.id().index))
                 .copied()
             else {
@@ -2235,7 +2238,9 @@ impl Planner {
             // (Nor one on its way to a ship that loads, `recruit`: the ship
             // counted it as coming, and waited for it for good.)
             .filter(|u| !self.bound.iter().any(|(b, _)| *b == u.id()))
-            .filter(|u| u.pos().distance(home) <= reach)
+            // (On its land: one across the water stood where it was, kept
+            // from all else, a place short at the post.)
+            .filter(|u| u.pos().distance(home) <= reach && land.piece(u.pos()) == land.piece(home))
             .collect();
         near.sort_by_key(|u| (u.pos().distance(post), u.id().index));
         let room = wanted - self.reserve.len();
@@ -3265,6 +3270,62 @@ mod tests {
                 planner.standing_reserve(&game, (Side::Red, &sight), (&free, &staying));
                 assert!(!planner.reserve.is_empty(), "a reserve stands by");
                 assert!(!planner.reserve.contains(&bound), "not the one bound for the ship");
+            }
+        }
+    }
+
+    /// The review (2026-11-28): a soldier across the water from the capital,
+    /// but near it, was taken for a picket or into the standing reserve. It
+    /// could walk to neither its beat nor the reserve's post: as a picket,
+    /// its city kept none (it was chosen again every turn); in the reserve,
+    /// it stood where it was, kept from all else, a place short at the post.
+    #[test]
+    fn a_soldier_across_the_water_is_neither_a_picket_nor_in_the_reserve() {
+        // Under fog, past the opening: Redhold, red's capital, facing blue's
+        // Bluegate on the north shore; a strait (rows 8 and 9), and a red
+        // militia on the land south of it, six hexes from Redhold.
+        let mut rows = vec!["g".repeat(30); 30];
+        rows[5].replace_range(5..6, "c");
+        rows[5].replace_range(19..20, "c");
+        rows[8] = "w".repeat(30);
+        rows[9] = "w".repeat(30);
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nenter grass 2, city 1\n";
+        let cities = "city 5 5\nname Redhold\nside red\ncapital red\nincome 30\ngarrison militia 8\n\
+                      city 5 19\nname Bluegate\nside blue\nwalls 5\ngarrison militia 8\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = crate::setup::Setup::solo(&game.map, None, "steady");
+        setup.set_players("red=steady,blue=passive").unwrap();
+        setup.fog = crate::setup::Fog::On;
+        let mut game = game.with_setup(setup);
+        let put = |game: &mut Game, hex: Hex| {
+            let kind = game.map.units().kind_named("militia").unwrap();
+            let id = game.map.new_unit_of(Side::Red, kind).unwrap();
+            game.map.place_unit(id, hex).unwrap();
+            id
+        };
+        put(&mut game, Hex::new(7, 19));
+        // (Far off on the north shore: soldiers enough for a reserve of three.)
+        for _ in 0..8 {
+            put(&mut game, Hex::new(0, 28));
+        }
+        // (The last placed: the one a picket would be chosen as.)
+        let across = put(&mut game, Hex::new(11, 5));
+        let sight = game.sight(Side::Red);
+        for picket in [false, true] {
+            let mut planner = Planner::new(Style { opening: 0, ..STEADY });
+            planner.turn = Some((game.turn(), Side::Red));
+            planner.seat(&game, Side::Red);
+            let (staying, _) = planner.homes(&game, Side::Red, &sight).unwrap();
+            let free: Vec<&Unit> = game.map.units().of_side(Side::Red).filter(|u| !staying.contains(&u.id())).collect();
+            if picket {
+                assert!(planner.patrols(&game, (Side::Red, &sight), &free).is_some(), "a picket goes out");
+                assert!(planner.pickets.iter().all(|(id, _)| *id != across), "not the one across the water");
+            } else {
+                planner.standing_reserve(&game, (Side::Red, &sight), (&free, &staying));
+                assert!(!planner.reserve.is_empty(), "a reserve stands by");
+                assert!(!planner.reserve.contains(&across), "not the one across the water");
             }
         }
     }
