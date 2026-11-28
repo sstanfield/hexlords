@@ -304,6 +304,8 @@ pub struct CityEntry {
     pub income: Option<u32>,
     /// The level the units it builds start at (1: regular).
     pub trains: u8,
+    /// The side whose capital it is, if the file says.
+    pub capital: Option<Side>,
     /// What it can build.
     pub produce: Vec<Produce>,
     /// Who stands in it at the start: a unit's id and how many.
@@ -340,6 +342,7 @@ pub fn parse_cities(text: &str) -> Result<Vec<CityEntry>, ScenarioError> {
             walls: 0,
             income: None,
             trains: 1,
+            capital: None,
             produce: Vec::new(),
             garrison: Vec::new(),
         };
@@ -361,6 +364,17 @@ pub fn parse_cities(text: &str) -> Result<Vec<CityEntry>, ScenarioError> {
                             format!("\"{value}\" is not a side (black, white, red, green, blue, orange, yellow, purple, neutral)"),
                         )
                     })?;
+                }
+                "capital" => {
+                    city.capital = match side_named(value) {
+                        Some(Side::Grey) | None => {
+                            let why = format!(
+                                "capital: \"{value}\" is not a side (black, white, red, green, blue, orange, yellow, purple)"
+                            );
+                            return error(file, line, why);
+                        }
+                        side => side,
+                    };
                 }
                 "walls" => city.walls = number(file, line, "walls", value, 0)?,
                 "income" => city.income = Some(number(file, line, "income", value, 0)?),
@@ -394,7 +408,7 @@ pub fn parse_cities(text: &str) -> Result<Vec<CityEntry>, ScenarioError> {
                     city.garrison.push((unit.to_string(), count));
                 }
                 _ => {
-                    let keys = "name, side, walls, income, trains, produce, garrison";
+                    let keys = "name, side, capital, walls, income, trains, produce, garrison";
                     return error(file, line, format!("\"{key}\" is not one of {keys}"));
                 }
             }
@@ -407,6 +421,15 @@ pub fn parse_cities(text: &str) -> Result<Vec<CityEntry>, ScenarioError> {
         }
         if let Some(other) = cities.iter().find(|c| c.name == city.name) {
             return error(file, record.line, format!("there is a {} at {} already", other.name, other.hex));
+        }
+        if let Some(other) = city.capital.and_then(|side| cities.iter().find(|c| c.capital == Some(side))) {
+            let why = format!(
+                "{} and {} are both {}'s capital",
+                other.name,
+                city.name,
+                side_name(other.capital.unwrap_or(Side::Grey))
+            );
+            return error(file, record.line, why);
         }
         // Summed wider than a count is read: two large counts must not wrap.
         // (Whether one of them is a commander, which has a place of its own,
@@ -457,6 +480,7 @@ pub fn build(mut map: Map, kinds: Vec<UnitKind>, cities: &[CityEntry]) -> Result
             city.side = entry.side;
             city.income = entry.income.unwrap_or(city.income);
             city.trains = entry.trains;
+            city.capital = entry.capital;
         }
         // The kinds do not change from here on.
         let known: Vec<String> = map.units().kinds().iter().map(|k| k.id.clone()).collect();
@@ -764,6 +788,17 @@ city 12 14
     }
 
     #[test]
+    fn a_city_may_be_a_sides_capital_whoever_holds_it() {
+        let cities = "city 5 5\nname A\nside red\ncapital red\ncity 12 14\nname B\ncapital blue\n";
+        let (map, _) = parse(&terrain(), None, Some(cities)).unwrap();
+        let capital = |name: &str| map.cities().iter().find(|c| c.name == name).and_then(|c| c.capital);
+        assert_eq!(capital("A"), Some(Side::Red));
+        assert_eq!(capital("B"), Some(Side::Blue), "held by nobody, and blue's capital");
+        let (map, _) = parse(&terrain(), None, Some("city 5 5\nname A\n")).unwrap();
+        assert!(map.cities().iter().all(|c| c.capital.is_none()), "without the key, none");
+    }
+
+    #[test]
     fn what_is_wrong_with_the_cities_is_said_with_its_line() {
         let city = |rest: &str| format!("city 5 5\n{rest}");
         for (text, why) in [
@@ -778,13 +813,21 @@ city 12 14
             (city("name A\nwalls high\n"), "cities.txt line 3: walls must be a number, found \"high\""),
             (
                 city("name A\nmayor Bo\n"),
-                "cities.txt line 3: \"mayor\" is not one of name, side, walls, income, trains, produce, garrison",
+                "cities.txt line 3: \"mayor\" is not one of name, side, capital, walls, income, trains, produce, garrison",
             ),
             (city("name A\nproduce scouts\n"), "cities.txt line 3: expected \"produce <unit> <turns> [<cost>]\""),
             (city("name A\nproduce scouts 1 2 3\n"), "cities.txt line 3: expected \"produce <unit> <turns> [<cost>]\""),
             (city("name A\nproduce scouts 1 dear\n"), "cities.txt line 3: the cost must be a number, found \"dear\""),
             (city("name A\nproduce scouts 0\n"), "cities.txt line 3: the turns to build must be at least 1"),
             (city("name A\ntrains heroes\n"), "cities.txt line 3: trains: \"heroes\" is not regular, veteran or elite"),
+            (
+                city("name A\ncapital neutral\n"),
+                "cities.txt line 3: capital: \"neutral\" is not a side (black, white, red, green, blue, orange, yellow, purple)",
+            ),
+            (
+                city("name A\ncapital red\ncity 12 14\nname B\ncapital red\n"),
+                "cities.txt line 4: A and B are both red's capital",
+            ),
             (city("name A\nproduce scouts 1\nproduce scouts 2\n"), "cities.txt line 4: scouts is produced twice"),
             (city("name A\nproduce pikes 1\n"), "cities.txt line 1: A: there is no unit \"pikes\" (spearmen, scouts)"),
             (city("name A\ngarrison pikes\n"), "cities.txt line 1: A: there is no unit \"pikes\" (spearmen, scouts)"),

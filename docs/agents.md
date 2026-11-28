@@ -113,7 +113,9 @@ Each turn, order by order, it:
    a whole turn's moves, roads and all) keeps defenders for the threat,
    weighed by worth too (its strongest, the fewest that hold it; a city
    nothing threatens keeps its weakest, and the strong march: a person
-   keeps the levy home; its capital keeps its strongest; and in the
+   keeps the levy home; its capital (the city the map says, `capital` in
+   `cities.txt`, while it holds it; else where it builds its commanders;
+   else its richest) keeps its strongest; and in the
    opening, its style's first rounds, a city keeps nobody (the owner's
    way: "send the entire opening game stack to the field and then build a
    garrison"): the whole starting army takes the field, its capital's too
@@ -126,7 +128,9 @@ Each turn, order by order, it:
    within fifteen hexes of another side's city, of one it has never seen,
    or of another side's stack it saw, on land it could walk from, keeps
    four at the least, its style's `border`: it cannot see a threat coming,
-   and one unit fell to any stack (across the water, what comes comes by
+   and one unit fell to any stack (not in the opening: under fog every
+   city it had never seen was near enough, and the whole starting army
+   went home in the second round to keep its capital four; across the water, what comes comes by
    ship, and its threat counts what ships it sees could put ashore:
    white's island cities kept four each, and twenty of its army stayed
    home), and free units that can get in come, the first

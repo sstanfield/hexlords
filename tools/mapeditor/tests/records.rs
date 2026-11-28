@@ -531,3 +531,26 @@ fn the_changes_not_saved_are_kept_as_they_are_made() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&keep);
 }
+
+#[test]
+fn a_city_is_made_a_sides_capital_and_saved() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    push(&mut e, "mode_cities");
+    let i = e.cities().records.iter().position(|r| r.get("name") == Some("Eskerfall")).unwrap();
+    push(&mut e, &forms::city_row_id(i));
+    push(&mut e, &forms::choice_id('c', "capital", "purple"));
+    assert_eq!(field(&e, 'c', "capital", 0), "purple");
+    push(&mut e, forms::APPLY_CITY_ID);
+    assert_eq!(e.message(), "Changed");
+    assert_eq!(city_named(&e, "Eskerfall").capital, Some(Side::Purple));
+    e.save();
+    let whole = scenario::load(&dir).unwrap();
+    assert!(whole.map.cities().iter().any(|c| c.name == "Eskerfall" && c.capital == Some(Side::Purple)));
+    // An empty field takes it away.
+    put(&mut e, 'c', "capital", 0, "");
+    push(&mut e, forms::APPLY_CITY_ID);
+    assert_eq!(city_named(&e, "Eskerfall").capital, None);
+    assert_eq!(e.cities().records[i].get("capital"), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}

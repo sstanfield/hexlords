@@ -194,6 +194,7 @@ city 13 7
 | `city` | Its row and its column, counted from 0 | (starts the record) |
 | `name` | The city's name; no two cities share one | an error: it must be given |
 | `side` | Who holds it at the start: `black`, `white`, `red`, `green`, `blue`, `orange`, `yellow`, `purple`, or `neutral` (`grey`, `gray` and `none` are read as `neutral`) | `neutral` |
+| `capital` | The side whose capital it is: one of the eight sides (not `neutral`), and one city for each at the most. Whoever holds it. The computer's players defend it first and build its garrison in the opening; without one, a side's capital is its city that builds commanders, else its richest | none |
 | `walls` | How strong its walls are at the start (in the game a city that is taken loses a level, and its holder can raise them: `docs/gameplay.md`) | 0 |
 | `income` | The gold it brings its holder at the start of each of the holder's turns (its taxes) | 10 |
 | `trains` | The level the units it builds start at: `regular`, `veteran` or `elite` (`docs/gameplay.md`, levels) | `regular` |

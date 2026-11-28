@@ -1074,3 +1074,39 @@ fn with_three_ships_one_goes_to_a_second_front() {
         assert!(near(north) && near(south), "{mode:?}: both fronts (north {}, south {})", near(north), near(south));
     }
 }
+
+#[test]
+fn under_fog_the_starting_army_is_not_called_home_in_the_opening() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Redhold, red's capital, builds no commander; Millford, nobody's,
+        // eight hexes off and listed first, held by a levy; blue far off.
+        // Under fog red never saw Millford, so every city near counted as
+        // a border city, and from the second round its capital kept four:
+        // the whole starting army went home (black's on ondaril, every
+        // game). And once it took Millford, Millford was its capital (its
+        // first city in the file).
+        let mut rows = vec!["g".repeat(30); 30];
+        rows[5].replace_range(5..6, "c");
+        rows[13].replace_range(5..6, "c");
+        rows[27].replace_range(27..28, "c");
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n\
+                     unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n";
+        let cities = "city 13 5\nname Millford\nincome 10\ngarrison levy\n\
+                      city 5 5\nname Redhold\nside red\nincome 40\nwalls 6\nproduce militia 1\ngarrison militia 4\n\
+                      city 27 27\nname Bluemoor\nside blue\nwalls 5\ngarrison levy 8\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut s = Setup::solo(&game.map, None, "passive");
+        s.set_players("red=steady,blue=passive").unwrap();
+        (s.mode, s.fog) = (mode, hexlords::setup::Fog::On);
+        let mut game = game.with_setup(s);
+        let redhold = Hex::new(5, 5);
+        let starters: Vec<UnitId> = game.map.units_at(redhold).to_vec();
+        headless::play(&mut game, 5, &mut |_, _| {}).unwrap();
+        let millford = game.map.city_at(Hex::new(13, 5)).unwrap();
+        assert_eq!(millford.side, Side::Red, "{mode:?}: the starting army took Millford");
+        let home = starters.iter().filter(|id| game.map.units().get(**id).is_some_and(|u| u.pos() == redhold)).count();
+        assert_eq!(home, 0, "{mode:?}: and was not called home ({home} of four)");
+    }
+}

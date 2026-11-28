@@ -102,6 +102,10 @@ pub struct City {
     /// The level the units it builds start at: 1, or more where it trains
     /// them (a veteran, 2; elite, 3).
     pub trains: u8,
+    /// The side whose capital it is, if the map says (`capital` in
+    /// `cities.txt`): its holder may be another. Read by the computer's
+    /// players; no rule.
+    pub capital: Option<Side>,
     /// Where the units it builds go (`Order::Rally`): they stay in it (at
     /// first), or defend it, or go somewhere. With a queue, the item's.
     pub sends: Sends,
@@ -212,6 +216,7 @@ impl Cities {
             walls,
             income: DEFAULT_INCOME,
             trains: 1,
+            capital: None,
             sends: Sends::Stay,
             queue: Queue::default(),
             resting: false,

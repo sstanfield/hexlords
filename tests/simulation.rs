@@ -103,7 +103,11 @@ fn it_plays_round_after_round_and_says_where_each_side_stands() {
     assert!(events.iter().any(|l| l.contains(", nobody's to ")), "{events:?}");
     let rounds: Vec<u32> = events.iter().map(|l| l.split(':').next().unwrap().parse().unwrap()).collect();
     assert!(rounds.windows(2).all(|w| w[0] >= w[1]), "{events:?}");
-    // A side out says when.
+    // A side out says when (played on until one is: when is the agents'
+    // business).
+    while !sim.side_lines().iter().any(|l| l.contains("out in round")) && sim.live().turn() < 120 && sim.playing() {
+        sim.next_round();
+    }
     let lines = sim.side_lines();
     assert!(lines.iter().any(|l| l.contains("out in round")), "{lines:?}");
     // Nothing is kept to be shown moving.

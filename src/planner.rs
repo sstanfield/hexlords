@@ -630,7 +630,8 @@ pub(crate) fn advance(
     (!coming.is_empty()).then_some(Order::Move { units: coming, to: step })
 }
 
-/// The side's capital: where it builds its commanders (or its first city).
+/// The side's capital: the city the map says is (`capital`), while it holds
+/// it; else where it builds its commanders; else its richest city.
 fn capital(game: &Game, side: Side) -> Option<CityId> {
     let map = &game.map;
     let units = map.units();
@@ -640,7 +641,17 @@ fn capital(game: &Game, side: Side) -> Option<CityId> {
             .iter()
             .any(|p| units.kind_named(&p.basename).and_then(|k| units.kind(k)).is_some_and(|k| k.commander > 0))
     };
-    own().find(leads).or_else(|| own().next()).map(|c| c.id)
+    // (Else its richest, the first of those as rich: the first of its
+    // cities in the file was its capital, and once it took a city listed
+    // before its own (black's Gwathmund, before Dolmagor, which built no
+    // commander), that one was.)
+    let richest = || {
+        own().fold(None, |best: Option<&crate::state::City>, c| match best {
+            Some(b) if b.income >= c.income => Some(b),
+            _ => Some(c),
+        })
+    };
+    own().find(|c| c.capital == Some(side)).or_else(|| own().find(leads)).or_else(richest).map(|c| c.id)
 }
 
 impl Agent for Planner {
@@ -1466,6 +1477,7 @@ impl Planner {
             // Not under total fog, where it knows nothing of what is out
             // there: fewer games ended, eleven in sixteen to fifteen.)
             let blind = game.setup().fog == crate::setup::Fog::Total;
+            let early = opening;
             let opening = opening && (!is_capital || (game.turn() <= 1 && !blind));
             let keep = if opening { 0 } else { style.keep + usize::from(is_capital) };
             // (Under fog, near another side's city, at least `border`.)
@@ -1487,7 +1499,12 @@ impl Planner {
                 }) || sight.ghosts().iter().any(|g| {
                     g.side != side && g.side != Side::Grey && g.at.distance(city.pos) <= FRONTIER && walks(g.at)
                 }));
-            let keep = if border && !opening { keep.max(style.border) } else { keep };
+            // (Not in the opening, its capital neither, which builds its
+            // garrison then: under fog every city it had never seen was near
+            // enough, and the whole starting army went home in the second
+            // round to keep its capital four.)
+            let border = border && !early;
+            let keep = if border { keep.max(style.border) } else { keep };
             let mut here: Vec<&Unit> = map
                 .units_at(city.pos)
                 .iter()
@@ -1522,7 +1539,7 @@ impl Planner {
                 count += 1;
             }
             // (A border city under fog with fewer than it keeps is short too.)
-            let thin = border && !opening && count < keep;
+            let thin = border && count < keep;
             if held < danger || (count == 0 && !opening) || thin {
                 short.push((city.pos, (danger - held).max(0.0)));
             }
@@ -1967,6 +1984,44 @@ impl Planner {
 mod tests {
     use super::*;
     use crate::state::scenario::{self, Scenario};
+
+    /// A side's capital: the city the map says is, while it holds it; else
+    /// the one that builds its commanders; else its richest, the first of
+    /// those as rich (its first in the file was, and black's became a city
+    /// it took that was listed before its own).
+    #[test]
+    fn a_sides_capital_is_the_one_the_map_says_else_where_it_builds_commanders_else_its_richest() {
+        let mut rows = vec!["g".repeat(20); 20];
+        for (r, c) in [(2, 2), (2, 10), (10, 2), (10, 10)] {
+            rows[r].replace_range(c..c + 1, "c");
+        }
+        let terrain = format!("20\n20\n{}\n", rows.join("\n"));
+        let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nenter grass 2\n\
+                     unit captain\nname Captain\nstrength 2\nmoves 12\ncommander 1\nenter grass 2\n";
+        let game = |marked: bool| {
+            let mark = if marked { "capital red\n" } else { "" };
+            let cities = format!(
+                "city 2 2\nname Small\nside red\nincome 10\n\
+                 city 2 10\nname Rich\nside red\nincome 40\n\
+                 city 10 2\nname Barracks\nside blue\nincome 20\nproduce captain 3\n\
+                 city 10 10\nname Seat\nside red\nincome 20\n{mark}"
+            );
+            let (map, warnings) = scenario::parse(&terrain, Some(units), Some(&cities)).unwrap();
+            Game::from_scenario(Scenario { map, assets: None, warnings })
+        };
+        let named =
+            |game: &Game, id: Option<CityId>| id.and_then(|id| game.map.cities().get(id)).map(|c| c.name.clone());
+        let g = game(true);
+        assert_eq!(named(&g, capital(&g, Side::Red)).as_deref(), Some("Seat"), "the map says");
+        let g = game(false);
+        assert_eq!(named(&g, capital(&g, Side::Red)).as_deref(), Some("Rich"), "no commanders: its richest");
+        assert_eq!(named(&g, capital(&g, Side::Blue)).as_deref(), Some("Barracks"), "where it builds commanders");
+        // Its marked capital lost: the others' rules.
+        let mut g = game(true);
+        let seat = g.map.cities().iter().find(|c| c.name == "Seat").map(|c| c.id).unwrap();
+        g.map.city_mut(seat).unwrap().side = Side::Blue;
+        assert_eq!(named(&g, capital(&g, Side::Red)).as_deref(), Some("Rich"), "lost: its richest");
+    }
 
     /// The bug hunt (2026-11-21): the planner sent a stack with a captain
     /// onto a hex with another captain, which the game refuses (one

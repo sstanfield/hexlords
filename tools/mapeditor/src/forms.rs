@@ -29,8 +29,14 @@ pub enum Mode {
 }
 
 /// A city's fields, a line each, and its fields of several lines.
-pub const CITY_KEYS: [(&str, &str); 5] =
-    [("name", "Name"), ("side", "Side"), ("walls", "Walls"), ("income", "Taxes"), ("trains", "Trains")];
+pub const CITY_KEYS: [(&str, &str); 6] = [
+    ("name", "Name"),
+    ("side", "Side"),
+    ("capital", "Capital of"),
+    ("walls", "Walls"),
+    ("income", "Taxes"),
+    ("trains", "Trains"),
+];
 pub const CITY_LISTS: [(&str, &str); 2] = [("produce", "Builds"), ("garrison", "Garrison")];
 /// A unit's.
 pub const UNIT_KEYS: [(&str, &str); 11] = [
@@ -57,6 +63,7 @@ type Opener<'a> = &'a dyn Fn(&str, usize) -> String;
 fn hint(key: &str) -> &'static str {
     match key {
         "side" => "black white red green blue orange yellow purple neutral",
+        "capital" => "the side whose capital it is (empty: none)",
         "trains" => "regular, veteran or elite",
         "produce" => "unit turns [cost]",
         "garrison" => "unit [how many]",
@@ -72,6 +79,7 @@ fn hint(key: &str) -> &'static str {
 pub fn choices(key: &str) -> Option<&'static [&'static str]> {
     match key {
         "side" => Some(&["neutral", "black", "white", "red", "green", "blue", "orange", "yellow", "purple"]),
+        "capital" => Some(&["black", "white", "red", "green", "blue", "orange", "yellow", "purple"]),
         "trains" => Some(&["regular", "veteran", "elite"]),
         "travels" => Some(&["land", "sea", "air"]),
         _ => None,
