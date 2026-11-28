@@ -144,8 +144,17 @@ and the rules use integers, not floats.
      edge that gave the stronger, with walls in full, made cities near
      fortresses (a full stack of good units took a walled neutral city one
      time in eight).
-   - **Wounds that last** (built, a choice made with the game, off unless
-     chosen: the new game screen's Wounds last, `--wounds`; the owner's
+   - **One way to fight, for now** (the owner's word, 2026-11-28: "Set
+     combat on Strength with hit back and wounds for now ... remove all the
+     combat options from new game and just have the one type for now"): a
+     new game fights strength against strength, wounds last, losers hit
+     back, no cap, chance 5 (`Rules::PLAYED`); the new game screen says so
+     and offers nothing else. Lines, the cap, chance and the rest stay in
+     the rules and on the command line (`--battles lines`, `--no-wounds`,
+     `--no-blows-back`, `--cap`, `--chance`), and a saved game keeps how it
+     was played.
+   - **Wounds that last** (built, a choice made with the game: the command
+     line's `--wounds`, `--no-wounds`, on in `Rules::PLAYED`; the owner's
      word 2026-11-21): a unit's hits stay with it (`Unit::wounds`) until
      its side's turn ends, when its units heal (`Game::heal`; the units of
      a side with no turn, nobody's garrisons, heal as a round ends), so a stack
@@ -164,8 +173,8 @@ and the rules use integers, not floats.
      to carry over. What makes strength against strength one-sided is the
      exchange (whole stack against whole stack: the bigger wins nearly
      every one), not the healing (still open).
-   - **How much chance**, 0 to 10, set on the new game screen (or
-     `--chance`); **5 unless it is set** (decided). At 0 the stronger always
+   - **How much chance**, 0 to 10, set on the command line
+     (`--chance`); **5 unless it is set** (decided). At 0 the stronger always
      wins (a tie is the defender's). At 5, `k` is 2: a strength twice
      another's wins an exchange four times in five, 4 against 3 about 64
      in 100; the less chance, the more strength counts (at 3, 4 against 2
@@ -192,8 +201,8 @@ and the rules use integers, not floats.
        ten): even battles ended one-sided, and quality counted more than
        by strength, less than in lines (three 6s against eight 2s: about
        even; strength 14 in 100, lines 99).
-   - **Losers hit back** (built, a choice made with the game, off unless
-     chosen: the new game screen's Losers hit back, `--blows-back`; the
+   - **Losers hit back** (built, a choice made with the game: the command
+     line's `--blows-back`, `--no-blows-back`, on in `Rules::PLAYED`; the
      owner's word 2026-11-21: "the strong stack taking some hits is
      probably the right idea but we also dont want a small or weak stack
      leaving a strong stack in ruins", and, since an even battle would
@@ -248,7 +257,8 @@ and the rules use integers, not floats.
      less (`Game::siege_of`; never below nothing). (A battle's strengths are
      in quarter points, `combat::QUARTER`.)
    - **A cap** on a unit's strength (built, a choice made with the game,
-     none unless chosen: the new game screen's Cap 9, `--cap <n>`; the
+     none unless chosen: `--cap <n>`, off the new game screen since
+     2026-11-28; the
      owner's idea 2026-11-21, "cap each individual unit (with bonusses) to 9
      in strength ... That might control stacks a bit but still allow a strong
      stack to shine"): no unit fights stronger than the cap, all its bonuses
@@ -378,7 +388,9 @@ and the rules use integers, not floats.
    on the map, the minimap and the lists of
    cities. It is worked out anew whenever the map changes. With nobody at
    the screen (the computer against itself) all is seen.
-   **Total fog of war** (`Fog::Total`, `--total-fog`; the owner's word,
+   **Total fog of war** (`Fog::Total`, `--total-fog`, off the new game
+   screen since 2026-11-28, the owner: "Remove total fog from the UI but keep
+   the support in the code. It needs more work on the AI"; the owner's word,
    2026-11-20) is the same, and of the land a side has never seen, nothing
    at all: it is black, on the map and the minimap, and its cities are not
    in the lists, until a unit or a city of the side sees it; then it is

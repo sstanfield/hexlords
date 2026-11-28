@@ -14,9 +14,10 @@
 //!   it, one from the clock in a window, each game its own; 1 headless, or
 //!   with a script or a screenshot, so a run can be made again);
 //! - `--chance <0-10>`: how much chance there is in a battle (5); `--battles
-//!   lines|strength`: how a battle goes (lines); `--wounds`: a unit's hits last until its side's turn
-//!   ends, and it fights at half strength while wounded (they do not);
-//!   `--blows-back`: the loser of an exchange may hit back (it does not);
+//!   lines|strength`: how a battle goes (strength: `Rules::PLAYED`, the one way
+//!   a new game fights for now); `--wounds`, `--no-wounds`: a unit's hits last until its side's turn
+//!   ends, and it fights at half strength while wounded (they do);
+//!   `--blows-back`, `--no-blows-back`: the loser of an exchange may hit back (it does);
 //!   `--cap <n>`: no unit fights stronger than `n`, its bonuses counted
 //!   (none);
 //!   `--gold <n>`: the gold each
@@ -76,8 +77,8 @@ struct Args {
     log: bool,
     chance: Option<u8>,
     battles: Option<System>,
-    wounds: bool,
-    blows_back: bool,
+    wounds: Option<bool>,
+    blows_back: Option<bool>,
     cap: Option<u32>,
     gold: Option<u32>,
     fog: Fog,
@@ -93,7 +94,7 @@ struct Args {
 fn usage() -> String {
     format!(
         "usage: hexlords [--map <file.map or map directory>] [--players <side>=<person|agent>,...] [--mode turns|rounds] [--order fixed|drawn] \
-         [--seed <n>] [--chance <0-10>] [--battles lines|strength] [--wounds] [--blows-back] [--cap <n>] [--gold <n>] [--fog | --total-fog] [--saves <dir>] [--headless [--rounds <n>] \
+         [--seed <n>] [--chance <0-10>] [--battles lines|strength] [--no-wounds] [--no-blows-back] [--cap <n>] [--gold <n>] [--fog | --total-fog] [--saves <dir>] [--headless [--rounds <n>] \
          [--log] [--save <file>]] [--replay <file>] \
          [--script <steps>] {OPTIONS_USAGE} | --version"
     )
@@ -138,8 +139,10 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--headless" => parsed.headless = true,
             "--fog" => parsed.fog = parsed.fog.max(Fog::On),
-            "--wounds" => parsed.wounds = true,
-            "--blows-back" => parsed.blows_back = true,
+            "--wounds" => parsed.wounds = Some(true),
+            "--no-wounds" => parsed.wounds = Some(false),
+            "--blows-back" => parsed.blows_back = Some(true),
+            "--no-blows-back" => parsed.blows_back = Some(false),
             "--total-fog" => parsed.fog = Fog::Total,
             "--chance" => {
                 let n = value("a number from 0 to 10")?;
@@ -255,10 +258,12 @@ fn main() {
             // (A script or a screenshot is to show the same game each time.)
             let again = headless || script.is_some() || window.screenshot.is_some();
             setup.seed = game_seed(seed, again, setup.seed);
+            // (The way a new game fights, `Rules::PLAYED`; the flags change it.)
+            setup.combat = hexlords::state::combat::Rules::PLAYED;
             setup.combat.chance = chance.unwrap_or(setup.combat.chance);
             setup.combat.system = battles.unwrap_or(setup.combat.system);
-            setup.combat.wounds |= wounds;
-            setup.combat.blows_back |= blows_back;
+            setup.combat.wounds = wounds.unwrap_or(setup.combat.wounds);
+            setup.combat.blows_back = blows_back.unwrap_or(setup.combat.blows_back);
             setup.combat.cap = cap.or(setup.combat.cap);
             setup.gold = gold.unwrap_or(setup.gold);
             if fog.on() {
@@ -413,11 +418,13 @@ mod tests {
         let lances = "--battles: \"lances\" is not lines or strength";
         assert_eq!(parse(&["--battles", "lances"]).unwrap_err(), lances);
         assert_eq!(parse(&["--battles", "dice"]).unwrap_err(), "--battles: \"dice\" is not lines or strength");
-        assert!(parse(&["--wounds"]).unwrap().wounds && !parse(&[]).unwrap().wounds);
+        assert_eq!(parse(&["--wounds"]).unwrap().wounds, Some(true));
+        assert_eq!((parse(&["--no-wounds"]).unwrap().wounds, parse(&[]).unwrap().wounds), (Some(false), None));
         assert!(
             parse(&["--version"]).unwrap().version && parse(&["-V"]).unwrap().version && !parse(&[]).unwrap().version
         );
-        assert!(parse(&["--blows-back"]).unwrap().blows_back && !parse(&[]).unwrap().blows_back);
+        assert_eq!(parse(&["--blows-back"]).unwrap().blows_back, Some(true));
+        assert_eq!(parse(&["--no-blows-back"]).unwrap().blows_back, Some(false));
         assert_eq!((parse(&["--cap", "9"]).unwrap().cap, parse(&[]).unwrap().cap), (Some(9), None));
         assert_eq!(parse(&["--cap", "0"]).unwrap_err(), "--cap: \"0\" is not a number above 0");
         assert_eq!(parse(&["--gold", "120"]).unwrap().gold, Some(120));

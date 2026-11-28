@@ -111,6 +111,16 @@ pub struct Rules {
 }
 
 impl Rules {
+    /// How a new game fights, for now (the owner, 2026-11-28: "Set combat on
+    /// Strength with hit back and wounds for now ... keep the combat engine
+    /// abstract but remove all the combat options from new game and just
+    /// have the one type for now"): strength against strength, wounds last,
+    /// losers hit back, no cap. The new game screen and the command line
+    /// start from it; lines, the cap and the rest stay, from the command
+    /// line (and a saved game keeps what it was played with).
+    pub const PLAYED: Rules =
+        Rules { chance: DEFAULT_CHANCE, system: System::Strength, wounds: true, blows_back: true, cap: None };
+
     /// A strength in quarters, as the cap leaves it.
     pub fn capped(&self, quarters: u32) -> u32 {
         self.cap.map_or(quarters, |cap| quarters.min(cap.saturating_mul(QUARTER)))

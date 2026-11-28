@@ -339,7 +339,7 @@ for gold; a city that is taken loses a level.
 ```
 hexlords [--map <file.map or map directory>] [--players <side>=<who>,...] [--mode turns|rounds]
         [--order fixed|drawn] [--seed <n>]
-        [--chance <0-10>] [--battles lines|strength] [--wounds] [--blows-back]
+        [--chance <0-10>] [--battles lines|strength] [--no-wounds] [--no-blows-back]
         [--cap <n>] [--gold <n>] [--fog | --total-fog] [--headless [--rounds <n>] [--log] [--save <file>]]
         [--saves <dir>] [--replay <file>] [--script <steps>]
         [--assets <dir>] [--frames <n>] [--screenshot <file.png>] [--ui-scale <percent>]
@@ -372,11 +372,13 @@ with `--map`, and without it are not used.
   with a script or a screenshot, so that a run can be made again).
 - `--chance <0-10>`: how much chance there is in a battle: 0 none (the
   stronger always wins), 10 nothing else; 5 unless it is said.
-  `--battles lines|strength`: how a battle goes (lines unless it is said;
-  [docs/gameplay.md](docs/gameplay.md), "Fighting"). `--wounds`: a unit's
+  `--battles lines|strength`: how a battle goes (strength unless it is
+  said: the one way a new game fights for now, with wounds and losers
+  hitting back; [docs/gameplay.md](docs/gameplay.md), "Fighting").
+  `--no-wounds`: a unit is whole again after each battle (with wounds, its
   hits stay with it until its side's turn ends, and it fights at half
-  strength while wounded. `--blows-back`: the loser of an exchange may hit
-  back, a quarter of the time at most. `--cap <n>`: no unit fights stronger
+  strength while wounded). `--no-blows-back`: the loser of an exchange
+  never hits back (with it, a quarter of the time at most). `--cap <n>`: no unit fights stronger
   than `n`, all its bonuses counted. `--gold <n>`: the gold
   each side starts with (50). `--fog`: fog of war: each side sees only what
   is near its units and cities. `--total-fog`: that, and the land a side has

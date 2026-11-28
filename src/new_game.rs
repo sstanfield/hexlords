@@ -25,7 +25,6 @@ use crate::platform;
 use crate::save::{self, Summary};
 use crate::screen::{MapScreen, Scene};
 use crate::setup::{Controller, Fog, Mode, Setup, TurnOrder};
-use crate::state::combat::{MAX_CHANCE, System, UNIT_CAP};
 use crate::state::scenario::side_name;
 use crate::state::{Hex, Map, Side, TileType};
 
@@ -38,16 +37,8 @@ pub const MODE_TURNS_ID: &str = "mode_turns";
 pub const MODE_ROUNDS_ID: &str = "mode_rounds";
 pub const ORDER_FIXED_ID: &str = "order_fixed";
 pub const ORDER_DRAWN_ID: &str = "order_drawn";
-pub const BATTLES_LINES_ID: &str = "battles_lines";
-pub const BATTLES_STRENGTH_ID: &str = "battles_strength";
-pub const CHANCE_LESS_ID: &str = "chance_less";
-pub const CHANCE_MORE_ID: &str = "chance_more";
-pub const WOUNDS_ID: &str = "wounds";
-pub const BLOWS_BACK_ID: &str = "blows_back";
-pub const CAP_ID: &str = "unit_cap";
 pub const FOG_OFF_ID: &str = "fog_off";
 pub const FOG_ON_ID: &str = "fog_on";
-pub const FOG_TOTAL_ID: &str = "fog_total";
 pub const GOLD_LESS_ID: &str = "gold_less";
 pub const GOLD_MORE_ID: &str = "gold_more";
 /// The random map: the entry in the list, and its settings' buttons.
@@ -221,12 +212,9 @@ impl NewGame {
                 ("Drag on the map", "Move it"),
                 ("Turns, Rounds", "How to play: one side after the other; or all sides give their orders, then the round plays out at once"),
                 ("Order of turns", "The same each round, or drawn anew (in rounds always drawn: who steps first as a round plays out)"),
-                ("Battles", "Lines of duels, or strength against strength; how much chance, 0 to 10"),
-                ("Wounds last, Losers hit back", "Wounds stay until a side's turn ends; the loser of an exchange may hit back"),
-                ("Cap 9", "No unit fights stronger than 9, its bonuses counted"),
+                ("Battles", "Strength against strength: wounds stay until a side's turn ends, and the loser of an exchange may hit back"),
                 ("Gold", "What each side's treasury holds at the start"),
                 ("Fog of war", "Each side sees only what is near its units and cities"),
-                ("Fog: Total", "And the land a side has never seen is black, shut to its units"),
                 ("Person, Computer", "Who plays each side: several people take turns at the screen (Computer again: its next style)"),
                 ("Start the game", "Play"),
                 ("Games in progress", "Games left before they were over: Play on; or Delete, pressed twice"),
@@ -244,6 +232,8 @@ impl NewGame {
             .or_else(|| maps.iter().position(|m| map_name(m) == "continent"))
             .or((!maps.is_empty()).then_some(0));
         let mut setup = Setup::solo(&screen.game.map, None, COMPUTER);
+        // (The one way to fight, for now: `Rules::PLAYED`.)
+        setup.combat = crate::state::combat::Rules::PLAYED;
         // Each game its own chance: the seed is drawn here, once (the rules
         // themselves never look at the clock).
         setup.seed = (platform::clock_nanos() as u64).max(1);
@@ -623,22 +613,9 @@ impl NewGame {
 
         build::gap(ui, c, space);
         build::heading(ui, c, "Battles");
-        let row = build::row(ui, c, space);
-        let lines = build::button(ui, row, BATTLES_LINES_ID, "Lines");
-        press(ui, lines, "battles", self.setup.combat.system == System::Lines);
-        let strength = build::button(ui, row, BATTLES_STRENGTH_ID, "Strength");
-        press(ui, strength, "battles", self.setup.combat.system == System::Strength);
-        let row = build::row(ui, c, space);
-        build::button(ui, row, CHANCE_LESS_ID, "-");
-        build::text(ui, row, &format!("Chance {} of {MAX_CHANCE}", self.setup.combat.chance));
-        build::button(ui, row, CHANCE_MORE_ID, "+");
-        let row = build::row(ui, c, space);
-        let wounds = build::button(ui, row, WOUNDS_ID, "Wounds last");
-        press(ui, wounds, "wounds", self.setup.combat.wounds);
-        let back = build::button(ui, row, BLOWS_BACK_ID, "Losers hit back");
-        press(ui, back, "blows_back", self.setup.combat.blows_back);
-        let cap = build::button(ui, row, CAP_ID, &format!("Cap {UNIT_CAP}"));
-        press(ui, cap, "unit_cap", self.setup.combat.cap.is_some());
+        // (One way to fight, for now: `Rules::PLAYED`; the others are the
+        // command line's.)
+        build::text(ui, c, "Strength; wounds last; losers hit back");
 
         // The gold and the fog of war, each a row that says what it is.
         build::gap(ui, c, space);
@@ -648,9 +625,9 @@ impl NewGame {
         build::button(ui, row, GOLD_MORE_ID, "+");
         let row = build::row(ui, c, space);
         build::text(ui, row, "Fog of war");
-        for (id, word, fog) in
-            [(FOG_OFF_ID, "Off", Fog::Off), (FOG_ON_ID, "On", Fog::On), (FOG_TOTAL_ID, "Total", Fog::Total)]
-        {
+        // (Total fog, the command line's for now, the owner, 2026-11-28: "It
+        // needs more work on the AI and is kinda specialized".)
+        for (id, word, fog) in [(FOG_OFF_ID, "Off", Fog::Off), (FOG_ON_ID, "On", Fog::On)] {
             let button = build::button(ui, row, id, word);
             press(ui, button, "fog", self.setup.fog == fog);
         }
@@ -761,36 +738,10 @@ impl NewGame {
             } else if id == TbId::new(MODE_ROUNDS_ID) {
                 self.setup.mode = Mode::Rounds;
                 self.rebuild();
-            } else if let Some(system) = [(BATTLES_LINES_ID, System::Lines), (BATTLES_STRENGTH_ID, System::Strength)]
-                .into_iter()
-                .find_map(|(button, system)| (id == TbId::new(button)).then_some(system))
-            {
-                self.setup.combat.system = system;
-                self.rebuild();
-            } else if id == TbId::new(WOUNDS_ID) {
-                self.setup.combat.wounds = !self.setup.combat.wounds;
-                self.rebuild();
-            } else if id == TbId::new(BLOWS_BACK_ID) {
-                self.setup.combat.blows_back = !self.setup.combat.blows_back;
-                self.rebuild();
-            } else if id == TbId::new(CAP_ID) {
-                let cap = &mut self.setup.combat.cap;
-                *cap = if cap.is_some() { None } else { Some(UNIT_CAP) };
-                self.rebuild();
-            } else if id == TbId::new(CHANCE_LESS_ID) || id == TbId::new(CHANCE_MORE_ID) {
-                let chance = &mut self.setup.combat.chance;
-                *chance = if id == TbId::new(CHANCE_LESS_ID) {
-                    chance.saturating_sub(1)
-                } else {
-                    (*chance + 1).min(MAX_CHANCE)
-                };
-                self.rebuild();
             } else if id == TbId::new(FOG_OFF_ID) {
                 self.setup.fog = Fog::Off;
             } else if id == TbId::new(FOG_ON_ID) {
                 self.setup.fog = Fog::On;
-            } else if id == TbId::new(FOG_TOTAL_ID) {
-                self.setup.fog = Fog::Total;
             } else if id == TbId::new(GOLD_LESS_ID) || id == TbId::new(GOLD_MORE_ID) {
                 let gold = &mut self.setup.gold;
                 *gold = if id == TbId::new(GOLD_LESS_ID) {

@@ -42,7 +42,7 @@ anywhere else.
 
 The same options set up a game in the window: `--map` with `--players`,
 `--mode turns|rounds`, `--order fixed|drawn`, `--seed`, `--chance <0-10>`,
-`--battles lines|strength`, `--wounds`, `--blows-back`, `--cap <n>`, `--gold <n>`, and `--fog` or
+`--battles lines|strength`, `--no-wounds`, `--no-blows-back`, `--cap <n>`, `--gold <n>`, and `--fog` or
 `--total-fog` (without `--map`, the new game screen sets them). To compare
 two ways of fighting, play the same seeds with each:
 

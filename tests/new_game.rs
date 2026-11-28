@@ -8,8 +8,7 @@ mod common;
 use common::{assets, click, widget};
 use hexlords::game::Game;
 use hexlords::new_game::{
-    BATTLES_LINES_ID, BATTLES_STRENGTH_ID, BLOWS_BACK_ID, CAP_ID, CHANCE_LESS_ID, CHANCE_MORE_ID, FOG_ON_ID,
-    FOG_TOTAL_ID, GOLD_LESS_ID, GOLD_MORE_ID, MODE_ROUNDS_ID, MODE_TURNS_ID, ORDER_DRAWN_ID, ORDER_FIXED_ID, START_ID,
+    FOG_ON_ID, GOLD_LESS_ID, GOLD_MORE_ID, MODE_ROUNDS_ID, MODE_TURNS_ID, ORDER_DRAWN_ID, ORDER_FIXED_ID, START_ID,
     map_id, map_name, seat_id,
 };
 use hexlords::screen::Scene;
@@ -112,31 +111,23 @@ fn start_hands_the_window_to_the_game_set_up_as_chosen() {
     assert!(exists(session, "main_map") && !exists(session, START_ID));
 }
 
+/// One way to fight, for now (the owner, 2026-11-28: "Set combat on
+/// Strength with hit back and wounds for now ... remove all the combat
+/// options from new game and just have the one type"); and the fog of war
+/// off or on, total fog the command line's ("Remove total fog from the UI
+/// but keep the support in the code"). The gold, in tens.
 #[test]
-fn the_battles_are_set_up_on_the_screen_and_carried_into_the_game() {
+fn a_new_game_fights_one_way_and_its_fog_is_off_or_on() {
     let mut shell = shell();
-    assert_eq!(shell.new_game_screen().unwrap().setup().combat, Rules::default());
-    assert_eq!(Rules::default(), Rules { chance: 5, system: System::Lines, wounds: false, ..Rules::default() });
-    // Strength against strength, and less chance; never below none.
-    push(&mut shell, BATTLES_STRENGTH_ID);
-    for _ in 0..3 {
-        push(&mut shell, CHANCE_LESS_ID);
-    }
-    assert_eq!(
-        shell.new_game_screen().unwrap().setup().combat,
-        Rules { chance: 2, system: System::Strength, wounds: false, ..Rules::default() }
-    );
-    for _ in 0..3 {
-        push(&mut shell, CHANCE_LESS_ID);
-    }
-    assert_eq!(shell.new_game_screen().unwrap().setup().combat.chance, 0);
-    // The screen says how much, and stops at all chance.
+    assert_eq!(shell.new_game_screen().unwrap().setup().combat, Rules::PLAYED);
+    assert_eq!(Rules::PLAYED, Rules { chance: 5, system: System::Strength, wounds: true, blows_back: true, cap: None });
     let says = descendants_of(&shell, "new_game_settings");
-    assert!(says.iter().any(|t| t == "Chance 0 of 10"), "{says:?}");
-    for _ in 0..12 {
-        push(&mut shell, CHANCE_MORE_ID);
+    assert!(says.iter().any(|t| t == "Strength; wounds last; losers hit back"), "{says:?}");
+    let gone = ["battles_lines", "battles_strength", "chance_less", "chance_more", "wounds", "blows_back", "unit_cap"];
+    for id in gone.into_iter().chain(["fog_total"]) {
+        assert!(shell.screen().ui.find(shell.screen().ui.root(), TbId::new(id)).is_none(), "{id}");
     }
-    assert_eq!(shell.new_game_screen().unwrap().setup().combat.chance, 10);
+    assert!(!says.iter().any(|t| t == "Total"), "{says:?}");
     // Gold at the start, in tens.
     assert_eq!(shell.new_game_screen().unwrap().setup().gold, hexlords::setup::START_GOLD);
     push(&mut shell, GOLD_MORE_ID);
@@ -148,46 +139,14 @@ fn the_battles_are_set_up_on_the_screen_and_carried_into_the_game() {
             .iter()
             .any(|t| *t == format!("{gold} gold for each side at the start"))
     );
-    // Fog of war: off, on, or total.
     assert_eq!(shell.new_game_screen().unwrap().setup().fog, Fog::Off);
     push(&mut shell, FOG_ON_ID);
     assert_eq!(shell.new_game_screen().unwrap().setup().fog, Fog::On);
-    push(&mut shell, FOG_TOTAL_ID);
     push(&mut shell, START_ID);
     let game = &shell.session().unwrap().screen.game;
-    assert_eq!(game.setup().combat, Rules { chance: 10, system: System::Strength, wounds: false, ..Rules::default() });
+    assert_eq!(game.setup().combat, Rules::PLAYED);
     assert_eq!((game.setup().gold, game.gold(Side::Red)), (gold, gold));
-    assert_eq!(game.setup().fog, Fog::Total);
-}
-
-/// The loser hitting back and the cap (the owner's word, 2026-11-21); the
-/// two systems, the dice taken out (the owner's word, 2026-11-24: "You can
-/// remove Dice from the combat options for now").
-#[test]
-fn hitting_back_and_the_cap_are_chosen_on_the_screen_and_there_are_no_dice() {
-    let mut shell = shell();
-    let says = |shell: &Shell| descendants_of(shell, "new_game_settings");
-    assert!(says(&shell).iter().any(|t| t == "Chance 5 of 10"));
-    assert!(!says(&shell).iter().any(|t| t == "Dice" || t == "Exact roll"), "{:?}", says(&shell));
-    assert!(shell.screen().ui.find(shell.screen().ui.root(), TbId::new("battles_dice")).is_none());
-    push(&mut shell, BATTLES_STRENGTH_ID);
-    push(&mut shell, BLOWS_BACK_ID);
-    let combat = shell.new_game_screen().unwrap().setup().combat;
-    let chosen = Rules { system: System::Strength, blows_back: true, ..Rules::default() };
-    assert_eq!(combat, chosen);
-    // Pressed again, it is off; and back to lines.
-    push(&mut shell, BLOWS_BACK_ID);
-    push(&mut shell, BLOWS_BACK_ID);
-    push(&mut shell, BATTLES_LINES_ID);
-    assert!(says(&shell).iter().any(|t| t == "Chance 5 of 10"));
-    // A cap on a unit's strength: 9, or none.
-    push(&mut shell, CAP_ID);
-    assert_eq!(shell.new_game_screen().unwrap().setup().combat.cap, Some(9));
-    push(&mut shell, CAP_ID);
-    push(&mut shell, CAP_ID);
-    push(&mut shell, START_ID);
-    let game = &shell.session().unwrap().screen.game;
-    assert_eq!(game.setup().combat, Rules { system: System::Lines, cap: Some(9), ..chosen });
+    assert_eq!(game.setup().fog, Fog::On);
 }
 
 /// In rounds the order is always drawn (the owner's word, 2026-11-24: "it
