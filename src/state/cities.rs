@@ -2,6 +2,8 @@
 //!
 //! C++: src/state/city.h, src/state/city.cpp (UnitProd, City, CityManager)
 
+use std::cell::RefCell;
+
 use super::hex::Hex;
 use super::units::Side;
 
@@ -197,6 +199,23 @@ pub fn wall_price(walls: u32) -> u32 {
 #[derive(Clone, Debug, Default)]
 pub struct Cities {
     cities: Vec<City>,
+    /// Where each city is, by hex, made when first asked (`at`). (The
+    /// rules ask what city is on a hex for every hex a way is sought
+    /// through: going down the list each time was much of a long game's
+    /// time on a map of many cities.)
+    index: RefCell<Index>,
+}
+
+/// Where the cities are (`Cities::index`).
+#[derive(Clone, Debug, Default)]
+struct Index {
+    /// Each hex with a city, and the first city on it, by hex; `None`: to
+    /// be made again.
+    by_hex: Option<Vec<(Hex, u32)>>,
+    /// The cities lent out to be changed since it was made (`get_mut`),
+    /// each with where it was: one that is somewhere else now (nothing
+    /// moves a city, but nothing stops it) has it made again.
+    lent: Vec<(u32, Hex)>,
 }
 
 impl Cities {
@@ -224,6 +243,7 @@ impl Cities {
             progress: 0,
         };
         self.cities.push(city);
+        self.index.get_mut().by_hex = None;
         id
     }
 
@@ -254,6 +274,17 @@ impl Cities {
     }
 
     pub fn get_mut(&mut self, id: CityId) -> Option<&mut City> {
+        let was = self.cities.get(id.0 as usize)?.pos;
+        // (Its place could be changed: if it is, where the cities are is
+        // found again.)
+        let index = self.index.get_mut();
+        if index.by_hex.is_some() {
+            if index.lent.len() >= self.cities.len() {
+                *index = Index::default();
+            } else {
+                index.lent.push((id.0, was));
+            }
+        }
         self.cities.get_mut(id.0 as usize)
     }
 
@@ -264,7 +295,23 @@ impl Cities {
 
     /// The city on a hex, if there is one. C++: Map::getCity
     pub fn at(&self, pos: Hex) -> Option<&City> {
-        self.cities.iter().find(|c| c.pos == pos)
+        // (A few are quicker gone through.)
+        if self.cities.len() <= 16 {
+            return self.cities.iter().find(|c| c.pos == pos);
+        }
+        let mut index = self.index.borrow_mut();
+        let index = &mut *index;
+        if index.lent.drain(..).any(|(i, was)| self.cities.get(i as usize).is_none_or(|c| c.pos != was)) {
+            index.by_hex = None;
+        }
+        let by_hex = index.by_hex.get_or_insert_with(|| {
+            let mut by_hex: Vec<(Hex, u32)> = self.cities.iter().enumerate().map(|(i, c)| (c.pos, i as u32)).collect();
+            by_hex.sort_unstable();
+            by_hex.dedup_by_key(|(hex, _)| *hex);
+            by_hex
+        });
+        let i = by_hex.binary_search_by_key(&pos, |(hex, _)| *hex).ok()?;
+        self.cities.get(by_hex[i].1 as usize)
     }
 }
 
@@ -304,6 +351,35 @@ mod tests {
         assert_eq!(cities.at(Hex::new(9, 1)).map(|c| c.id), Some(b));
         assert!(cities.at(Hex::new(0, 0)).is_none());
         assert_eq!(cities.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Alder", "Birch"]);
+        // Found where they are after a city is added, and after one moves
+        // (nothing moves one, but nothing stops it); of two on a hex, the
+        // first: a few, and many (which are looked up by hex).
+        for many in [false, true] {
+            let mut cities = cities.clone();
+            if many {
+                for i in 0..20 {
+                    cities.new_city("Elm", Hex::new(20 + i, 7), 0);
+                }
+            }
+            let at = |cities: &Cities, row: u16, col: u16| cities.at(Hex::new(row, col)).map(|c| c.id);
+            assert_eq!(at(&cities, 9, 1), Some(b));
+            assert_eq!(at(&cities, 25, 7), many.then_some(CityId(7)));
+            let c = cities.new_city("Cedar", Hex::new(9, 1), 0);
+            assert_eq!(at(&cities, 9, 1), Some(b));
+            cities.get_mut(a).unwrap().walls = 3;
+            cities.get_mut(b).unwrap().pos = Hex::new(5, 5);
+            assert_eq!(at(&cities, 9, 1), Some(c));
+            assert_eq!(at(&cities, 5, 5), Some(b));
+            assert_eq!(at(&cities, 3, 4), Some(a));
+            assert!(at(&cities, 0, 0).is_none());
+            // (Lent out many times before it is asked again.)
+            for _ in 0..50 {
+                cities.get_mut(a).unwrap().walls += 1;
+            }
+            cities.get_mut(c).unwrap().pos = Hex::new(6, 6);
+            assert_eq!(at(&cities, 6, 6), Some(c));
+            assert!(at(&cities, 9, 1).is_none());
+        }
     }
 
     #[test]
