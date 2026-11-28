@@ -84,6 +84,19 @@ impl<T> Grid<T> {
         (0..self.cells.len()).map(move |i| hex_of(cols, i))
     }
 
+    /// The hexes at most `radius` steps from `hex` on the map, in reading
+    /// order (as `hexes` gives them): of the rows and columns within
+    /// `radius` of it, for a step changes each by one at most. (Not the
+    /// whole map searched for a few hexes near one.)
+    pub fn within(&self, hex: Hex, radius: u32) -> Vec<Hex> {
+        let r = radius.min(u32::from(u16::MAX)) as u16;
+        let rows = hex.row.saturating_sub(r)..=hex.row.saturating_add(r).min(self.rows.saturating_sub(1));
+        let cols = hex.col.saturating_sub(r)..=hex.col.saturating_add(r).min(self.cols.saturating_sub(1));
+        rows.flat_map(|row| cols.clone().map(move |col| Hex::new(row, col)))
+            .filter(|h| self.contains(*h) && h.distance(hex) <= radius)
+            .collect()
+    }
+
     /// The hexes around `hex` on the map (fewer at its edges).
     pub fn neighbours(&self, hex: Hex) -> impl Iterator<Item = Hex> {
         hex.neighbours(self.rows, self.cols)
@@ -269,6 +282,23 @@ pub fn median(values: &[u32]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hexes_near_one_are_those_the_whole_map_has_near_it() {
+        // Wide, tall, at the corners, the edges and inside; odd and even
+        // columns.
+        for (rows, cols) in [(20, 20), (20, 47), (53, 20), (1, 1)] {
+            let g = Grid::new(rows, cols, 0u8);
+            let probes = [(0, 0), (0, cols - 1), (rows - 1, 0), (rows - 1, cols - 1), (rows / 2, cols / 2), (1, 2)];
+            for (row, col) in probes {
+                let at = Hex::new(row.min(rows - 1), col.min(cols - 1));
+                for radius in [0, 1, 2, 3, 4, 7] {
+                    let whole: Vec<Hex> = g.hexes().filter(|h| h.distance(at) <= radius).collect();
+                    assert_eq!(g.within(at, radius), whole, "{rows} x {cols}, {at}, {radius}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn steps_go_round_what_is_shut() {

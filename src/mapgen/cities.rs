@@ -695,8 +695,9 @@ fn to_the_water(g: &Gen, cfg: &Config, plan: &Plan, places: &mut Places) {
         for (i, from) in places.neutrals.iter().enumerate().filter(|(_, h)| !wet(**h)) {
             let others: Vec<Hex> = all.iter().copied().filter(|c| c != from).collect();
             let step = t
-                .hexes()
-                .filter(|h| h.distance(*from) <= 2 && wet(*h) && site(g, cfg, &reached, *h))
+                .within(*from, 2)
+                .into_iter()
+                .filter(|h| wet(*h) && site(g, cfg, &reached, *h))
                 .filter(|h| others.iter().all(|c| c.distance(*h) >= gap))
                 .min_by_key(|h| (h.distance(*from), t.index(*h)));
             if let Some(to) = step {
@@ -751,7 +752,7 @@ fn air_places(g: &mut Gen, places: &Places, count: usize) -> Vec<Hex> {
     }
     let (cost, _) = travel(g, &places.capitals);
     let t = g.terrain.clone();
-    let ring = |c: Hex| -> Vec<Hex> { t.hexes().filter(|h| h.distance(c) == 2).collect() };
+    let ring = |c: Hex| -> Vec<Hex> { t.within(c, 2).into_iter().filter(|h| h.distance(c) == 2).collect() };
     // Three turns from every capital, if any is (on a small map none may
     // be: then the farthest), the most mountain round it first.
     let mut picks: Vec<(bool, usize, u32, Hex)> = places
@@ -762,12 +763,7 @@ fn air_places(g: &mut Gen, places: &Places, count: usize) -> Vec<Hex> {
         .filter(|c| ring(*c).iter().all(|h| *t.get(*h) != TileType::Water))
         .map(|c| {
             let far = cost.get(c).unwrap_or(u32::MAX);
-            (
-                far >= 3 * TURN,
-                t.hexes().filter(|h| h.distance(c) <= 3 && *t.get(*h) == TileType::Mountain).count(),
-                far,
-                c,
-            )
+            (far >= 3 * TURN, t.within(c, 3).into_iter().filter(|h| *t.get(*h) == TileType::Mountain).count(), far, c)
         })
         .collect();
     picks.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(b.2.cmp(&a.2)).then(t.index(a.3).cmp(&t.index(b.3))));
@@ -829,7 +825,8 @@ pub fn approach(g: &Gen, city: Hex) -> f64 {
     };
     let ring: Vec<Hex> = g
         .terrain
-        .hexes()
+        .within(city, APPROACH)
+        .into_iter()
         .filter(|h| h.distance(city) == APPROACH && walkable(*g.terrain.get(*h)) && !across_water(*h))
         .collect();
     if ring.is_empty() {
