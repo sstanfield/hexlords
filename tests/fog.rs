@@ -420,6 +420,21 @@ fn on_the_screen_land_never_seen_says_nothing() {
     assert_eq!(s.city_list().map(|l| l.rows().len()), Some(1), "Redhold only");
 }
 
+/// The review, 2026-11-28: with total fog the cities list's map shows the
+/// land the side knows, but was drawn again only when a city's holder or
+/// the chosen city changed: land explored while it was open stayed black.
+#[test]
+fn the_cities_lists_map_shows_land_explored_while_it_is_open() {
+    let mut s = session(game(Fog::Total, Controller::Person));
+    choose(&mut s, MENU_CITIES_ID, ALL_CITIES_ID);
+    let (before, known) = (s.city_list().unwrap().pictures(), s.sight().known_count());
+    let scout = s.screen.game.map.units_at(SCOUT)[0];
+    s.screen.game.apply(Order::GoTo { units: vec![scout], to: Hex::new(15, 17), via: Vec::new() }).unwrap();
+    s.pump();
+    assert!(s.sight().known_count() > known, "the scout saw new land");
+    assert!(s.city_list().is_some_and(|l| l.pictures() > before), "and the list's map shows it");
+}
+
 // What units see as they go at the end of their side's turn (the owner, of
 // a city's new unit sent off: "it leaves much of its path still in the
 // dark").
