@@ -13,6 +13,7 @@ use common::assets;
 use hexlords::game::Game;
 use hexlords::headless;
 use hexlords::new_game::{START_ID, continue_id, seat_id};
+use hexlords::replay::round_begins;
 use hexlords::screen::Scene;
 use hexlords::setup::Setup;
 use hexlords::shell::Shell;
@@ -247,11 +248,11 @@ fn a_game_kept_opens_again_with_all_its_rounds() {
     assert!(sim.keep_problem().is_none());
     // Written again as it goes, and at the end.
     to_the_end(&mut sim);
-    let loaded = hexlords::save::load_file(&path).unwrap();
+    let (loaded, timeline) = hexlords::save::load_file_marked(&path, round_begins).unwrap();
     assert_eq!(loaded.game.digest(), sim.live().digest());
     assert!(loaded.game.winner().is_some());
     // Opened again: every round to go back to, each as it was.
-    let again = Simulation::from_save(&assets(), Size::new(1024, 768), 96, loaded).unwrap();
+    let again = Simulation::from_save(&assets(), Size::new(1024, 768), 96, (loaded, timeline)).unwrap();
     assert_eq!(again.timeline().marks(), sim.timeline().marks());
     assert_eq!(again.timeline().state(10).unwrap().digest(), sim.timeline().state(10).unwrap().digest());
     assert_eq!(again.game_line(), sim.game_line());
@@ -281,9 +282,9 @@ fn a_saved_game_with_a_person_is_watched_but_not_played_on() {
     }
     let steps = game.take_steps();
     let text = hexlords::save::text(&game, &steps, &[], 0).unwrap();
-    let loaded = hexlords::save::load(&text).unwrap();
+    let (loaded, timeline) = hexlords::save::load_marked(&text, round_begins).unwrap();
     assert_eq!(loaded.start.digest(), start.digest());
-    let mut sim = Simulation::from_save(&assets(), Size::new(1024, 768), 96, loaded).unwrap();
+    let mut sim = Simulation::from_save(&assets(), Size::new(1024, 768), 96, (loaded, timeline)).unwrap();
     assert_eq!(sim.timeline().marks().len(), 2);
     sim.frame(16);
     assert!(sim.stuck().is_some_and(|why| why.contains("red's turn is a person's")), "{:?}", sim.stuck());

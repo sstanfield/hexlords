@@ -210,18 +210,25 @@ impl Shell {
             // A game in progress, to be played on: as it was left.
             Now::NewGame(screen) => {
                 let Some(path) = screen.take_resume() else { return };
-                let now = crate::save::load_file(&path).and_then(|loaded| {
+                // (Its timeline is made as it loads: marked at each round's
+                // beginning to be watched, at each of a person's turns to be
+                // played.)
+                let marks = |game: &crate::game::Game, before| match computers_only(game) {
+                    true => crate::replay::round_begins(game, before),
+                    false => crate::replay::persons_turns(game, before),
+                };
+                let now = crate::save::load_file_marked(&path, marks).and_then(|(loaded, timeline)| {
                     // (One the computer plays alone is watched, and goes on
                     // being kept where it was.)
                     if computers_only(&loaded.game) {
-                        let mut simulation = Simulation::from_save(&self.assets, viewport, dpi, loaded)?;
+                        let mut simulation = Simulation::from_save(&self.assets, viewport, dpi, (loaded, timeline))?;
                         simulation.set_saves(self.saves.clone());
                         simulation.keep_in(path);
                         return Ok(Now::Watching(Box::new(simulation)));
                     }
                     let mut session = Session::with_options(&self.assets, viewport, dpi, loaded.game, self.options)?;
                     session.restore(loaded.steps, loaded.seen);
-                    session.restore_history(&loaded.start);
+                    session.restore_history(timeline);
                     session.keep_in(path);
                     Ok(Now::Playing(Box::new(session)))
                 });

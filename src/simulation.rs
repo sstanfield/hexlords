@@ -215,12 +215,16 @@ impl Simulation {
         Simulation::with_timeline(assets, viewport, dpi, game, timeline)
     }
 
-    /// Watch a saved game (`save::load`): everything that happened in it
-    /// can be gone back to, and it plays on from where it was.
-    pub fn from_save(assets: &Path, viewport: Size, dpi: i32, loaded: Loaded) -> Result<Simulation, String> {
-        let (timeline, _) = Timeline::rebuild(&loaded.start, &loaded.steps, |game, before| {
-            before.is_none_or(|(round, _)| game.turn() != round)
-        });
+    /// Watch a saved game (`save::load_marked`, with its timeline marked at
+    /// each round's beginning, `replay::round_begins`): everything that
+    /// happened in it can be gone back to, and it plays on from where it
+    /// was.
+    pub fn from_save(
+        assets: &Path,
+        viewport: Size,
+        dpi: i32,
+        (loaded, timeline): (Loaded, Timeline),
+    ) -> Result<Simulation, String> {
         let mut game = loaded.game;
         game.record(true);
         game.watch(false);

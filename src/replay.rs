@@ -165,29 +165,20 @@ impl Timeline {
     /// The game `start` (as it began) and `steps`, all that was done to it
     /// since: the timeline they make, with a mark wherever `marks` says,
     /// asked of the start (with `None`) and after each step, with the game
-    /// then and the round and side whose turn it was before the step (a
-    /// saved game, loaded: `save::Loaded`). And the game at the end of it
-    /// all.
+    /// then and the round and side whose turn it was before the step
+    /// ([`round_begins`], [`persons_turns`]). And the game at the end of it
+    /// all. (A saved game is made into its timeline as it loads,
+    /// `save::load_marked`: its steps are done again once, not twice.)
     pub fn rebuild(
         start: &Game,
         steps: &[Step],
-        mut marks: impl FnMut(&Game, Option<(u32, Side)>) -> bool,
+        marks: impl FnMut(&Game, Option<(u32, Side)>) -> bool,
     ) -> (Timeline, Game) {
-        let mut timeline = Timeline::begin(start);
-        let mut game = fresh_copy(start);
-        if marks(&game, None) {
-            timeline.mark(&game);
-        }
+        let mut again = Rebuild::new(start, marks);
         for step in steps {
-            let before = (game.turn(), game.player());
-            let _ = game.redo(step);
-            game.take_steps();
-            timeline.steps.push(step.clone());
-            if marks(&game, Some(before)) {
-                timeline.mark(&game);
-            }
+            let _ = again.redo(step.clone());
         }
-        (timeline, game)
+        again.finish()
     }
 
     /// The game as it began.
@@ -239,6 +230,64 @@ impl Timeline {
         game.record(false);
         game.freeze(true);
         Some(game)
+    }
+}
+
+/// The marks of a game the computer plays alone (`simulation`): the start,
+/// and each round's beginning.
+pub fn round_begins(game: &Game, before: Option<(u32, Side)>) -> bool {
+    before.is_none_or(|(round, _)| game.turn() != round)
+}
+
+/// The marks of a game a person plays (`Session`): the beginning of each
+/// of a person's turns.
+pub fn persons_turns(game: &Game, before: Option<(u32, Side)>) -> bool {
+    let person = game.controller(game.player()) == Some(&crate::setup::Controller::Person);
+    person && !game.playing_out() && before != Some((game.turn(), game.player()))
+}
+
+/// A timeline made as a game's steps are done again from its start, one at
+/// a time (`Timeline::rebuild`; `save::load_marked`, which reads each step
+/// in the game as it is when it comes): the game as it is so far, and the
+/// marks `marks` asks for so far.
+pub(crate) struct Rebuild<M> {
+    timeline: Timeline,
+    game: Game,
+    marks: M,
+}
+
+impl<M: FnMut(&Game, Option<(u32, Side)>) -> bool> Rebuild<M> {
+    /// From `start`, the game as it began: a mark there if `marks` says.
+    pub(crate) fn new(start: &Game, mut marks: M) -> Rebuild<M> {
+        let mut timeline = Timeline::begin(start);
+        let game = fresh_copy(start);
+        if marks(&game, None) {
+            timeline.mark(&game);
+        }
+        Rebuild { timeline, game, marks }
+    }
+
+    /// The game as it is now, after the steps done so far.
+    pub(crate) fn game(&self) -> &Game {
+        &self.game
+    }
+
+    /// `step` was done next: it is done again (what came of it, or why it
+    /// could not be), and a mark made after it if `marks` says.
+    pub(crate) fn redo(&mut self, step: Step) -> Result<Vec<Event>, String> {
+        let before = (self.game.turn(), self.game.player());
+        let done = self.game.redo(&step);
+        self.game.take_steps();
+        self.timeline.steps.push(step);
+        if (self.marks)(&self.game, Some(before)) {
+            self.timeline.mark(&self.game);
+        }
+        done
+    }
+
+    /// The timeline, and the game at its end.
+    pub(crate) fn finish(self) -> (Timeline, Game) {
+        (self.timeline, self.game)
     }
 }
 
