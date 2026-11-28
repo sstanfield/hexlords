@@ -13,7 +13,7 @@
 //!
 //! Not a port: the C++ had no battles.
 
-use turbo_ferret::widgets::ImageWidget;
+use turbo_ferret::widgets::{ImageWidget, TextField};
 use turbo_ferret::{ImageHandle, LayoutParams, Rect, TbId, Ui, WidgetId};
 
 use crate::game::{Combatant, Fight, describe_terrain};
@@ -84,6 +84,18 @@ pub fn points(quarters: u32) -> String {
         _ => "",
     };
     if whole == 0 && !part.is_empty() { part.to_string() } else { format!("{whole}{part}") }
+}
+
+/// The most letters a line of words has in the window: about as wide as
+/// two full stacks' cards (with every rule of battle on, the rules were
+/// one line wider than a small screen).
+const WRAP: usize = 90;
+
+/// Words in lines of at most [`WRAP`] letters, one under the other.
+fn wrapped(ui: &mut Ui, parent: WidgetId, words: &str) {
+    for line in crate::guide::wrap(words, WRAP) {
+        build::text(ui, parent, &line);
+    }
 }
 
 /// A line with a capital.
@@ -186,15 +198,12 @@ impl BattleWindow {
         };
         build::heading(ui, c, &format!("{} attacks {defender} at {place}", title(fight.attacker)));
         let cap = rules.cap.map_or(String::new(), |cap| format!(" No unit fights stronger than {cap}."));
-        build::text(
-            ui,
-            c,
-            &format!(
-                "Fought {system}; each unit takes {HITS} hits{}{}.{cap}",
-                if rules.wounds { ", and its wounds last until its side's turn ends" } else { "" },
-                if rules.blows_back { "; the loser of an exchange may hit back" } else { "" }
-            ),
+        let fought = format!(
+            "Fought {system}; each unit takes {HITS} hits{}{}.{cap}",
+            if rules.wounds { ", and its wounds last until its side's turn ends" } else { "" },
+            if rules.blows_back { "; the loser of an exchange may hit back" } else { "" }
         );
+        wrapped(ui, c, &fought);
         build::gap(ui, c, dp(ui, SPACING_DP));
 
         let mut cards: [Vec<Card>; 2] = [Vec::new(), Vec::new()];
@@ -208,7 +217,7 @@ impl BattleWindow {
                 build::gap(ui, c, dp(ui, SPACING_DP));
             }
             if which == ATTACKERS {
-                build::text(ui, c, &side_line(fight, false));
+                wrapped(ui, c, &side_line(fight, false));
             }
             // In the row as they stand in a line, however the battle is
             // fought (`line_order`); the cards are kept in the fight's
@@ -224,7 +233,7 @@ impl BattleWindow {
             made.sort_by_key(|(i, _)| *i);
             cards[which] = made.into_iter().map(|(_, card)| card).collect();
             if which == DEFENDERS {
-                build::text(ui, c, &side_line(fight, true));
+                wrapped(ui, c, &side_line(fight, true));
             }
         }
 
@@ -484,11 +493,13 @@ fn card(ui: &mut Ui, row: WidgetId, id: &str, unit: &Combatant, icon: ImageHandl
     let (width, size) = (dp(CARD_DP), dp(ICON_DP));
     ui.set_layout_params(image, Some(LayoutParams::fixed(size, size)));
     ui.with_widget::<ImageWidget, _>(image, |w, cx| w.set_image(cx, icon));
+    // A long name is cut short, not the card made wider (a full stack of
+    // them made the window wider than a small screen).
+    ui.with_widget::<TextField, _>(name, |t, _| t.squeezable = true);
     for field in [name, strength, hits] {
-        ui.set_layout_params(
-            field,
-            Some(LayoutParams { min_w: Some(width), max_w: Some(width), ..LayoutParams::default() }),
-        );
+        let mut lp = LayoutParams::default();
+        lp.set_width(width);
+        ui.set_layout_params(field, Some(lp));
     }
     ui.set_text(name, &unit.title);
     // Its strength, and what of it is bonus; or, held down by the game's
