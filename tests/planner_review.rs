@@ -1308,37 +1308,166 @@ fn under_total_fog_a_city_never_known_is_not_faced() {
     assert!(home < STEADY.home, "no home guard against what it never knew ({home})");
 }
 
+/// Under fog: Redhold, red's capital, at (5, 5) with eight militia; blue's
+/// Bluegate fourteen hexes east, seen by a red scout beside it; `more`, the
+/// rest of the cities file. Red's militia go 10: a march is five hexes.
+fn facing(mode: Mode, fog: hexlords::setup::Fog, more: &str) -> Game {
+    let mut rows = vec!["g".repeat(30); 30];
+    rows[5].replace_range(5..6, "c");
+    rows[5].replace_range(19..20, "c");
+    for line in more.lines().filter(|l| l.starts_with("city ")) {
+        let at: Vec<usize> = line.split_whitespace().skip(1).filter_map(|w| w.parse().ok()).collect();
+        rows[at[0]].replace_range(at[1]..at[1] + 1, "c");
+    }
+    let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+    let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n";
+    let cities = format!(
+        "city 5 5\nname Redhold\nside red\ncapital red\nincome 30\ngarrison militia 8\n\
+         city 5 19\nname Bluegate\nside blue\nwalls 5\ngarrison militia 8\n{more}"
+    );
+    let (map, warnings) = scenario::parse(&terrain, Some(units), Some(&cities)).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    let mut s = Setup::solo(&game.map, None, "steady");
+    s.set_players("red=steady,blue=passive").unwrap();
+    (s.mode, s.fog) = (mode, fog);
+    let mut game = game.with_setup(s);
+    place(&mut game, Side::Red, "militia", Hex::new(7, 19), 1);
+    game
+}
+
+/// `n` militia of red's camped at (25, 3), far from its cities: red's
+/// soldiers count for its pickets, one for ten (`PICKET_SOLDIERS`).
+fn camp(game: &mut Game, n: usize) {
+    place(game, Side::Red, "militia", Hex::new(25, 3), n);
+}
+
+/// Red's units on patrol, with their waypoints.
+fn beats(game: &Game) -> Vec<Vec<Hex>> {
+    game.map.units().of_side(Side::Red).filter_map(|u| u.patrol.as_ref()).map(|p| p.stops.clone()).collect()
+}
+
 #[test]
-fn under_fog_a_capital_facing_another_side_posts_a_picket_on_the_way() {
+fn under_fog_a_capital_facing_another_side_sends_a_picket_on_patrol_across_the_way() {
     for mode in [Mode::Turns, Mode::Rounds] {
-        // Redhold, red's capital, with eight militia (six its home guard);
-        // blue's Bluegate fourteen hexes east, seen by a red scout beside
-        // it. One goes out on the way to Bluegate, to see what comes (a fat
-        // stack was seen a march off, the round before it took Azrubel).
-        let mut rows = vec!["g".repeat(30); 30];
-        rows[5].replace_range(5..6, "c");
-        rows[5].replace_range(19..20, "c");
-        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
-        let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n";
-        let cities = "city 5 5\nname Redhold\nside red\ncapital red\nincome 30\ngarrison militia 8\n\
-                      city 5 19\nname Bluegate\nside blue\nwalls 5\ngarrison militia 8\n";
-        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
-        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
-        let mut s = Setup::solo(&game.map, None, "steady");
-        s.set_players("red=steady,blue=passive").unwrap();
-        (s.mode, s.fog) = (mode, hexlords::setup::Fog::On);
-        let mut game = game.with_setup(s);
+        // One of the eight (six its home guard) patrols, never attacking,
+        // two marches out toward Bluegate (no further than halfway), across
+        // the way and off the road: a fat stack was seen a march off, the
+        // round before it took Azrubel, and green came over open ground.
+        let mut game = facing(mode, hexlords::setup::Fog::On, "");
+        camp(&mut game, 6);
         let redhold = Hex::new(5, 5);
-        let garrison: Vec<UnitId> = game.map.units_at(redhold).to_vec();
-        place(&mut game, Side::Red, "militia", Hex::new(7, 19), 1);
         agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
-        let out: Vec<Hex> = garrison
-            .iter()
-            .filter_map(|id| game.map.units().get(*id))
-            .map(|u| u.route.last().copied().unwrap_or(u.pos()))
-            .filter(|h| *h != redhold)
-            .collect();
-        assert_eq!(out.len(), 1, "{mode:?}: one goes out: {out:?}");
-        assert!(out[0].col > redhold.col, "{mode:?}: toward Bluegate: {out:?}");
+        let beats = beats(&game);
+        assert_eq!(beats.len(), 1, "{mode:?}: one picket: {beats:?}");
+        let beat = &beats[0];
+        assert!(
+            beat.iter().all(|h| h.distance(redhold) == 7 && h.col > redhold.col + 3),
+            "{mode:?}: out toward Bluegate: {beat:?}"
+        );
+        assert!(beat[0].row != beat[1].row, "{mode:?}: across the way: {beat:?}");
+        let attack = game.map.units().of_side(Side::Red).find_map(|u| u.patrol.as_ref()).unwrap().attack;
+        assert_eq!(attack, None, "{mode:?}: a picket sees, it does not fight");
+    }
+}
+
+#[test]
+fn a_picket_is_left_to_its_patrol_turn_after_turn() {
+    // Given another order, its patrol would end: two turns on, it still
+    // patrols the beat it was given.
+    let mut game = facing(Mode::Turns, hexlords::setup::Fog::On, "");
+    camp(&mut game, 6);
+    let mut planner = Planner::new(Style { opening: 0, ..STEADY });
+    agents::play_turn(&mut game, &mut planner);
+    let first = beats(&game);
+    assert_eq!(first.len(), 1);
+    for _ in 0..2 {
+        agents::play_turn(&mut game, agents::by_name("passive").unwrap().as_mut());
+        agents::play_turn(&mut game, &mut planner);
+    }
+    assert_eq!(beats(&game), first);
+}
+
+#[test]
+fn under_fog_each_city_facing_another_side_keeps_a_picket() {
+    // Redgate, a city of red's twelve rows south of Redhold, also within
+    // four marches of Bluegate, with eight militia: its own picket, its
+    // beat not near Redhold's.
+    let more = "city 17 9\nname Redgate\nside red\nincome 10\ngarrison militia 8\n";
+    let mut game = facing(Mode::Turns, hexlords::setup::Fog::On, more);
+    camp(&mut game, 4);
+    agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+    let beats = beats(&game);
+    assert_eq!(beats.len(), 2, "two pickets: {beats:?}");
+    assert!(beats.iter().any(|b| b.iter().all(|h| h.row >= 9)), "one out from Redgate: {beats:?}");
+}
+
+#[test]
+fn a_side_of_few_soldiers_keeps_no_picket() {
+    // Nine: late in a game, three of an army of seven went on patrol, and
+    // no side could finish another.
+    let mut game = facing(Mode::Turns, hexlords::setup::Fog::On, "");
+    agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+    assert!(beats(&game).is_empty(), "{:?}", beats(&game));
+}
+
+#[test]
+fn without_fog_nobody_patrols_and_nobody_is_kept_in_reserve() {
+    // What it sees it answers (`recall`): the no-fog game, which the map's
+    // balance is tuned on, is played as it was.
+    let more = "city 17 9\nname Redgate\nside red\nincome 10\ngarrison militia 8\n";
+    let mut game = facing(Mode::Turns, hexlords::setup::Fog::Off, more);
+    let redhold = Hex::new(5, 5);
+    place(&mut game, Side::Red, "militia", Hex::new(5, 3), 8);
+    agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+    assert!(beats(&game).is_empty());
+    let beside = game
+        .map
+        .units()
+        .of_side(Side::Red)
+        .filter(|u| {
+            let to = u.route.last().copied().unwrap_or(u.pos());
+            to.distance(redhold) == 1
+        })
+        .count();
+    assert_eq!(beside, 0, "no reserve beside Redhold");
+}
+
+#[test]
+fn under_fog_a_capital_facing_another_side_keeps_a_standing_reserve_beside_it() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Twelve militia free two hexes west of Redhold (and two of its
+        // eight): a quarter of the field army stands on the hex beside it
+        // nearest Bluegate, the rest go about their business. Facing a side
+        // that holds more cities than red, half does. (Blue's army was
+        // thirty hexes off when green's eights came.)
+        for (more, wanted) in [("", 3), ("city 25 25\nname Blueholm\nside blue\ngarrison militia\n", 6)] {
+            let mut game = facing(mode, hexlords::setup::Fog::On, more);
+            if !more.is_empty() {
+                // (Red has seen Blueholm.)
+                place(&mut game, Side::Red, "militia", Hex::new(25, 23), 1);
+            }
+            let redhold = Hex::new(5, 5);
+            place(&mut game, Side::Red, "militia", Hex::new(5, 3), 6);
+            place(&mut game, Side::Red, "militia", Hex::new(6, 3), 6);
+            agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+            // (Beside Redhold, on its side toward Bluegate.)
+            let stands = |h: Hex| {
+                game.map
+                    .units()
+                    .of_side(Side::Red)
+                    .filter(|u| u.patrol.is_none() && u.route.last().copied().unwrap_or(u.pos()) == h)
+                    .count()
+            };
+            let (post, at_post) = game
+                .map
+                .neighbours(redhold)
+                .map(|h| (h, stands(h)))
+                .max_by_key(|(h, n)| (*n, std::cmp::Reverse((h.row, h.col))))
+                .unwrap();
+            assert!(post.col > redhold.col, "{mode:?}: toward Bluegate: {post:?}");
+            assert!(at_post >= wanted && at_post <= wanted + 1, "{mode:?}: {wanted} stand beside Redhold ({at_post})");
+            let home = game.map.units().of_side(Side::Red).filter(|u| u.pos() == redhold && u.route.is_empty()).count();
+            assert!(home >= STEADY.home, "{mode:?}: the home guard stays in ({home})");
+        }
     }
 }

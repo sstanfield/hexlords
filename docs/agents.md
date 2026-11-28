@@ -161,10 +161,24 @@ Each turn, order by order, it:
    on); and under fog, where a stack is seen a march off, too late to call
    an army home, its capital within three marches of another side's city
    keeps its style's `home` guard (steady six, bold five, careful eight),
-   and a picket: its fastest soldier near home, out a march and a half on
-   the way to the nearest enemy city it knows, to see what comes before it
-   strikes (ondaril under fog, 8 games: blue 4.8 cities at round 100, was
-   1.5; Azrubel fell in 5, was 7) (not `novice`);
+   and its cities facing another side's (its capital first, `pickets`:
+   steady three, bold two, careful four, and one for ten of its soldiers
+   at the most) keep a picket each on patrol
+   (`Order::Patrol`, never attacking; the owner: "utilize the patrol
+   feature to get better coverage"): its fastest soldier near the city,
+   back and forth across the way to the nearest enemy city it knows, a
+   march and a half out and half a march either side, off the road as
+   well, to see what comes before it strikes; and its capital keeps a
+   standing reserve on the hex beside it nearest the enemy (`reserve`:
+   steady six, bold four, careful eight at the most): a quarter of its
+   soldiers that keep no city (half, facing a side that holds more cities
+   than it as far as it knows), three at the least, which strikes what it
+   sees within a march of the capital at its odds and goes in when the
+   capital needs it (ondaril under fog, 16 games, round 100: blue 7.2
+   cities in turns, was 4.4, green 16.9, was 19.6; in rounds about the
+   same, 3.3 and 18.7, was 3.8 and 19.8. Patrols two marches out, and a
+   reserve taken from the garrisons of the cities near the capital, did
+   worse: units behind walls are worth more there) (not `novice`);
 3. strikes where the game's own odds (`Game::battle_forecast`, with the
    rules in them) are good enough for its style (its commander stays out
    of an attack its soldiers make without it, and goes into one they

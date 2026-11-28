@@ -99,8 +99,12 @@ impl Planner {
         if let Some(order) = self.recall(game, (side, sight), &free) {
             return order;
         }
-        // Under fog, a picket out on the way the enemy would come.
-        if let Some(order) = self.picket(game, (side, sight), &free) {
+        // Under fog, pickets out on the ways the enemy would come, and a
+        // reserve beside its capital.
+        if let Some(order) = self.patrols(game, (side, sight), &free) {
+            return order;
+        }
+        if let Some(order) = self.standing_reserve(game, (side, sight), (&free, staying)) {
             return order;
         }
 
