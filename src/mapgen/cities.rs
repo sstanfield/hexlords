@@ -425,7 +425,7 @@ pub fn hemmed(capitals: &[Hex]) -> f64 {
             .filter(|(j, _)| *j != i)
             .map(|(_, b)| {
                 let (u, v) = center(*b);
-                (v - y).atan2(u - x).to_degrees()
+                degrees(v - y, u - x)
             })
             .collect();
         if angles.len() < 2 {
@@ -439,6 +439,42 @@ pub fn hemmed(capitals: &[Hex]) -> f64 {
         short += (180.0 - widest).max(0.0);
     }
     short
+}
+
+/// The angle of the direction (`x`, `y`) from the x axis, in degrees, -180
+/// to 180: `atan2`, from `+ - * /` and `sqrt` alone. (The system's `atan2`
+/// may differ in its last bits from one platform to another, and where the
+/// capitals go follows this: the same seed would make another map there.)
+pub fn degrees(y: f64, x: f64) -> f64 {
+    use std::f64::consts::PI;
+    let (ax, ay) = (x.abs(), y.abs());
+    let (small, big) = if ay > ax { (ax, ay) } else { (ay, ax) };
+    if big == 0.0 {
+        return 0.0;
+    }
+    // atan of 0 to 1: brought under tan 15 degrees (atan a = 30 degrees +
+    // atan of (a sqrt 3 - 1) / (a + sqrt 3)), then its series, to the last
+    // bit or so.
+    let a = small / big;
+    let sqrt3 = 3f64.sqrt();
+    let (base, t) = if a > 2.0 - sqrt3 { (PI / 6.0, (a * sqrt3 - 1.0) / (a + sqrt3)) } else { (0.0, a) };
+    let (t2, mut term, mut sum) = (t * t, t, 0.0);
+    for k in 0..12 {
+        let n = f64::from(2 * k + 1);
+        sum += if k % 2 == 0 { term / n } else { -term / n };
+        term *= t2;
+    }
+    let mut r = base + sum;
+    if ay > ax {
+        r = PI / 2.0 - r;
+    }
+    if x < 0.0 {
+        r = PI - r;
+    }
+    if y < 0.0 {
+        r = -r;
+    }
+    r * (180.0 / PI)
 }
 
 /// The land a neutral city may be on, and the travel to it from the
