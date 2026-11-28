@@ -240,10 +240,11 @@ random map made there; the preview beside the settings can be looked over
 like the game's), how to play (turns or rounds, above), the order of the
 turns (the same each round, or drawn anew; in rounds always drawn, since it
 says who goes first of two there at the same moment, and the choice is
-greyed out), the battles (lines, or strength against strength; how much
-chance, from 0 to 10; whether wounds last and whether the loser of an exchange may hit back;
-a cap of 9 on a unit's strength), the gold each side starts with, fog of war
-(off, on, or total), and who plays each side, a person or the computer (a
+greyed out), how battles go (one way for now: strength against strength,
+wounds lasting, the loser of an exchange hitting back; the others are the
+command line's), the units' pictures (a map that has sets of them: which
+to draw with), the gold each side starts with, fog of war (off or on;
+total fog is the command line's), and who plays each side, a person or the computer (a
 click on Computer again goes through its styles). Several people take turns
 at one screen (hotseat): between two people's turns a screen hides the map
 until the next one says they are there.
