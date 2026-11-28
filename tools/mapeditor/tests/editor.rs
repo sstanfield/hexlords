@@ -740,6 +740,14 @@ fn a_map_directory_is_opened_and_saved_whole() {
         "{}",
         e.message()
     );
+    // So does painting it away with its letter, or with Enter, at once, as
+    // a click does.
+    for paint in ["key:g", "press:terrain_g,enter"] {
+        key(&mut e, 'z', Modifiers::CTRL);
+        assert!(!e.message().contains("do not fit"), "{}", e.message());
+        script::run(&mut e, &format!("cursor:4:4,{paint}")).unwrap();
+        assert!(e.message().starts_with("The cities do not fit the terrain now: "), "{paint}: {}", e.message());
+    }
     // A new city tile without an entry is said too, more quietly.
     key(&mut e, 'z', Modifiers::CTRL);
     push(&mut e, "terrain_c");

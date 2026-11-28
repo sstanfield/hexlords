@@ -403,9 +403,7 @@ impl Editor {
                 }
                 MapCommand::Release => {
                     self.stroke = None;
-                    if self.history.commit() > 0 {
-                        self.terrain_done();
-                    }
+                    self.step_done();
                 }
                 MapCommand::Key(MapKey::Enter) if self.mode == Mode::Terrain => self.use_tool_at_cursor(),
                 // Esc, in the cities or the units: back to the terrain.
@@ -606,7 +604,7 @@ impl Editor {
                 if let Some(kind) = TileType::from_char(ch) {
                     self.set_brush(kind);
                     self.paint(self.map().cursor);
-                    self.history.commit();
+                    self.step_done();
                 }
             }
         }
@@ -684,7 +682,15 @@ impl Editor {
     /// Enter or Space: the tool at the cursor, as one step.
     fn use_tool_at_cursor(&mut self) {
         self.use_tool(self.map().cursor);
-        self.history.commit();
+        self.step_done();
+    }
+
+    /// A gesture on the terrain is over: a step, and the map made again
+    /// from it and the records (as at the end of a drag).
+    fn step_done(&mut self) {
+        if self.history.commit() > 0 {
+            self.terrain_done();
+        }
     }
 
     /// Paint along the pointer's way from `from` to `to` (points of the map
