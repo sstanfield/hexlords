@@ -17,7 +17,7 @@ use std::path::Path;
 use turbo_ferret::widgets::ImageWidget;
 use turbo_ferret::{ImageHandle, LayoutParams, Point, Rect, TbId, Ui, Visibility, WidgetId};
 
-use crate::render::{AssetDirs, unit_icon};
+use crate::render::{AssetDirs, PictureSet, unit_icon};
 use crate::state::{DEFAULT_UNIT_IMAGE, MAX_STACK, Map, Side, Unit, UnitId};
 
 /// How many boxes the stack has for units: one for each a hex can hold. Its
@@ -84,35 +84,68 @@ pub fn icon_key(map: &Map, unit: &Unit) -> IconKey {
 }
 
 /// The units' icons drawn so far, for the UI, and where their pictures come
-/// from (the map's own assets first).
+/// from (the map's own assets first; the set of them chosen, if the map has
+/// sets): a unit of the viewer's side is drawn with the set's pictures of
+/// ours, another side's with those of theirs.
 pub struct Icons {
     assets: AssetDirs,
-    made: HashMap<IconKey, ImageHandle>,
+    /// The side whose units are ours (none: every unit is drawn as ours).
+    viewer: Option<Side>,
+    /// By the key, and whether the unit is another side's.
+    made: HashMap<(IconKey, bool), ImageHandle>,
 }
 
 impl Icons {
     pub fn new(assets: &Path, map_assets: Option<&Path>) -> Icons {
-        Icons { assets: AssetDirs::new(assets, map_assets), made: HashMap::new() }
+        Icons { assets: AssetDirs::new(assets, map_assets), viewer: None, made: HashMap::new() }
+    }
+
+    /// Draw the units with the set of pictures `set` (none: as the asset
+    /// directories have them) from now on: the icons drawn so far go.
+    pub fn use_set(&mut self, set: Option<&PictureSet>) {
+        if self.assets.set() != set {
+            self.assets = self.assets.clone().with_set(set);
+            self.made.clear();
+        }
+    }
+
+    /// The set of pictures the units are drawn with, if one is chosen.
+    pub fn set(&self) -> Option<&PictureSet> {
+        self.assets.set()
+    }
+
+    /// The side whose units are ours from now on (the person at the
+    /// screen; none: every unit is drawn as ours).
+    pub fn set_viewer(&mut self, viewer: Option<Side>) {
+        self.viewer = viewer;
+    }
+
+    /// True if a unit of `side` is drawn as another side's.
+    pub fn theirs(&self, side: Side) -> bool {
+        self.viewer.is_some_and(|v| v != side)
     }
 
     /// The icon of a unit whose kind is drawn with `image`, of `side`, for
     /// the UI: drawn the first time it is asked for. A picture that cannot
     /// be read is the default unit's; if that cannot be read either, the
-    /// disc alone.
+    /// disc alone. The image is named by the file of its picture (and the
+    /// rest of the key), so a test can tell which it is.
     pub fn get(&mut self, ui: &mut Ui, key: &IconKey) -> ImageHandle {
-        if let Some(handle) = self.made.get(key) {
+        let theirs = self.theirs(key.1);
+        if let Some(handle) = self.made.get(&(key.clone(), theirs)) {
             return handle.clone();
         }
         let (image, side, level, defending) = key;
-        let picture = self.assets.image(image).or_else(|_| self.assets.image(DEFAULT_UNIT_IMAGE)).ok();
+        let picture = self.assets.image_as(image, theirs).or_else(|_| self.assets.image_as(DEFAULT_UNIT_IMAGE, theirs));
         let size = ui.dimension_converter().dp_to_px(ICON_DP);
-        let mut icon = unit_icon(picture.as_ref(), *side, *level, size);
+        let mut icon = unit_icon(picture.as_ref().ok().map(|(picture, _)| picture), *side, *level, size);
         if *defending {
             icon = crate::render::unit_icon::defender_badge(icon);
         }
-        let name = format!("unit icon {image} {side:?} {level} {defending} {size}");
+        let file = picture.map_or("no picture".to_string(), |(_, file)| file.display().to_string());
+        let name = format!("unit icon {file} {side:?} {level} {defending} {size}");
         let handle = ui.image_from_pixels(&name, icon.size, &icon.rgba);
-        self.made.insert(key.clone(), handle.clone());
+        self.made.insert((key.clone(), theirs), handle.clone());
         handle
     }
 }
@@ -147,8 +180,8 @@ struct Slot {
     button: WidgetId,
     icon: WidgetId,
     numbers: Text,
-    /// The icon it shows now.
-    shows: Option<IconKey>,
+    /// The icon it shows now, and whether as another side's unit.
+    shows: Option<(IconKey, bool)>,
     /// Its unit is not on the hex yet (in rounds: on its way to join the
     /// stack), and the box is in the color of those (`COMING_SKIN`).
     coming: bool,
@@ -242,9 +275,9 @@ impl StackBar {
     pub fn show(&mut self, ui: &mut Ui, icons: &mut Icons, shows: &[Option<BoxShows>], leader_word: &str) {
         for (i, slot) in self.slots.iter_mut().enumerate() {
             let unit = shows.get(i).and_then(Option::as_ref);
-            let key = unit.map(|u| u.icon.clone());
+            let key = unit.map(|u| (u.icon.clone(), icons.theirs(u.icon.1)));
             if slot.shows != key {
-                let handle = key.as_ref().map_or(ImageHandle::default(), |key| icons.get(ui, key));
+                let handle = key.as_ref().map_or(ImageHandle::default(), |(key, _)| icons.get(ui, key));
                 ui.with_widget::<ImageWidget, _>(slot.icon, |w, cx| w.set_image(cx, handle));
                 slot.shows = key;
             }
@@ -297,7 +330,22 @@ impl StackBar {
     /// The picture the `i`th box shows (0: the leader's): the image of the
     /// unit's kind and its side (`None` for an empty box).
     pub fn icon(&self, i: usize) -> Option<(&str, Side)> {
-        self.slots.get(i)?.shows.as_ref().map(|(image, side, _, _)| (image.as_str(), *side))
+        self.slots.get(i)?.shows.as_ref().map(|((image, side, _, _), _)| (image.as_str(), *side))
+    }
+
+    /// The image the `i`th box shows (0: the leader's; empty for an empty
+    /// box): its name says which picture it is (`Icons::get`).
+    pub fn image(&self, ui: &Ui, i: usize) -> ImageHandle {
+        let Some(slot) = self.slots.get(i) else { return ImageHandle::default() };
+        ui.get::<ImageWidget>(slot.icon).map_or(ImageHandle::default(), |w| w.image().clone())
+    }
+
+    /// Forget what the boxes show: they are drawn again when next shown
+    /// (the pictures changed).
+    pub fn forget(&mut self) {
+        for slot in &mut self.slots {
+            slot.shows = None;
+        }
     }
 
     /// The tip says `lines` (as many as it has room for), over the widget

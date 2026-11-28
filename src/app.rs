@@ -270,7 +270,8 @@ impl<S: Scene> App<S> {
         // The game's own pipelines and textures live on the renderer's context.
         let ctx = renderer.context_mut();
         let pipelines = Pipelines::new(ctx).map_err(|e| format!("shader: {e}"))?;
-        let dirs = AssetDirs::new(&assets, scene.screen().game.assets.as_deref());
+        let screen = scene.screen();
+        let dirs = AssetDirs::new(&assets, screen.game.assets.as_deref()).with_set(screen.pictures.as_ref());
         let map_renderer = MapRenderer::new(ctx, dirs)?;
         Ok(App {
             assets,
@@ -338,8 +339,9 @@ impl<S: Scene> App<S> {
         let screen = scene.screen();
         let ctx = self.renderer.context_mut();
 
-        // Another map may have been opened, with pictures of its own.
-        let dirs = AssetDirs::new(&self.assets, screen.game.assets.as_deref());
+        // Another map may have been opened, with pictures of its own, or
+        // another set of them chosen.
+        let dirs = AssetDirs::new(&self.assets, screen.game.assets.as_deref()).with_set(screen.pictures.as_ref());
         if dirs != *self.map_renderer.dirs() && self.refused.as_ref() != Some(&dirs) {
             match self.map_renderer.set_dirs(ctx, dirs.clone()) {
                 Ok(()) => self.refused = None,

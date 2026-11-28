@@ -844,10 +844,10 @@ fn the_maps_in_the_repository_are_good() {
 
 #[test]
 fn the_format_pages_units_and_cities_are_read_as_it_says() {
-    use hexlords::state::scenario::{parse_cities, parse_units};
+    use hexlords::state::scenario::{parse_cities, parse_unit_sets, parse_units};
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let page = std::fs::read_to_string(root.join("docs/map-format.md")).unwrap();
-    let (mut units, mut cities) = (0, 0);
+    let (mut units, mut cities, mut sets) = (0, 0, 0);
     // Every other piece between the fences is a block of the page.
     for block in page.split("```").skip(1).step_by(2) {
         let block = block.trim_start_matches(|c: char| c != '\n');
@@ -873,10 +873,20 @@ fn the_format_pages_units_and_cities_are_read_as_it_says() {
                 assert_eq!(costs, [None, Some(10)]);
                 cities += 1;
             }
+            Some(first) if first.starts_with("set ") => {
+                let read = parse_unit_sets(block).unwrap_or_else(|e| panic!("{e}"));
+                let names: Vec<(&str, &str, Option<&str>)> =
+                    read.iter().map(|s| (s.name.as_str(), s.units.as_str(), s.opunits.as_deref())).collect();
+                assert_eq!(
+                    names,
+                    [("Pictures", "pictures", None), ("NATO Icons", "nato_icons/units", Some("nato_icons/op-units"))]
+                );
+                sets += 1;
+            }
             _ => {}
         }
     }
-    assert_eq!((units, cities), (2, 1), "the page has an example of each, and of a ship");
+    assert_eq!((units, cities, sets), (2, 1, 1), "the page has an example of each, of a ship, and of the sets");
 }
 
 #[test]
@@ -929,4 +939,27 @@ fn f1_opens_the_editors_help() {
     special(&mut e, SpecialKey::F1);
     special(&mut e, SpecialKey::Esc);
     assert!(!e.screen.help_open());
+}
+
+#[test]
+fn a_map_with_sets_of_pictures_is_drawn_with_its_first() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor-picture-sets");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("assets/signs")).unwrap();
+    std::fs::create_dir_all(dir.join("assets/nato")).unwrap();
+    std::fs::write(dir.join("terrain.map"), format!("20\n20\n{}\n", vec!["g".repeat(20); 20].join("\n"))).unwrap();
+    std::fs::copy(assets().join("units/militia.png"), dir.join("assets/signs/dragon.png")).unwrap();
+    std::fs::write(dir.join("assets/units"), "set Signs\nunits signs\nset NATO\nunits nato\n").unwrap();
+
+    let mut e = editor();
+    assert_eq!(e.picture_set(), None);
+    set_file(&mut e, &dir);
+    push(&mut e, "open");
+    assert!(e.message().starts_with("Opened "), "{}", e.message());
+    assert_eq!(e.picture_set().map(|s| s.name.as_str()), Some("Signs"));
+    assert_eq!(e.screen.pictures.as_ref().map(|s| s.name.as_str()), Some("Signs"), "what the window draws with");
+    // A new map has none.
+    push(&mut e, "new");
+    assert_eq!(e.picture_set(), None);
+    let _ = std::fs::remove_dir_all(&dir);
 }

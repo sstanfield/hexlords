@@ -6,6 +6,8 @@
 //! size, sides, cities, temples, cities at sea and in the air, and seed, made
 //! with a button and shown before the game starts. And the games that were
 //! left before they were over (`save`): each can be played on, or deleted.
+//! A map with sets of pictures for its units (`assets/units` a file) offers
+//! them, when it has two or more: the person's choice, not the game's.
 //!
 //! Not a port: the C++ started its demo at once.
 
@@ -22,6 +24,7 @@ use crate::help::HelpSection;
 use crate::mapgen::config::{Config, DENSITIES, PRESETS, SIZES, Size as MapSize, TEMPLE_CHOICES};
 use crate::mapgen::reach::{MoveClass, movement_class};
 use crate::platform;
+use crate::render::PictureSet;
 use crate::save::{self, Summary};
 use crate::screen::{MapScreen, Scene};
 use crate::setup::{Controller, Fog, Mode, Setup, TurnOrder};
@@ -70,6 +73,11 @@ pub const COMPUTER: &str = "steady";
 /// Computer button goes through them (`agents`, `planner`).
 pub const COMPUTERS: [&str; 5] = ["steady", "bold", "careful", "novice", "simple"];
 
+/// The button of the chosen map's `i`th set of pictures.
+pub fn pictures_id(i: usize) -> String {
+    format!("pictures_{i}")
+}
+
 /// The buttons of the `i`th game in progress: play on, delete.
 pub fn continue_id(i: usize) -> String {
     format!("saved_continue_{i}")
@@ -110,6 +118,8 @@ const MINIMAP_HEIGHT_SHARE: f32 = 0.3;
 const SPACING_DP: i32 = 5;
 /// The list of maps: how high it is at most, in dp.
 const MAPS_DP: i32 = 140;
+/// How many of a map's sets of pictures a row of buttons has.
+const PICTURES_A_ROW: usize = 3;
 
 /// The maps there are to play: the game's (`assets/maps`: a `.map` file, or a
 /// directory with a `terrain.map`), and the owner's private ones beside the
@@ -159,6 +169,15 @@ pub struct NewGame {
     /// could not be.
     resume: Option<PathBuf>,
     resume_problem: Option<String>,
+    /// The chosen map's sets of pictures (none if its `units` is a
+    /// directory), and what is wrong with its file of them, if anything.
+    /// The one chosen is the screen's (`MapScreen::pictures`), which draws
+    /// the map with it.
+    sets: Vec<PictureSet>,
+    sets_problem: Option<String>,
+    /// The name of the set the person chose last (here, or kept in the
+    /// settings): chosen for a map that has a set of that name.
+    preferred: Option<String>,
 }
 
 /// A random map's settings (a generator's config), and whether one was made
@@ -213,6 +232,7 @@ impl NewGame {
                 ("Turns, Rounds", "How to play: one side after the other; or all sides give their orders, then the round plays out at once"),
                 ("Order of turns", "The same each round, or drawn anew (in rounds always drawn: who steps first as a round plays out)"),
                 ("Battles", "Strength against strength: wounds stay until a side's turn ends, and the loser of an exchange may hit back"),
+                ("Pictures", "A map with sets of pictures for its units: which to draw them with (yours, and the others')"),
                 ("Gold", "What each side's treasury holds at the start"),
                 ("Fog of war", "Each side sees only what is near its units and cities"),
                 ("Person, Computer", "Who plays each side: several people take turns at the screen (Computer again: its next style)"),
@@ -260,6 +280,9 @@ impl NewGame {
             deleting: None,
             resume: None,
             resume_problem: None,
+            sets: Vec::new(),
+            sets_problem: None,
+            preferred: None,
         };
         new_game.apply_layout_sizes();
         match pick {
@@ -320,6 +343,43 @@ impl NewGame {
         self.rebuild();
     }
 
+    /// The set of pictures called `name` is chosen for the maps that have
+    /// one of that name (the one chosen last, kept in the settings), from
+    /// now on: for the map shown, too.
+    pub fn prefer_pictures(&mut self, name: Option<String>) {
+        self.preferred = name;
+        self.screen.pictures = PictureSet::choose(&self.sets, self.preferred.as_deref());
+        self.rebuild();
+    }
+
+    /// The chosen map's sets of pictures (none: its units' pictures are a
+    /// directory, or it has none).
+    pub fn picture_sets(&self) -> &[PictureSet] {
+        &self.sets
+    }
+
+    /// The set of pictures the game will draw its units with, if the map
+    /// has sets.
+    pub fn pictures(&self) -> Option<&PictureSet> {
+        self.screen.pictures.as_ref()
+    }
+
+    /// The name of the set the person chose, if the map offered a choice
+    /// (two sets or more): to remember for the next game.
+    pub fn chosen_pictures(&self) -> Option<&str> {
+        self.pictures().map(|set| set.name.as_str()).filter(|_| self.sets.len() > 1)
+    }
+
+    /// Read the shown map's sets of pictures, and choose the one preferred
+    /// (else the first).
+    fn find_sets(&mut self) {
+        (self.sets, self.sets_problem) = match PictureSet::all_of(self.screen.game.assets.as_deref()) {
+            Ok(sets) => (sets, None),
+            Err(e) => (Vec::new(), Some(format!("{e}: the units are drawn with the game's pictures"))),
+        };
+        self.screen.pictures = PictureSet::choose(&self.sets, self.preferred.as_deref());
+    }
+
     /// The maps it offers.
     pub fn maps(&self) -> &[PathBuf] {
         &self.maps
@@ -356,6 +416,7 @@ impl NewGame {
         if !self.random.as_ref().is_some_and(|r| r.made) {
             self.screen.set_game(Game::new(Map::new(20, 20, TileType::Water).expect("20 x 20 is a valid map")));
             self.setup.seats.clear();
+            self.find_sets();
         }
         self.rebuild();
     }
@@ -399,6 +460,7 @@ impl NewGame {
         setup.fog = self.setup.fog;
         self.setup = setup;
         self.screen.set_game(game);
+        self.find_sets();
     }
 
     /// A random map's setting changed: it is to be made again.
@@ -408,6 +470,7 @@ impl NewGame {
         }
         self.screen.set_game(Game::new(Map::new(20, 20, TileType::Water).expect("20 x 20 is a valid map")));
         self.setup.seats.clear();
+        self.find_sets();
     }
 
     /// How the game will be set up.
@@ -546,6 +609,23 @@ impl NewGame {
         if let (Some(facts), None) = (&facts, &self.random) {
             let line = build::text(ui, c, facts);
             ui.set_id(line, TbId::new(MAP_FACTS_ID));
+        }
+        // The map's sets of pictures, if it offers a choice: a button each,
+        // a few to a row.
+        if self.sets.len() > 1 && self.problem.is_none() {
+            build::gap(ui, c, space);
+            build::heading(ui, c, "Pictures");
+            let chosen = self.screen.pictures.as_ref().map(|set| set.name.as_str());
+            for (n, sets) in self.sets.chunks(PICTURES_A_ROW).enumerate() {
+                let row = build::row(ui, c, space);
+                for (j, set) in sets.iter().enumerate() {
+                    let button = build::button(ui, row, &pictures_id(n * PICTURES_A_ROW + j), &set.name);
+                    press(ui, button, "pictures", chosen == Some(set.name.as_str()));
+                }
+            }
+        }
+        if let Some(problem) = self.sets_problem.as_ref().filter(|_| self.problem.is_none()) {
+            build::text(ui, c, problem);
         }
         if let (Some(random), Some((_, ships, flyers))) = (&self.random, &self.template) {
             let cfg = &random.config;
@@ -738,6 +818,10 @@ impl NewGame {
             } else if id == TbId::new(MODE_ROUNDS_ID) {
                 self.setup.mode = Mode::Rounds;
                 self.rebuild();
+            } else if let Some(i) = (0..self.sets.len()).find(|i| id == TbId::new(&pictures_id(*i))) {
+                // (The button is pressed by its group: nothing to build again.)
+                self.screen.pictures = self.sets.get(i).cloned();
+                self.preferred = self.screen.pictures.as_ref().map(|set| set.name.clone());
             } else if id == TbId::new(FOG_OFF_ID) {
                 self.setup.fog = Fog::Off;
             } else if id == TbId::new(FOG_ON_ID) {

@@ -5,7 +5,8 @@
 //! over is kept in a file (`save`), if the shell was told where
 //! (`keep_games_in`): the new game screen lists those, to be played on.
 //! A game the computer plays alone, new or kept, is watched instead
-//! (`simulation`).
+//! (`simulation`). The set of a map's pictures chosen last goes from one
+//! game to the next, and is kept in the settings: by its name.
 //!
 //! Not a port: the C++ started its demo at once.
 
@@ -15,6 +16,7 @@ use turbo_ferret::Size;
 
 use crate::new_game::NewGame;
 use crate::options_window::Options;
+use crate::render::PictureSet;
 use crate::screen::{MapScreen, Scene};
 use crate::session::Session;
 use crate::setup::Controller;
@@ -46,6 +48,10 @@ pub struct Shell {
     /// the skin's nearest, which does not say it back).
     ui_scale: u32,
     system_dpi: Option<i32>,
+    /// The name of the set of a map's pictures chosen last (on the new game
+    /// screen, or kept in the settings): a map that has a set of that name
+    /// is drawn with it, another with its first.
+    pictures: Option<String>,
 }
 
 impl Shell {
@@ -54,14 +60,22 @@ impl Shell {
         let screen = NewGame::new(assets, viewport, dpi, chosen)?;
         let now = Now::NewGame(Box::new(screen));
         let (options, ui_scale, system_dpi) = (Options::default(), 100, None);
-        Ok(Shell { assets: assets.to_path_buf(), now, options, saves: None, ui_scale, system_dpi })
+        Ok(Shell { assets: assets.to_path_buf(), now, options, saves: None, ui_scale, system_dpi, pictures: None })
     }
 
     /// Begin with a game.
     pub fn playing(assets: &Path, session: Session) -> Shell {
         let options = session.options();
         let now = Now::Playing(Box::new(session));
-        Shell { assets: assets.to_path_buf(), now, options, saves: None, ui_scale: 100, system_dpi: None }
+        Shell {
+            assets: assets.to_path_buf(),
+            now,
+            options,
+            saves: None,
+            ui_scale: 100,
+            system_dpi: None,
+            pictures: None,
+        }
     }
 
     /// Begin by watching a game the computer plays alone.
@@ -74,7 +88,35 @@ impl Shell {
             saves: None,
             ui_scale: 100,
             system_dpi: None,
+            pictures: None,
         }
+    }
+
+    /// The set of pictures called `name` was the one chosen last (kept in
+    /// the settings; none: no name known): what shows now is drawn with it,
+    /// if its map has a set of that name, else with its first (a game from
+    /// the command line or a saved one; the new game screen's map).
+    pub fn remember_pictures(&mut self, name: Option<String>) {
+        if name.is_some() {
+            self.pictures = name;
+        }
+        let name = self.pictures.clone();
+        match &mut self.now {
+            Now::NewGame(screen) => screen.prefer_pictures(name),
+            Now::Playing(session) => {
+                let set = PictureSet::for_map(session.screen.game.assets.as_deref(), name.as_deref());
+                session.use_pictures(set);
+            }
+            Now::Watching(simulation) => {
+                let set = PictureSet::for_map(simulation.screen.game.assets.as_deref(), name.as_deref());
+                simulation.use_pictures(set);
+            }
+        }
+    }
+
+    /// The name of the set of pictures chosen last, if one was.
+    pub fn pictures(&self) -> Option<&str> {
+        self.pictures.as_deref()
     }
 
     /// The interface's size the screen was built at (`--ui-scale`, the
@@ -94,6 +136,7 @@ impl Shell {
     /// the same game (its windows close); the size kept in the settings.
     fn rebuild(&mut self, viewport: Size, dpi: i32) {
         let Now::Playing(session) = &mut self.now else { return };
+        let pictures = session.pictures().cloned();
         let parts = session.take_parts();
         let options = parts.options;
         // The system's DPI (or, not told, from the one it was built at).
@@ -101,6 +144,7 @@ impl Shell {
         let dpi = crate::app::ui_dpi(system, Some(options.ui_scale));
         match Session::with_options(&self.assets, viewport, dpi, parts.game.clone(), options) {
             Ok(mut fresh) => {
+                fresh.use_pictures(pictures);
                 fresh.carry(parts);
                 self.now = Now::Playing(Box::new(fresh));
                 (self.ui_scale, self.options) = (options.ui_scale, options);
@@ -185,11 +229,22 @@ impl Shell {
         }
         match &mut self.now {
             Now::NewGame(screen) if screen.wants_to_start() => {
+                // (The pictures chosen, if there was a choice: remembered.)
+                let pictures = screen.pictures().cloned();
+                if let Some(name) = screen.chosen_pictures() {
+                    self.pictures = Some(name.to_string());
+                    if let Some(dir) = &self.saves {
+                        if let Err(e) = crate::settings::set_pictures(dir, name) {
+                            crate::platform::complain(&format!("hexlords: {e}"));
+                        }
+                    }
+                }
                 let game = screen.take_game();
                 // (Nobody plays it but the computer: it is watched.)
                 if computers_only(&game) {
                     match Simulation::new(&self.assets, viewport, dpi, game) {
                         Ok(mut simulation) => {
+                            simulation.use_pictures(pictures);
                             simulation.set_saves(self.saves.clone());
                             self.now = Now::Watching(Box::new(simulation));
                         }
@@ -199,6 +254,7 @@ impl Shell {
                 }
                 match Session::with_options(&self.assets, viewport, dpi, game, self.options) {
                     Ok(mut session) => {
+                        session.use_pictures(pictures);
                         if let Some(dir) = &self.saves {
                             keep(&mut session, dir);
                         }
@@ -218,15 +274,19 @@ impl Shell {
                     false => crate::replay::persons_turns(game, before),
                 };
                 let now = crate::save::load_file_marked(&path, marks).and_then(|(loaded, timeline)| {
+                    // (Its pictures: the set chosen last, if its map has it.)
+                    let pictures = PictureSet::for_map(loaded.game.assets.as_deref(), self.pictures.as_deref());
                     // (One the computer plays alone is watched, and goes on
                     // being kept where it was.)
                     if computers_only(&loaded.game) {
                         let mut simulation = Simulation::from_save(&self.assets, viewport, dpi, (loaded, timeline))?;
+                        simulation.use_pictures(pictures);
                         simulation.set_saves(self.saves.clone());
                         simulation.keep_in(path);
                         return Ok(Now::Watching(Box::new(simulation)));
                     }
                     let mut session = Session::with_options(&self.assets, viewport, dpi, loaded.game, self.options)?;
+                    session.use_pictures(pictures);
                     session.restore(loaded.steps, loaded.seen);
                     session.restore_history(timeline);
                     session.keep_in(path);
@@ -244,6 +304,7 @@ impl Shell {
                 match NewGame::new(&self.assets, viewport, dpi, None) {
                     Ok(mut screen) => {
                         screen.set_saves(self.saves.clone());
+                        screen.prefer_pictures(self.pictures.clone());
                         self.now = Now::NewGame(Box::new(screen));
                     }
                     Err(e) => crate::platform::complain(&format!("hexlords: {e}")),
@@ -255,6 +316,7 @@ impl Shell {
                 match NewGame::new(&self.assets, viewport, dpi, None) {
                     Ok(mut screen) => {
                         screen.set_saves(self.saves.clone());
+                        screen.prefer_pictures(self.pictures.clone());
                         self.now = Now::NewGame(Box::new(screen));
                     }
                     Err(e) => crate::platform::complain(&format!("hexlords: {e}")),

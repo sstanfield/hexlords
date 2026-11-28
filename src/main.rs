@@ -335,6 +335,9 @@ fn main() {
         if let Some(dir) = &saves {
             shell.keep_games_in(dir.clone());
         }
+        // The units' pictures: the set chosen last, kept in the settings, if
+        // the map has one of that name; else its first.
+        shell.remember_pictures(saves.as_deref().and_then(hexlords::settings::pictures));
         shell.set_ui_scale(percent, dpi);
         if let Some(steps) = &script {
             script::run(&mut shell, steps).map_err(|e| format!("--script: {e}"))?;
