@@ -3,14 +3,19 @@
 //! (every bridge and pass on a road from land to land); every city is reached
 //! as it was planned (on foot, by sea, through the air), and every temple and
 //! ruin on the capitals' land on foot; as many cities, capitals and sites as
-//! asked; the cities apart and off the edge; and fair. What fails is said, a
-//! line each.
+//! asked; the cities apart and off the edge; fair; and with `roads clumps`,
+//! each capital joined by road to a city (if one is near), and to no other
+//! capital. What fails is said, a line each.
 
-use crate::state::{Hex, Side, TileType};
+use crate::state::{City, Hex, Side, TileType};
 
 use super::Generated;
 use super::check::check;
+use super::cities::walk;
+use super::config::Roads;
+use super::grid::pieces;
 use super::reach::{MoveClass, ReachClass, reach};
+use super::roads::CORE_REACH;
 use super::sites::{count, temple_count};
 
 /// What a map fails of the hard checks (nothing if it passes).
@@ -39,6 +44,34 @@ pub fn hard(made: &Generated) -> Vec<String> {
                 "the {} at {h} is not reached on foot",
                 if *g.terrain.get(h) == TileType::Temple { "temple" } else { "ruin" }
             ));
+        }
+    }
+    // `clumps`: each capital's roads join it to a city of its own, and
+    // never to another capital (a road is what makes a far city near: two
+    // capitals joined by one are a rush, not a game).
+    if cfg.roads == Roads::Clumps {
+        let (net, _) = pieces(map.rows(), map.cols(), |h| map.joins_roads(h));
+        let capitals: Vec<&City> = map.cities().iter().filter(|x| x.side != Side::Grey).collect();
+        for c in &capitals {
+            let on = |x: &&City| *net.get(x.pos) == *net.get(c.pos);
+            let joined: Vec<&City> = map.cities().iter().filter(on).collect();
+            // (A capital with no neutral city near enough to join but those
+            // another capital's roads hold, on a small map with many sides,
+            // has none.)
+            let cost = walk(g, &[c.pos]);
+            let held = |h: Hex| capitals.iter().any(|o| o.pos != c.pos && *net.get(o.pos) == *net.get(h));
+            let near = g.cities.iter().any(|x| {
+                x.side == Side::Grey
+                    && x.reach == ReachClass::Foot
+                    && cost.get(x.hex).is_some_and(|d| d <= CORE_REACH)
+                    && !held(x.hex)
+            });
+            if joined.len() < 2 && near {
+                out.push(format!("no road joins {} to a city", c.name));
+            }
+            if let Some(o) = joined.iter().find(|o| o.side != Side::Grey && o.pos != c.pos) {
+                out.push(format!("a road joins the capitals {} and {}", c.name, o.name));
+            }
         }
     }
     // As many as asked.

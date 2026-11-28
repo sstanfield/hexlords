@@ -117,6 +117,10 @@ pub fn cities_and_roads(cfg: &Config, plan: &Plan, s: &Stats) -> Vec<Metric> {
             out.push(Metric::range("cities on foot on a road (share)", (0.55, 0.7), on_road, 0.05));
             out.push(Metric::range("road hexes for each city", (4.0, 11.0), r.hexes as f64 / n, 1.5));
         }
+        Roads::Clumps => {
+            out.push(Metric::range("cities on foot on a road (share)", (0.7, 0.9), on_road, 0.05));
+            out.push(Metric::range("road hexes for each city", (5.0, 10.0), r.hexes as f64 / n, 1.5));
+        }
         Roads::Linked | Roads::Dense => {
             out.push(Metric::range("cities on foot on a road (share)", (1.0, 1.0), on_road, 0.02));
             let per = if cfg.roads == Roads::Linked { (9.0, 15.0) } else { (11.0, 19.0) };
@@ -128,7 +132,9 @@ pub fn cities_and_roads(cfg: &Config, plan: &Plan, s: &Stats) -> Vec<Metric> {
     }
     let rivers = !matches!(cfg.rivers, Amount::Count(0)) && !matches!(cfg.rivers, Amount::Rate(x) if x <= 0.0);
     if cfg.bridges && cfg.roads != Roads::None && rivers {
-        out.push(Metric::range("bridges for each city", (1.0 / 8.0, 1.0 / 5.0), r.bridges.len() as f64 / n, 0.04));
+        // (Clumps cross fewer rivers: ground lies between them.)
+        let per = if cfg.roads == Roads::Clumps { (1.0 / 16.0, 1.0 / 6.0) } else { (1.0 / 8.0, 1.0 / 5.0) };
+        out.push(Metric::range("bridges for each city", per, r.bridges.len() as f64 / n, 0.04));
     }
     if cfg.ports && c.by_water > 0 {
         out.push(Metric::range(

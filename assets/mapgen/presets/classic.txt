@@ -1,10 +1,12 @@
 # classic: the default. Long mountain ranges ringed by hills, big forests,
 # wide rivers that split the land, a city about every 8 hexes, roads that
-# link the cities, bridges and passes where they cross rivers and ranges;
-# the sea coming in from the west and the north. The numbers are the target
-# map's (docs/mapgen.md), but for the mountains: their ranges are thinner
-# (no mountain more than 3 hexes into one), so as many hexes would spread
-# them farther; 13 spreads them about as far as the thick ranges of 17 did.
+# join clumps of nearby cities (each capital to its own nearest), open
+# ground between the clumps, bridges and passes where they cross rivers and
+# ranges; the sea coming in from the west and the north. The numbers are the
+# target map's (docs/mapgen.md), but for the mountains and the roads: the
+# ranges are thinner (no mountain more than 3 hexes into one), so as many
+# hexes would spread them farther; 13 spreads them about as far as the thick
+# ranges of 17 did. The target map's roads join every city (`linked`).
 sides            4
 cities_per_side  10
 aspect           square
@@ -27,7 +29,7 @@ temples_per_side 1
 ruins            0.24
 site_city_gap    3
 site_gap         5
-roads            linked
+roads            clumps
 road_loops       0.15
 bridges          on
 max_bridge       5
