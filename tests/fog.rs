@@ -582,3 +582,45 @@ fn the_rally_points_window_does_not_count_who_stands_in_the_fog() {
     let line = s.rally_window().map(|w| w.line(0).to_string()).unwrap();
     assert!(line.ends_with(", 2 there"), "{line}");
 }
+
+/// Red's Redhold and blue's Bluemoor, far apart; Fallow, nobody's and
+/// empty, in the middle of the east; a red rider on `at`. Fog of war.
+fn fallow(at: Hex) -> (Game, UnitId) {
+    let mut rows = vec!["g".repeat(30); 30];
+    rows[5] = format!("{}c{}c{}", "g".repeat(5), "g".repeat(19), "g".repeat(4));
+    rows[15] = format!("{}c{}", "g".repeat(25), "g".repeat(4));
+    let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+    let units = "unit riders\nname Riders\nstrength 3\nmoves 12\nenter grass 2, city 1\n";
+    let cities = "city 5 5\nname Redhold\nside red\ncity 5 25\nname Bluemoor\nside blue\ncity 15 25\nname Fallow\n";
+    let (mut map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+    let kind = map.units().kind_named("riders").unwrap();
+    let rider = map.new_unit_of(Side::Red, kind).unwrap();
+    map.place_unit(rider, at).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    let mut setup = Setup::solo(&game.map, Some(Side::Red), "passive");
+    setup.fog = Fog::On;
+    (game.with_setup(setup), rider)
+}
+
+/// A city taken that the side did not see showed who held it and that
+/// nobody stood in it: the move cannot be undone, as no move that showed
+/// what was not seen can. (It could: once taken the city is the side's,
+/// and the others' cities newly seen left it out, so a rider scouted a
+/// city in the fog and took the step back.) One it saw can be.
+#[test]
+fn a_city_taken_in_the_fog_cannot_be_undone() {
+    const FALLOW: Hex = Hex::new(15, 25);
+    let (mut game, rider) = fallow(Hex::new(15, 19));
+    assert!(!game.sight(Side::Red).sees(FALLOW));
+    let events = game.apply(Order::Move { units: vec![rider], to: FALLOW }).unwrap();
+    assert!(events.iter().any(|e| matches!(e, Event::Taken { from: Side::Grey, by: Side::Red, .. })), "{events:?}");
+    assert!(!game.can_undo(), "it showed the city's holder");
+    // Seen before: nothing new.
+    let (mut game, rider) = fallow(Hex::new(15, 23));
+    assert!(game.sight(Side::Red).sees(FALLOW));
+    let events = game.apply(Order::Move { units: vec![rider], to: FALLOW }).unwrap();
+    assert!(events.iter().any(|e| matches!(e, Event::Taken { .. })), "{events:?}");
+    assert!(game.can_undo());
+    game.apply(Order::Undo).unwrap();
+    assert_eq!(game.map.city_at(FALLOW).map(|c| c.side), Some(Side::Grey));
+}

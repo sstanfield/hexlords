@@ -87,11 +87,17 @@ impl Replay {
     }
 
     /// The game as it was after its first `at` steps (0: as it began; all
-    /// of them: as it was when the last was done), frozen.
+    /// of them: as it is, with what was done after the last that is no
+    /// step of its own), frozen.
     pub fn state(&self, at: usize) -> Game {
         let mut game = self.start.clone();
         for i in 0..at.min(self.steps.len()) {
             self.take(&mut game, i);
+        }
+        // (After the last step, what was done after it that is no step:
+        // the game as it is now.)
+        if at >= self.steps.len() {
+            self.take(&mut game, self.steps.len());
         }
         game.take_happened();
         game.freeze(true);
@@ -107,6 +113,9 @@ impl Replay {
         }
         game.freeze(false);
         self.take(game, at);
+        if at + 1 == self.steps.len() {
+            self.take(game, at + 1);
+        }
         game.freeze(true);
         game.take_happened()
     }
@@ -398,6 +407,29 @@ mod tests {
         assert!(!game.frozen());
     }
 
+    /// What was done after the last step that shows nothing (the computer
+    /// letting a side's marauders go on, `Step::Ease`) is done again too:
+    /// the replay's last state is the game as it is (it was not: what
+    /// shows nothing was done only with a step after it).
+    #[test]
+    fn what_shows_nothing_after_the_last_step_is_done_again_too() {
+        let (mut game, a, _) = game(Mode::Turns);
+        let mut replay = Replay::begin(&game);
+        game.apply(Order::Move { units: vec![a], to: Hex::new(10, 7) }).unwrap();
+        game.stand_easy(Side::Red);
+        let steps = game.take_steps();
+        assert_eq!(steps.last(), Some(&Step::Ease(Side::Red)));
+        for step in steps {
+            replay.push(step);
+        }
+        assert_eq!(replay.len(), 1);
+        assert_eq!(replay.state(1).digest(), game.digest(), "the last state");
+        assert_eq!(replay.state(9).digest(), game.digest(), "past the last");
+        let mut past = replay.state(0);
+        replay.advance(&mut past, 0);
+        assert_eq!(past.digest(), game.digest(), "stepped to the end");
+    }
+
     /// Rounds: from the moment the round begins to play out, each beat of
     /// it again.
     #[test]
@@ -419,6 +451,7 @@ mod tests {
         for (at, state) in states.iter().enumerate() {
             assert_eq!(&places(&replay.state(at)), state, "after {at} beats");
         }
+        assert_eq!(replay.state(replay.len()).digest(), game.digest(), "the round, as it played out");
         let last = replay.state(replay.len());
         assert_eq!((last.turn(), last.playing_out()), (2, false), "the round played out, and the next began");
         // A frozen copy still plays its round on, a beat at a time.
