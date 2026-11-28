@@ -112,20 +112,6 @@ pub fn upload(ctx: &mut dyn RenderingBackend, image: &Image, sampling: Sampling)
     texture
 }
 
-/// Load a PNG file as a texture.
-pub fn load_texture(
-    ctx: &mut dyn RenderingBackend,
-    loader: &mut dyn ResourceLoader,
-    path: &str,
-    sampling: Sampling,
-) -> Result<TextureId, String> {
-    let image = load_image(loader, path)?;
-    if image.size.w <= 0 || image.size.h <= 0 {
-        return Err(format!("{path}: an empty image"));
-    }
-    Ok(upload(ctx, &image, sampling))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2,9 +2,10 @@
 //! window (the list of cities), which the host cannot draw under the UI as it
 //! draws the sidebar's (`docs`, "Things that bite"). The same colors as the
 //! minimap: each hex its terrain's, each city a square in its holder's, and
-//! one city ringed so that it is found at once. The production window's
-//! has more on it ([`Marks`]): the rally points, the cities whose work
-//! waits, and where the chosen city sends its units.
+//! one city ringed so that it is found at once. [`minimap_marked`] can put
+//! more on it ([`Marks`]: flags, warning rings, a line), though no window
+//! does now: the production panel's marks are on the sidebar's minimap,
+//! which the host draws (`render::mini_marks`).
 //!
 //! Not a port: the C++ had no windows.
 

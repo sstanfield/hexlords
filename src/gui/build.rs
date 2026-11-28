@@ -10,6 +10,8 @@
 use turbo_ferret::layout::stack::{LayoutDistributionPosition, LayoutPosition};
 use turbo_ferret::widgets::{Button, ImageWidget, Layout, ResizeFit, TextAlign, TextField, Window, WindowSettings};
 
+use turbo_ferret::{Axis, Gravity, ImageHandle, LayoutParams, Rect, TbId, Ui, WidgetId};
+
 /// A button's text from the left, as in a list, instead of in its middle.
 pub fn text_from_left(ui: &mut Ui, button: WidgetId) {
     let Some(layout) = ui.get::<Button>(button).and_then(|b| b.layout()) else { return };
@@ -23,8 +25,6 @@ pub fn text_from_left(ui: &mut Ui, button: WidgetId) {
         });
     }
 }
-use turbo_ferret::{Axis, Gravity, ImageHandle, LayoutParams, Rect, TbId, Ui, WidgetId};
-
 /// The skin of a heading: a color of its own (`assets/skin/hexlords.tb.txt`).
 pub const HEADING_SKIN: &str = "Heading";
 /// The skin of a cover: opaque.

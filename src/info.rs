@@ -804,53 +804,6 @@ pub fn production_row(map: &Map, city: &City) -> String {
     format!("{}: {what}; {}", city.name, sends_short(map, &city.sends))
 }
 
-/// The money, for the production window, in short lines (it has a narrow
-/// column), from `forecast` (as far as the window asks it to look; its
-/// first `shown` days are those it lists): the gold, and what comes and
-/// goes a turn; what the cities build in the days shown, and the upkeep
-/// after them; whether the gold pays the upkeep as far as it looks, and if
-/// not from when; and the cities at no work.
-pub fn economy_lines(game: &Game, side: Side, forecast: &Forecast, shown: usize) -> Vec<String> {
-    let (gold, taxes, upkeep) = (game.gold(side), game.income(side), game.upkeep(side));
-    let net = i64::from(taxes) - i64::from(upkeep);
-    let mut lines =
-        vec![format!("Gold {gold}"), format!("Taxes +{taxes}, upkeep -{upkeep}"), format!("{net:+} gold a turn")];
-    let days = &forecast.days[..shown.min(forecast.days.len())];
-    let built: usize = days.iter().map(|d| d.built.len()).sum();
-    let price: u32 = days.iter().flat_map(|d| &d.built).map(|b| b.price).sum();
-    let after = days.last().map_or(upkeep, |d| d.upkeep + d.built.iter().map(|b| b.upkeep).sum::<u32>());
-    if !days.is_empty() {
-        let n = days.len();
-        match built {
-            0 => lines.push(format!("Next {n} rounds: nothing built")),
-            1 => lines.extend([format!("Next {n} rounds: 1 unit, {price} gold"), format!("Upkeep after: -{after}")]),
-            _ => lines
-                .extend([format!("Next {n} rounds: {built} units, {price} gold"), format!("Upkeep after: -{after}")]),
-        }
-    }
-    match forecast.short_at {
-        Some(round) => lines.extend([format!("Round {round}: upkeep unpaid,"), "units will leave you".to_string()]),
-        None => lines.push(format!("Upkeep paid {}+ rounds", forecast.days.len())),
-    }
-    let cities: Vec<CityState> =
-        game.map.cities().iter().filter(|c| c.side == side && side != Side::Grey).map(CityState::of).collect();
-    let count = |state: CityState| cities.iter().filter(|s| **s == state).count();
-    let (idle, waiting, stopped) = (count(CityState::Idle), count(CityState::Waiting), count(CityState::Resting));
-    let mut unused = Vec::new();
-    for (n, what) in [(idle, "idle"), (waiting, "waiting"), (stopped, "stopped")] {
-        if n > 0 {
-            unused.push(format!("{n} {what}"));
-        }
-    }
-    lines.push(match (cities.len(), unused.is_empty()) {
-        (0, _) => "You hold no city".to_string(),
-        (1, true) => "Your city is at work".to_string(),
-        (n, true) => format!("All {n} cities at work"),
-        (_, false) => format!("Cities: {}", unused.join(", ")),
-    });
-    lines
-}
-
 /// What the cities finish on the first `shown` days of `forecast`, a line
 /// each, under a heading for each day (true): "Round 14: 21 gold left",
 /// "Alder: Riders, 12 gold; to rally point 1", "Birch: waits for gold"; a
@@ -909,13 +862,6 @@ pub fn cities_held(map: &Map, side: Side) -> String {
     format!("{held}/{}", map.cities().len())
 }
 
-/// A side's treasury in two lines, for the sidebar: "Gold 34", and what comes
-/// in and goes out a turn, "Taxes +40, upkeep -32".
-pub fn treasury_lines(game: &Game, side: Side) -> [String; 2] {
-    let (income, upkeep) = (game.income(side), game.upkeep(side));
-    [format!("Gold {}", game.gold(side)), format!("Taxes +{income}, upkeep -{upkeep}")]
-}
-
 /// A city's holder, walls and place in a line: "Held by red, walls 2, at row
 /// 13, column 7".
 pub fn city_summary(city: &City) -> String {
@@ -959,9 +905,6 @@ pub fn city_row(map: &Map, city: &City, own: bool) -> String {
     }
 }
 
-/// A city, a line at a time, in at most `room` lines: its name, who holds it,
-/// its walls and garrison, what it is building, and what it can build (the
-/// unit, the turns one takes, its price).
 /// A task (`Game::tasks`) in a line, for the list of tasks: what it is,
 /// where, and what is left to do with it. "Riders at row 5, column 9: no
 /// orders yet", "3 units in Brindlewick: moved, with moves left", "Brindlewick:
@@ -1101,6 +1044,9 @@ pub fn city_brief(map: &Map, city: &City, known: Known) -> Vec<String> {
     lines.into_iter().take_while(|l| !l.starts_with("Can build")).collect()
 }
 
+/// A city, a line at a time, in at most `room` lines: its name, who holds it,
+/// its walls and garrison, what it is building, and what it can build (the
+/// unit, the turns one takes, its price).
 pub fn city_lines(map: &Map, city: &City, room: usize) -> Vec<String> {
     let mut lines = vec![city.name.clone()];
     lines.push(holder(city.side));
