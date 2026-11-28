@@ -179,10 +179,14 @@ fn a_saved_game_keeps_its_turns_to_go_back_to() {
     }
     s.save_now();
     let path = s.kept_in().unwrap().to_path_buf();
-    let loaded = hexlords::save::load_file(&path).unwrap();
+    let (loaded, timeline) = hexlords::save::load_file_marked(&path, hexlords::replay::persons_turns).unwrap();
+    // (Made as it loaded: the same as made again from its start.)
+    let (again, _) = hexlords::replay::Timeline::rebuild(&loaded.start, &loaded.steps, hexlords::replay::persons_turns);
+    assert_eq!(timeline.marks(), again.marks());
+    assert_eq!(timeline.state(2).map(|g| g.digest()), again.state(2).map(|g| g.digest()));
     let mut again = session(loaded.game);
     again.restore(loaded.steps, loaded.seen);
-    again.restore_history(&loaded.start);
+    again.restore_history(timeline);
     assert_eq!(again.turn_at(), Some((4, 4)));
     again.go_back_to_turn(1);
     assert_eq!(again.screen.game.turn(), 2);

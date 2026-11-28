@@ -897,15 +897,16 @@ impl Session {
         (self.journal, self.seen) = (steps, seen);
     }
 
-    /// The saved game began as `start` (`save::Loaded`): the turns' slider
+    /// The saved game's timeline, marked at each of a person's turns
+    /// (`save::load_marked` with `replay::persons_turns`): the turns' slider
     /// goes back to each of the person's turns since, made again from what
     /// was done to it (`restore`).
-    pub fn restore_history(&mut self, start: &Game) {
+    pub fn restore_history(&mut self, history: Timeline) {
         self.take_orders();
-        let (mut history, _) = Timeline::rebuild(start, &self.journal, |game, before| {
-            let person = game.controller(game.player()) == Some(&Controller::Person);
-            person && !game.playing_out() && before != Some((game.turn(), game.player()))
-        });
+        let mut history = history;
+        // (Whatever was done here since it loaded, after it.)
+        let known = history.steps().len().min(self.journal.len());
+        history.push(self.journal[known..].iter().cloned());
         if self.persons_turn() {
             history.mark(&self.screen.game);
         }

@@ -656,6 +656,30 @@ pub fn waits_for_word(unit: &Unit) -> bool {
     patrol::needs_word(unit) || !unit.route.is_empty() && unit.stalled
 }
 
+/// Every hex of a map of `rows` x `cols` within `reach` of `at`
+/// (`Hex::distance`) is set in `seen` (row-major). Column by column: in
+/// each, the hexes within reach are one run of rows. (What `Game::sight`
+/// spends its time on, after every order, for every side: it once asked
+/// the distance of every hex of the square around.)
+fn see_around(seen: &mut [bool], (rows, cols): (u16, u16), at: Hex, reach: u32) {
+    // As axial coordinates (`Hex::distance`): the column, and the row moved
+    // up by half the column. Within reach: the column `dq` away, the axial
+    // row `dr` away, and `dq + dr`, each at most `reach`.
+    let lift = |c: i32| (c + (c & 1)) / 2;
+    let (row, col, r) = (i32::from(at.row), i32::from(at.col), reach as i32);
+    let axial = row - lift(col);
+    let width = usize::from(cols);
+    for c in (col - r).max(0)..=(col + r).min(i32::from(cols) - 1) {
+        let dq = c - col;
+        let (low, high) = ((-r).max(-r - dq), r.min(r - dq));
+        let top = (axial + low + lift(c)).max(0);
+        let bottom = (axial + high + lift(c)).min(i32::from(rows) - 1);
+        for row in top..=bottom {
+            seen[row as usize * width + c as usize] = true;
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Game {
     pub map: Map,
@@ -753,6 +777,45 @@ pub struct Game {
     source: Option<Rc<MapSource>>,
     /// It is a copy of the game as it was (`freeze`): it takes no orders.
     frozen: bool,
+    /// With fog of war, how the map stood when what each side sees was
+    /// last noted (`note_sightings`), if noting it again then would have
+    /// changed nothing: while it stands so, it is not noted again. (Most
+    /// orders move nothing, a city's work above all, and noting what every
+    /// side sees after each was most of the time a long game took to play
+    /// again.) Not the rules' (`digest`): only what they need not do again.
+    noted: Option<Noted>,
+}
+
+/// How the map stood for what the sides see (`Game::noted`): the round,
+/// the map's size, every unit where it was, every city, who held it and its
+/// walls. All that noting what is seen reads of the map.
+#[derive(Clone, Debug, PartialEq)]
+struct Noted {
+    round: u32,
+    size: (u16, u16),
+    units: Vec<(UnitId, Hex)>,
+    cities: Vec<(Hex, Side, u32)>,
+}
+
+impl Noted {
+    fn of(game: &Game) -> Noted {
+        Noted {
+            round: game.round,
+            size: (game.map.rows(), game.map.cols()),
+            units: game.map.units().iter().map(|u| (u.id(), u.pos())).collect(),
+            cities: game.map.cities().iter().map(|c| (c.pos, c.side, c.walls)).collect(),
+        }
+    }
+
+    /// True if `game` stands as it did.
+    fn is(&self, game: &Game) -> bool {
+        let units = game.map.units().iter().map(|u| (u.id(), u.pos()));
+        let cities = game.map.cities().iter().map(|c| (c.pos, c.side, c.walls));
+        self.round == game.round
+            && self.size == (game.map.rows(), game.map.cols())
+            && units.eq(self.units.iter().copied())
+            && cities.eq(self.cities.iter().copied())
+    }
 }
 
 impl Game {
@@ -802,6 +865,7 @@ impl Game {
             journal: None,
             source: None,
             frozen: false,
+            noted: None,
             undo: None,
             undo_mark: 0,
             history: Vec::new(),
@@ -1777,10 +1841,17 @@ impl Game {
             let (cost, way): (u32, Vec<Hex>) = match &common {
                 Some(way) => (way.last().map_or(0, |(_, spent)| spent[i]), way.iter().map(|(hex, _)| *hex).collect()),
                 None => {
-                    let cost = self.known_range_by(unit, *table, &sight).cost(to);
+                    let way = self.known_path_by(unit, *table, to, unit.movement, &sight);
+                    // (The cheapest way's cost is the range's there: the
+                    // same search, which stops at `to`. Only a unit with
+                    // no prices goes by its range alone.)
+                    let cost = match (&way, self.map.units().move_cost(*table)) {
+                        (Some(way), _) => way.last().map(|(_, cost)| *cost),
+                        (None, Some(_)) => None,
+                        (None, None) => self.known_range_by(unit, *table, &sight).cost(to),
+                    };
                     let cost = cost.ok_or(format!("{} cannot get there this turn", unit.name))?;
-                    let way = self.known_path_by(unit, *table, to, unit.movement, &sight).unwrap_or_default();
-                    (cost, way.into_iter().map(|(h, _)| h).collect())
+                    (cost, way.unwrap_or_default().into_iter().map(|(h, _)| h).collect())
                 }
             };
             going.push((*id, unit.pos(), cost));
@@ -1831,8 +1902,7 @@ impl Game {
             }
             None => to,
         };
-        let revealing = |game: &Game| -> Vec<Hex> {
-            let now = game.sight(side);
+        let revealing = |game: &Game, now: &Sight| -> Vec<Hex> {
             let units = game.map.units().iter().filter(|u| u.side() != side).map(|u| u.pos());
             let cities = game.map.cities().iter().filter(|c| c.side != side).map(|c| c.pos);
             units.chain(cities).filter(|h| now.sees(*h) && !sight.sees(*h)).collect()
@@ -1930,8 +2000,11 @@ impl Game {
         // (another side's units, who holds a city, land never seen): what
         // was seen cannot be unseen.
         let final_ = events.iter().any(|e| matches!(e, Event::Battle { .. } | Event::Out { .. } | Event::Won { .. }));
-        let explored = self.sight(side).known_count() != sight.known_count();
-        let showed = self.setup.fog.on() && (explored || !revealing(self).is_empty());
+        let showed = self.setup.fog.on() && {
+            let now = self.sight(side);
+            let explored = now.known_count() != sight.known_count();
+            explored || !revealing(self, &now).is_empty()
+        };
         if !final_ && !showed {
             self.undo = Some(Undo::Moved { units: before, to, stacks, taken, goals });
         }
@@ -2935,23 +3008,36 @@ impl Game {
     /// see on their way: what is there is noted as they pass). (Nobody,
     /// `Side::Grey`, sees everything.)
     pub fn sight(&self, side: Side) -> Sight {
+        let Some((seen, known)) = self.seen_and_known(side) else { return Sight::all() };
+        let held = self.held.get(side.index()).cloned().unwrap_or_default();
+        Sight {
+            cols: self.map.cols(),
+            seen: Some(seen),
+            known,
+            ghosts: self.ghosts(side).to_vec(),
+            held,
+            first: self.first_walls.clone(),
+        }
+    }
+
+    /// What `side` sees and, with total fog, knows (`sight`): row-major;
+    /// `None`: everything.
+    fn seen_and_known(&self, side: Side) -> Option<(Vec<bool>, Option<Vec<bool>>)> {
         if !self.setup.fog.on() || side == Side::Grey {
-            return Sight::all();
+            return None;
         }
         let (rows, cols) = (self.map.rows(), self.map.cols());
         let mut seen = vec![false; usize::from(rows) * usize::from(cols)];
-        let units = self.map.units().of_side(side).map(|u| (u.pos(), UNIT_SIGHT));
+        // (A stack's units all see the same: it is seen around once, for
+        // the first of them on its hex.)
+        let first = |u: &&Unit| {
+            let here = self.map.units_at(u.pos());
+            !here.contains(&u.id()) || here.iter().find(|id| id.side == side) == Some(&u.id())
+        };
+        let units = self.map.units().of_side(side).filter(first).map(|u| (u.pos(), UNIT_SIGHT));
         let cities = self.map.cities().iter().filter(|c| c.side == side).map(|c| (c.pos, CITY_SIGHT));
         for (at, reach) in units.chain(cities).filter(|(at, _)| self.map.contains(*at)) {
-            let r = reach as i32;
-            for row in (i32::from(at.row) - r).max(0)..=(i32::from(at.row) + r).min(i32::from(rows) - 1) {
-                for col in (i32::from(at.col) - r).max(0)..=(i32::from(at.col) + r).min(i32::from(cols) - 1) {
-                    let hex = Hex::new(row as u16, col as u16);
-                    if at.distance(hex) <= reach {
-                        seen[row as usize * usize::from(cols) + col as usize] = true;
-                    }
-                }
-            }
+            see_around(&mut seen, (rows, cols), at, reach);
         }
         // And what its units see on their way, in the order being carried
         // out.
@@ -2971,15 +3057,7 @@ impl Game {
             }
             known
         });
-        let held = self.held.get(side.index()).cloned().unwrap_or_default();
-        Sight {
-            cols,
-            seen: Some(seen),
-            known,
-            ghosts: self.ghosts(side).to_vec(),
-            held,
-            first: self.first_walls.clone(),
-        }
+        Some((seen, known))
     }
 
     /// The other sides' stacks `side` remembers where it saw them last (fog
@@ -3488,17 +3566,42 @@ impl Game {
         if !self.setup.fog.on() {
             return;
         }
-        self.note_seen();
+        // (Noted again as nothing has moved, it would be the same.)
+        let trailed = self.trail.iter().any(|trail| !trail.is_empty());
+        if !trailed && self.noted.as_ref().is_some_and(|noted| noted.is(self)) {
+            return;
+        }
+        let settled = self.note_seen() && !trailed;
         for trail in &mut self.trail {
             trail.clear();
         }
+        self.noted = settled.then(|| Noted::of(self));
     }
 
-    fn note_seen(&mut self) {
+    /// Of `note_sightings`: true if noting it all again, nothing having
+    /// moved, would change nothing. (Not so if a side was told of a city
+    /// it lost out of its sight: noted again, its record of that city
+    /// comes before the others' instead of among them.)
+    fn note_seen(&mut self) -> bool {
+        let mut settled = true;
         let round = self.round;
         let sides: Vec<Side> = self.setup.seats.iter().map(|s| s.side).collect();
         for side in sides {
-            let sight = self.sight(side);
+            // (Of `sight`, what is seen and known: who it last saw hold each
+            // city, `Sight::held`, the first it keeps for the hex, is looked
+            // up here in what it keeps, by hex: going down the list for
+            // every city was much of a long game's time on a big map.)
+            let (sight, mut held_by) = match self.seen_and_known(side) {
+                Some((seen, known)) => {
+                    let sight = Sight { cols: self.map.cols(), seen: Some(seen), known, ..Sight::ALL };
+                    let held = self.held.get(side.index()).map_or(&[][..], Vec::as_slice);
+                    (sight, held.iter().enumerate().map(|(i, (at, holder, ..))| (*at, i, *holder)).collect())
+                }
+                None => (Sight::all(), Vec::new()),
+            };
+            held_by.sort_unstable_by_key(|(at, i, _)| (*at, *i));
+            held_by.dedup_by_key(|(at, ..)| *at);
+            let held_by = |hex: Hex| held_by.binary_search_by_key(&hex, |(at, ..)| *at).ok().map(|i| held_by[i].2);
             let mut stacks: Vec<Ghost> = Vec::new();
             for unit in self.map.units().iter().filter(|u| u.side() != side && self.map.contains(u.pos())) {
                 if !sight.sees(unit.pos()) {
@@ -3514,21 +3617,26 @@ impl Game {
                 .map
                 .cities()
                 .iter()
-                .filter(|c| sight.sees(c.pos) || c.side == side || sight.held(c.pos).is_some_and(|(s, _)| s == side))
+                .filter(|c| sight.sees(c.pos) || c.side == side || held_by(c.pos) == Some(side))
                 .map(|c| (c.pos, c.side, c.walls))
                 .collect();
+            let lost = |c: &City| !sight.sees(c.pos) && c.side != side && held_by(c.pos) == Some(side);
+            settled &= !self.map.cities().iter().any(lost);
             if let Some(memory) = self.memory.get_mut(side.index()) {
                 memory.retain(|g| !sight.sees(g.at));
                 memory.extend(stacks);
             }
             if let Some(held) = self.held.get_mut(side.index()) {
-                held.retain(|(at, ..)| !holders.iter().any(|(h, ..)| h == at));
+                let mut noted: Vec<Hex> = holders.iter().map(|(at, ..)| *at).collect();
+                noted.sort_unstable();
+                held.retain(|(at, ..)| noted.binary_search(at).is_err());
                 held.extend(holders.into_iter().map(|(at, holder, walls)| (at, holder, round, walls)));
             }
             if let (Some(known), Some(explored)) = (sight.known, self.explored.get_mut(side.index())) {
                 *explored = known;
             }
         }
+        settled
     }
 
     /// `side`'s units went along `way` (the hexes after where they stood):
@@ -3545,16 +3653,8 @@ impl Game {
         if trail.len() != size {
             *trail = vec![false; size];
         }
-        let r = UNIT_SIGHT as i32;
         for at in way {
-            for row in (i32::from(at.row) - r).max(0)..=(i32::from(at.row) + r).min(i32::from(rows) - 1) {
-                for col in (i32::from(at.col) - r).max(0)..=(i32::from(at.col) + r).min(i32::from(cols) - 1) {
-                    let hex = Hex::new(row as u16, col as u16);
-                    if at.distance(hex) <= UNIT_SIGHT {
-                        trail[row as usize * usize::from(cols) + col as usize] = true;
-                    }
-                }
-            }
+            see_around(trail, (rows, cols), *at, UNIT_SIGHT);
         }
     }
 
@@ -3572,6 +3672,8 @@ impl Game {
             let Some(last) = way.iter().rposition(|h| sight.sees(*h)) else { continue };
             let Some(&into) = way.get(last + 1) else { continue };
             if let Some(memory) = self.memory.get_mut(other.index()) {
+                // (Remembered otherwise than by noting what is seen.)
+                self.noted = None;
                 memory.retain(|g| g.at != into);
                 memory.push(Ghost { at: into, side, count, round });
             }
@@ -3626,6 +3728,8 @@ impl Game {
             journal: None,
             source: self.source.clone(),
             frozen: self.frozen,
+            // (What the other sides remember is not the copy's.)
+            noted: None,
         }
     }
 
@@ -4293,6 +4397,100 @@ mod tests {
     use crate::state::MAX_STACK;
 
     const START: Hex = Hex::new(50, 50);
+
+    /// What the sides see is not noted again while the map stands as it
+    /// did when it was (`Game::noted`): only when noting it again would
+    /// change nothing. Games of the computer's, under fog and total fog, in
+    /// turns and in rounds, done again a step at a time: wherever it would
+    /// not be noted, noting it is seen to change nothing.
+    #[test]
+    fn what_is_seen_is_noted_again_only_if_it_would_change_something() {
+        let (map, _) = Game::load(Path::new("assets/maps/continent")).unwrap();
+        let mut skipped = 0;
+        for (mode, fog, seed) in [
+            (crate::setup::Mode::Turns, Fog::On, 3),
+            (crate::setup::Mode::Rounds, Fog::On, 5),
+            (crate::setup::Mode::Turns, Fog::Total, 4),
+            (crate::setup::Mode::Rounds, Fog::Total, 6),
+        ] {
+            let mut setup = Setup::solo(&map.map, None, "steady");
+            setup.set_players("red=steady,green=bold,blue=careful,yellow=steady").unwrap();
+            (setup.mode, setup.fog, setup.seed) = (mode, fog, seed);
+            let mut game = map.clone().with_setup(setup);
+            game.record(true);
+            let mut again = game.clone();
+            crate::headless::play(&mut game, 12, &mut |_, _| {}).unwrap();
+            for step in game.take_steps() {
+                let _ = again.redo(&step);
+                let trailed = again.trail.iter().any(|trail| !trail.is_empty());
+                if !trailed && again.noted.as_ref().is_some_and(|noted| noted.is(&again)) {
+                    skipped += 1;
+                    let mut noted = again.clone();
+                    noted.noted = None;
+                    noted.note_sightings();
+                    assert_eq!(noted.digest(), again.digest(), "{mode:?} {fog:?}: after {step:?}");
+                }
+            }
+            assert_eq!(again.digest(), game.digest(), "{mode:?} {fog:?}");
+        }
+        assert!(skipped > 100, "{skipped}");
+    }
+
+    /// A side told of a city it lost out of its sight keeps its record of
+    /// it otherwise the second time it is noted, the map standing as it
+    /// was: so what is seen is noted again then, as it always was.
+    #[test]
+    fn a_city_lost_out_of_sight_is_noted_again() {
+        let mut rows = vec!["g".repeat(30); 20];
+        rows[5] = format!("c{}c{}c", "g".repeat(13), "g".repeat(14));
+        let terrain = format!("20\n30\n{}\n", rows.join("\n"));
+        let cities = "city 5 0\nname A\nside red\ncity 5 29\nname B\nside red\ncity 5 14\nname C\nside blue\n";
+        let (map, warnings) = scenario::parse(&terrain, None, Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = Setup::solo(&game.map, None, "passive");
+        setup.set_players("red=passive,blue=passive").unwrap();
+        setup.fog = Fog::On;
+        let mut game = game.with_setup(setup);
+        // Blue has red's second city, far from what red sees.
+        let b = game.map.cities().iter().find(|c| c.name == "B").map(|c| c.id).unwrap();
+        game.map.city_mut(b).unwrap().side = Side::Blue;
+        let mut always = game.clone();
+        for _ in 0..3 {
+            game.note_sightings();
+            always.noted = None;
+            always.note_sightings();
+            assert_eq!(game.held, always.held);
+            assert_eq!(game.digest(), always.digest());
+        }
+        // (The second time, red's record of the city it lost came first.)
+        assert_eq!(game.held[Side::Red.index()].first().map(|h| h.0), Some(Hex::new(5, 29)));
+    }
+
+    /// What a side sees around a hex is every hex within reach, asked of
+    /// `Hex::distance` one by one, on the map: at its edges and corners, on
+    /// odd and even columns and rows, on a map of odd size, from a hex off
+    /// it.
+    #[test]
+    fn what_is_seen_around_a_hex_is_what_is_within_reach() {
+        let (rows, cols) = (23u16, 17u16);
+        for reach in 0..5 {
+            for row in 0..rows + 3 {
+                for col in 0..cols + 3 {
+                    let at = Hex::new(row, col);
+                    let mut seen = vec![false; usize::from(rows) * usize::from(cols)];
+                    see_around(&mut seen, (rows, cols), at, reach);
+                    for r in 0..rows {
+                        for c in 0..cols {
+                            let hex = Hex::new(r, c);
+                            let within = at.distance(hex) <= reach;
+                            let i = usize::from(r) * usize::from(cols) + usize::from(c);
+                            assert_eq!(seen[i], within, "reach {reach} from {at:?}: {hex:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_grassland_state() {

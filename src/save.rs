@@ -25,6 +25,7 @@ use crate::agents;
 use crate::files;
 use crate::game::Game;
 use crate::orders::Step;
+use crate::replay::{Rebuild, Timeline};
 use crate::setup::{Controller, Fog, Mode, Seat, Setup, TurnOrder};
 use crate::state::MapSource;
 use crate::state::Side;
@@ -284,26 +285,38 @@ pub fn summary(text: &str) -> Result<Summary, String> {
 /// it done again. An error says what is wrong with the text, or that the
 /// game came out otherwise than it was saved.
 pub fn load(text: &str) -> Result<Loaded, String> {
+    load_marked(text, |_, _| false).map(|(loaded, _)| loaded)
+}
+
+/// [`load`], and the saved game's timeline (`replay::Timeline`), with a
+/// mark wherever `marks` says (`Timeline::rebuild`): made as its steps are
+/// done again, so that they are done once (they were done twice, once to
+/// load the game and once to make its timeline, and that was half the time
+/// it took to open a long game).
+pub fn load_marked(
+    text: &str,
+    marks: impl FnMut(&Game, Option<(u32, Side)>) -> bool,
+) -> Result<(Loaded, Timeline), String> {
     let Read { source, assets, setup, seen, steps: lines, check, .. } = read(text)?;
     // (Its own pictures, if the map's directory is still there.)
     let assets = assets.filter(|dir| files::is_dir(dir));
-    let mut game = Game::from_source(source, assets).map_err(|e| format!("its map: {e}"))?.with_setup(setup);
+    let mut start = Game::from_source(source, assets).map_err(|e| format!("its map: {e}"))?.with_setup(setup);
     // (Kept, as it was when it was played: a round then plays out a beat
     // at a time, each a step of the file's.)
-    game.record(true);
-    let start = game.clone();
+    start.record(true);
     let other = "this game was saved under other rules, and cannot be played on";
+    let mut again = Rebuild::new(&start, marks);
     let mut steps = Vec::with_capacity(lines.len());
     for (n, line) in lines {
-        let step = parse_step(&game, line).map_err(|e| format!("line {n}: {e}"))?;
-        game.redo(&step).map_err(|e| format!("line {n} ({line}): {e}: {other}"))?;
+        let step = parse_step(again.game(), line).map_err(|e| format!("line {n}: {e}"))?;
+        again.redo(step.clone()).map_err(|e| format!("line {n} ({line}): {e}: {other}"))?;
         steps.push(step);
     }
-    game.take_steps();
+    let (timeline, game) = again.finish();
     if game.digest() != check {
         return Err(format!("{other} (it came out another way)"));
     }
-    Ok(Loaded { game, start, steps, seen })
+    Ok((Loaded { game, start, steps, seen }, timeline))
 }
 
 /// A map's name as part of a file's: its letters and digits, `_` for the
@@ -344,8 +357,16 @@ pub fn write(path: &Path, text: &str) -> Result<(), String> {
 
 /// Read a saved game's file and load it (`load`).
 pub fn load_file(path: &Path) -> Result<Loaded, String> {
+    load_file_marked(path, |_, _| false).map(|(loaded, _)| loaded)
+}
+
+/// Read a saved game's file and load it, and its timeline (`load_marked`).
+pub fn load_file_marked(
+    path: &Path,
+    marks: impl FnMut(&Game, Option<(u32, Side)>) -> bool,
+) -> Result<(Loaded, Timeline), String> {
     let text = files::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    load(&text).map_err(|e| format!("{}: {e}", path.display()))
+    load_marked(&text, marks).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Take a saved game's file away.

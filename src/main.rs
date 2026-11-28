@@ -212,7 +212,7 @@ fn main() {
         std::process::exit(2);
     }
     // A saved game to watch, read before a window opens.
-    let replay = replay.map(|path| match hexlords::save::load_file(&path) {
+    let replay = replay.map(|path| match hexlords::save::load_file_marked(&path, hexlords::replay::round_begins) {
         Ok(loaded) => loaded,
         Err(e) => {
             eprintln!("hexlords: --replay: {e}");
