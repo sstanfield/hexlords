@@ -2071,10 +2071,13 @@ impl Planner {
             if self.covered.1.contains(&city) {
                 continue;
             }
+            // (Nor one on its way to a ship that loads, `recruit`, which
+            // counts it as coming.)
             let taken = |u: &&Unit| {
                 self.done.contains(&u.id())
                     || self.reserve.contains(&u.id())
                     || self.defending.iter().any(|(d, ..)| *d == u.id())
+                    || self.bound.iter().any(|(b, _)| *b == u.id())
             };
             let Some(unit) = free
                 .iter()
@@ -2221,6 +2224,9 @@ impl Planner {
             .copied()
             .filter(|u| soldier(u) && !self.done.contains(&u.id()) && !self.reserve.contains(&u.id()))
             .filter(|u| !picket(u.id()) && !self.defending.iter().any(|(d, ..)| *d == u.id()))
+            // (Nor one on its way to a ship that loads, `recruit`: the ship
+            // counted it as coming, and waited for it for good.)
+            .filter(|u| !self.bound.iter().any(|(b, _)| *b == u.id()))
             .filter(|u| u.pos().distance(home) <= reach)
             .collect();
         near.sort_by_key(|u| (u.pos().distance(post), u.id().index));
@@ -3188,5 +3194,70 @@ mod tests {
         game.map.unit_mut(foe).unwrap().wounds = 1;
         assert!(!strongest_stack(&game, units, target).contains(&knight), "wounded, a 3: left out");
         assert!(threat(&game, Side::Red, target, &sight) < whole, "a wounded foe is less of a threat");
+    }
+
+    /// The review (2026-11-28): a unit on its way to a ship that loads was
+    /// taken for a picket or into the standing reserve, and the ship, which
+    /// counted it as coming, waited for it (and for nobody else) for good.
+    #[test]
+    fn a_unit_bound_for_a_ship_is_neither_a_picket_nor_in_the_reserve() {
+        // Under fog, past the opening: Redhold, red's capital, facing blue's
+        // Bluegate; twelve militia free in the field west of it, and one on
+        // the hex beside it toward Bluegate (the reserve's post), bound for
+        // a transport that loads.
+        let mut rows = vec!["g".repeat(30); 30];
+        rows[5].replace_range(5..6, "c");
+        rows[5].replace_range(19..20, "c");
+        rows[5].replace_range(0..1, "w");
+        let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+        let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nenter grass 2, city 1\n\
+                     unit transport\nname Transport\nstrength 1\nmoves 16\ntravels sea\ncarries 4\nenter water 2\n";
+        let cities = "city 5 5\nname Redhold\nside red\ncapital red\nincome 30\ngarrison militia 8\n\
+                      city 5 19\nname Bluegate\nside blue\nwalls 5\ngarrison militia 8\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = crate::setup::Setup::solo(&game.map, None, "steady");
+        setup.set_players("red=steady,blue=passive").unwrap();
+        setup.fog = crate::setup::Fog::On;
+        let mut game = game.with_setup(setup);
+        let put = |game: &mut Game, kind: &str, hex: Hex| {
+            let kind = game.map.units().kind_named(kind).unwrap();
+            let id = game.map.new_unit_of(Side::Red, kind).unwrap();
+            game.map.place_unit(id, hex).unwrap();
+            id
+        };
+        put(&mut game, "militia", Hex::new(7, 19));
+        for _ in 0..6 {
+            put(&mut game, "militia", Hex::new(5, 2));
+            put(&mut game, "militia", Hex::new(6, 2));
+        }
+        let ship = put(&mut game, "transport", Hex::new(5, 0));
+        let (redhold, bluegate) = (Hex::new(5, 5), Hex::new(5, 19));
+        let post = game.map.neighbours(redhold).min_by_key(|h| (h.distance(bluegate), h.row, h.col)).unwrap();
+        // (The last placed, and the nearest the post: the one a picket and
+        // the reserve would each take first.)
+        let bound = put(&mut game, "militia", post);
+        let sight = game.sight(Side::Red);
+        for picket in [false, true] {
+            let mut planner = Planner::new(Style { opening: 0, ..STEADY });
+            planner.turn = Some((game.turn(), Side::Red));
+            (planner.loading, planner.bound) = (vec![(ship, game.turn())], vec![(bound, ship)]);
+            planner.seat(&game, Side::Red);
+            let (staying, _) = planner.homes(&game, Side::Red, &sight).unwrap();
+            let free: Vec<&Unit> = game
+                .map
+                .units()
+                .of_side(Side::Red)
+                .filter(|u| u.movement > 0 && !staying.contains(&u.id()) && !game.map.open_water(u.pos()))
+                .collect();
+            if picket {
+                assert!(planner.patrols(&game, (Side::Red, &sight), &free).is_some(), "a picket goes out");
+                assert!(planner.pickets.iter().all(|(id, _)| *id != bound), "not the one bound for the ship");
+            } else {
+                planner.standing_reserve(&game, (Side::Red, &sight), (&free, &staying));
+                assert!(!planner.reserve.is_empty(), "a reserve stands by");
+                assert!(!planner.reserve.contains(&bound), "not the one bound for the ship");
+            }
+        }
     }
 }
