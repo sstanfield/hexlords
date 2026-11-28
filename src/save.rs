@@ -119,8 +119,11 @@ pub fn text(game: &Game, steps: &[Step], seen: &[(Side, usize)], stamp: u64) -> 
     line(format!("map {}", source.name.replace(['\n', '\r'], " ")));
     line(format!("round {}", game.turn()));
     line(format!("saved {stamp}"));
+    // (The whole path: a game is played on from wherever the program is
+    // started then. Where there is no such thing, a browser's, as it is.)
     if let Some(assets) = &game.assets {
-        line(format!("assets {}", assets.display()));
+        let whole = std::path::absolute(assets).unwrap_or_else(|_| assets.clone());
+        line(format!("assets {}", whole.display()));
     }
     line(format!("mode {}", if setup.mode == Mode::Rounds { "rounds" } else { "turns" }));
     line(format!("order {}", if setup.order == TurnOrder::Drawn { "drawn" } else { "fixed" }));
@@ -591,6 +594,19 @@ mod tests {
         // A map that is no map.
         let no_map = text.replace("terrain 22\n20\n", "terrain 22\n2x\n");
         assert!(why(&no_map).starts_with("its map: "), "{}", why(&no_map));
+    }
+
+    /// The map's own pictures are written with their whole path: a game is
+    /// played on from wherever the program is started then.
+    #[test]
+    fn the_maps_pictures_are_kept_by_their_whole_path() {
+        let mut game = game(Mode::Turns);
+        game.assets = Some(PathBuf::from("maps").join("two cities").join("assets"));
+        let text = text(&game, &[], &[], 0).unwrap();
+        let line = text.lines().find_map(|l| l.strip_prefix("assets ")).unwrap();
+        let path = Path::new(line);
+        assert!(path.is_absolute(), "{line}");
+        assert!(path.ends_with(Path::new("maps").join("two cities").join("assets")), "{line}");
     }
 
     #[test]
