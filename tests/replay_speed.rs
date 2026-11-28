@@ -66,7 +66,15 @@ fn time_doing_a_saved_game_again() {
         let marks = timeline.marks().len();
         let mut seeks = Vec::new();
         for i in [marks / 4, marks / 2, marks * 3 / 4, marks.saturating_sub(1)] {
-            let (took, state) = best(runs, || timeline.state(i).expect("a mark"));
+            // (From afar: not from the mark gone to last.)
+            let mut took = f64::MAX;
+            let mut state = None;
+            for _ in 0..runs.max(1) {
+                timeline.state(0).expect("a mark");
+                let (t, s) = best(1, || timeline.state(i).expect("a mark"));
+                (took, state) = (took.min(t), Some(s));
+            }
+            let state = state.expect("a run");
             seeks.push(format!("round {} {took:.2} ms", state.turn()));
             assert_eq!(state.digest(), again.state(i).expect("a mark").digest());
         }
@@ -76,9 +84,15 @@ fn time_doing_a_saved_game_again() {
                 timeline.state(i).expect("a mark");
             }
         });
+        let (back, _) = best(runs, || {
+            for i in (0..marks).rev() {
+                timeline.state(i).expect("a mark");
+            }
+        });
         println!(
             "{path}: {} steps, {} rounds, digest {:016x}: load {load:.1} ms, load with its timeline \
-             {load_marked:.1} ms (rebuilt alone {rebuild:.1} ms); {}; every mark {all:.1} ms ({:.2} ms each)",
+             {load_marked:.1} ms (rebuilt alone {rebuild:.1} ms); {}; every mark {all:.1} ms ({:.2} ms each), \
+             back {back:.1} ms",
             loaded.steps.len(),
             loaded.game.turn(),
             loaded.game.digest(),
