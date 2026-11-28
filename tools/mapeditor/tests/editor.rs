@@ -757,6 +757,35 @@ fn a_map_directory_is_opened_and_saved_whole() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The README and the panel say: to give a single terrain file units and
+/// cities, save it under a directory's name (no `.map`) and open that.
+/// That made a terrain file with no extension, which opened as a terrain
+/// file again.
+#[test]
+fn a_terrain_saved_under_a_new_name_without_map_is_a_map_directory() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor_terrain_to_new_mapdir");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&dir);
+    let mut map = Map::new(20, 30, TileType::Grass).unwrap();
+    map.tile_mut(Hex::new(5, 5)).unwrap().kind = TileType::City;
+    let mut e = editor_on(map);
+    set_file(&mut e, &dir);
+    push(&mut e, "save");
+    assert!(dir.is_dir(), "{}", e.message());
+    let whole = hexlords::state::scenario::load(&dir).unwrap();
+    assert_eq!((whole.map.rows(), whole.map.cols()), (20, 30));
+    assert_eq!(whole.map.tile(Hex::new(5, 5)).unwrap().kind, TileType::City);
+    // Opened, it is a map directory: a city may be given its record.
+    push(&mut e, "open");
+    push(&mut e, "mode_cities");
+    script::run(&mut e, "cursor:5:5").unwrap();
+    e.add_city();
+    assert_eq!(e.cities().records.len(), 1, "{}", e.message());
+    push(&mut e, "save");
+    assert_eq!(hexlords::state::scenario::load(&dir).unwrap().map.cities().len(), 1, "{}", e.message());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A map with no units or cities of its own (a terrain file, a new map)
 /// saved into a map directory there is: its terrain, and the directory's
 /// units and cities as they were. (They were written empty: lost.)

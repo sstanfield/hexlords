@@ -777,16 +777,20 @@ impl Editor {
     /// Write the map to the file named in the sidebar. A map with units and
     /// cities is a directory, its three files; one without, saved into a map
     /// directory, is its terrain file, the directory's units and cities left
-    /// as they are. What the game has to say of the whole after it (a city
+    /// as they are, and under a new name without `.map` a new map directory
+    /// (its units and cities none yet). What the game has to say of the whole after it (a city
     /// that is no longer on a city tile) is said after the saving.
     pub fn save(&mut self) {
         self.keep_forms();
         let Some(path) = self.typed_path() else { return };
         self.history.commit();
-        // A map with units or cities is a directory: its three files. (One
-        // without, saved into a map directory there is, is its terrain: the
-        // directory's units and cities stay as they are, not written empty.)
-        let directory = self.has_records && (path.is_dir() || path.extension().is_none());
+        // A map with units or cities is a directory: its three files. One
+        // without, saved into a map directory there is, is its terrain (the
+        // directory's units and cities stay as they are, not written empty);
+        // under a new name without `.map`, a new map directory, so that it
+        // can be given units and cities.
+        let new_directory = path.extension().is_none() && !path.exists();
+        let directory = if self.has_records { path.is_dir() || path.extension().is_none() } else { new_directory };
         if directory {
             self.save_directory(path);
             return;
