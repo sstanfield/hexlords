@@ -5,10 +5,14 @@
 //!
 //! The computer plays as fast as it can, a few milliseconds of every frame
 //! ([`FRAME_MS`]: the window stays quick), and nothing is shown moving: the
-//! map shows where everything is. The sidebar says, for each side, its
-//! cities, units and gold, what comes in and goes out, or the round it went
-//! out in; what happened to the cities, the last first; and where the screen
-//! is. A slider goes back to the beginning of any round so far
+//! map shows where everything is. The sidebar says, for each side (by its
+//! color, crossed out once it is out), its cities, units and gold, what
+//! comes in and goes out, or the round it went out in; what happened to the
+//! cities, the last first; and where the screen is. A click on a stack, any
+//! side's, shows its units in the boxes under the map (`stack_bar`), as the
+//! game's screen does, and follows it wherever it goes; a click on a city
+//! shows it in the sidebar. Both are what the screen shows, live or past,
+//! and only look: nobody gives an order here. A slider goes back to the beginning of any round so far
 //! (`replay::Timeline`: the map, the sides and the list are as they were
 //! then), while the game goes on; Pause stops it, and Live comes back to it.
 //! Once it is over the screen says who won, and stays: the slider still goes
@@ -23,7 +27,7 @@
 
 use std::path::{Path, PathBuf};
 
-use turbo_ferret::widgets::Slider;
+use turbo_ferret::widgets::{ImageWidget, Slider};
 use turbo_ferret::{LayoutParams, Modifiers, Size, TbId, Visibility, WidgetId};
 
 use crate::agents::{self, Agents};
@@ -35,12 +39,14 @@ use crate::help::{HelpSection, command_key, fullscreen_keys};
 use crate::info;
 use crate::orders::Event;
 use crate::platform::{Clock, WEB};
+use crate::render::{SELECTED_BORDER, side_disc};
 use crate::replay::Timeline;
 use crate::save::{self, Loaded};
 use crate::screen::{FULLSCREEN_ID, HELP_KEYS_ID, MapScreen, QUIT_ID, Scene, ZOOM_IN_ID, ZOOM_OUT_ID};
 use crate::setup::Controller;
+use crate::stack_bar::{self, BoxShows, Icons, StackBar};
 use crate::state::scenario::side_name;
-use crate::state::{Hex, Map, Side};
+use crate::state::{Hex, Map, Side, UnitId};
 use crate::{about, guide};
 
 /// The layout, relative to the asset directory.
@@ -69,6 +75,16 @@ pub const GAME_LINE_ID: &str = "sim_game";
 /// there.
 pub const STATUS_ID: &str = "status";
 pub const HEX_LINE_ID: &str = "hex_line";
+/// Under them, the hex last clicked: its heading, and a line about the
+/// stack and the city there (the stack's boxes are between the two).
+pub const PICKED_ID: &str = "sim_picked";
+pub const PICKED_LINE_ID: &str = "sim_picked_line";
+/// What the heading says while nothing has been clicked; what the line
+/// says when the stack clicked is not on the map in the round shown.
+pub const PICK_WORDS: &str = "Click a stack or a city on the map to see it here";
+pub const GONE_WORDS: &str = "The stack clicked is not on the map in this round: it was here last.";
+/// The most lines the city clicked has in the sidebar.
+const CITY_LINES: usize = 6;
 
 /// The id of the `i`th row of the list of what happened to the cities (a
 /// click goes to the city).
@@ -94,6 +110,9 @@ const MAP_WIDTH_SHARE: f32 = 0.75;
 const MINIMAP_HEIGHT_SHARE: f32 = 0.3;
 const SPACING_DP: i32 = 5;
 const LINE_DP: i32 = 20;
+/// A side's disc in the list of sides, and the room after it, in dp.
+const DISC_DP: i32 = 14;
+const DISC_GAP_DP: i32 = 5;
 
 /// A text widget, with what it says now (written only when that changes).
 struct Line {
@@ -137,8 +156,22 @@ fn help_section() -> Vec<HelpSection> {
             ("{  /  }", "Ten rounds back  /  on"),
             ("Space,  P,  or  Pause", "Stop the game where it is, or let it go on (Go on)"),
             ("L,  or  Live", "Back to the game as it is now"),
-            ("The sides", "Each side's cities, units and gold, taxes (+) and upkeep (-); or when it went out"),
-            ("Cities taken", "\"20: Eskerfall, green to red\": red took it from green in round 20; a click goes to it"),
+            (
+                "The sides",
+                "Each side's color, cities, units and gold, taxes (+) and upkeep (-); out: crossed out, and when",
+            ),
+            (
+                "Click a stack (any side's)",
+                "Its units in the boxes under the map; it is followed wherever it goes (ringed on the map)",
+            ),
+            ("Click a city", "It shows in the sidebar, and who stands in it under the map"),
+            ("Enter,  Esc", "The same of the hex under the cursor;  forget what was clicked"),
+            ("Point at a unit below", "All about it"),
+            ("Back in a round", "What was clicked shows as it was then (the same stack, wherever it was)"),
+            (
+                "Cities taken",
+                "\"20: Eskerfall, green to red\": red took it from green in round 20; a click goes to it, and shows it",
+            ),
             ("Pointer on the map", "The lines under the map: the hex, who stands there, its city"),
             (&keep, "Keep the game in a file: the new game screen opens it here again (Watch)"),
             (&new_game, "The new game screen"),
@@ -180,8 +213,26 @@ pub struct Simulation {
     pause: Line,
     live: WidgetId,
     keep_button: Line,
-    /// Two lines for each seat, made as the game starts.
+    /// Two lines for each seat, made as the game starts; the disc of the
+    /// seat's color before the first (and whether it shows the side out),
+    /// and the room before the second.
     side_lines: Vec<Line>,
+    side_discs: Vec<(WidgetId, Option<bool>)>,
+    side_gaps: Vec<WidgetId>,
+    /// The panel under the map: the hex last clicked, its stack's boxes
+    /// (and the units' icons in them), the line about them.
+    panel: WidgetId,
+    picked_title: Line,
+    stack_bar: StackBar,
+    icons: Icons,
+    picked_line: Line,
+    /// What was clicked last, if anything.
+    picked: Option<Picked>,
+    /// The city at the hex shown there, in the sidebar, a line at a time;
+    /// and how many show (the list under them is sized again when that
+    /// changes).
+    city_lines: Vec<Line>,
+    city_shown: usize,
     events: WidgetId,
     events_scroll: WidgetId,
     /// What the list was made from (how many records it has, the mark shown),
@@ -200,6 +251,13 @@ pub struct Simulation {
     kept_round: Option<(u32, bool)>,
     keep_problem: Option<String>,
     wants_new_game: bool,
+}
+
+/// What was clicked last on the map: the hex, and the stack there to follow
+/// (none for a city's hex, which stays put, or an empty one).
+struct Picked {
+    hex: Hex,
+    follow: Vec<UnitId>,
 }
 
 impl Simulation {
@@ -236,16 +294,35 @@ impl Simulation {
         timeline: Timeline,
     ) -> Result<Simulation, String> {
         let agents = Agents::for_game(&game)?;
+        let icons = Icons::new(assets, game.assets.as_deref());
         let mut screen = MapScreen::new(assets, viewport, dpi, LAYOUT, game)?;
         screen.set_help(help_section());
         screen.set_drag_pans(true);
         let titles = find(&screen, "menu_titles")?;
         let menus = MenuBar::new(&mut screen.ui, titles, &MENU_TITLES);
+        // Each side: its disc and its first line, then room as wide and the
+        // second.
         let sides = find(&screen, "sim_sides")?;
-        let mut side_lines = Vec::new();
-        for _ in 0..screen.game.setup().seats.len() * 2 {
-            let widget = build::text(&mut screen.ui, sides, "");
+        let (mut side_lines, mut side_discs, mut side_gaps) = (Vec::new(), Vec::new(), Vec::new());
+        let gap = screen.ui.dimension_converter().dp_to_px(DISC_GAP_DP);
+        for _ in 0..screen.game.setup().seats.len() {
+            let row = build::row(&mut screen.ui, sides, gap);
+            side_discs.push((screen.ui.add(row, ImageWidget::new()), None));
+            let widget = build::text(&mut screen.ui, row, "");
             side_lines.push(Line { widget, text: String::new() });
+            let row = build::row(&mut screen.ui, sides, gap);
+            side_gaps.push(build::gap(&mut screen.ui, row, 1));
+            let widget = build::text(&mut screen.ui, row, "");
+            side_lines.push(Line { widget, text: String::new() });
+        }
+        let stack_bar = StackBar::make(&mut screen.ui, "stack").map_err(|e| format!("{LAYOUT}: {e}"))?;
+        let city = find(&screen, "sim_city")?;
+        let mut city_lines = Vec::new();
+        for i in 0..CITY_LINES {
+            let ui = &mut screen.ui;
+            let widget = if i == 0 { build::heading(ui, city, "") } else { build::text(ui, city, "") };
+            ui.set_visibility(widget, Visibility::Gone);
+            city_lines.push(Line { widget, text: String::new() });
         }
         let round = screen.game.turn();
         let mut sim = Simulation {
@@ -272,6 +349,16 @@ impl Simulation {
             live: find(&screen, LIVE_ID)?,
             keep_button: Line::find(&screen, KEEP_ID)?,
             side_lines,
+            side_discs,
+            side_gaps,
+            panel: find(&screen, "hex_panel")?,
+            picked_title: Line::find(&screen, PICKED_ID)?,
+            stack_bar,
+            icons,
+            picked_line: Line::find(&screen, PICKED_LINE_ID)?,
+            picked: None,
+            city_lines,
+            city_shown: 0,
             events: find(&screen, "sim_events")?,
             events_scroll: find(&screen, "sim_events_scroll")?,
             events_of: None,
@@ -547,6 +634,72 @@ impl Simulation {
         &self.hex_line.text
     }
 
+    /// The hex the panel under the map is about: the one clicked, or where
+    /// the stack clicked there is in the round shown (where it was last,
+    /// if it is not on the map then). `None` until something is clicked.
+    pub fn shown(&self) -> Option<Hex> {
+        let picked = self.picked.as_ref()?;
+        let units = self.screen.game.map.units();
+        Some(picked.follow.iter().find_map(|id| units.get(*id).map(|u| u.pos())).unwrap_or(picked.hex))
+    }
+
+    /// The first of the stack clicked still on the map, in the round shown.
+    fn followed(&self) -> Option<UnitId> {
+        let units = self.screen.game.map.units();
+        self.picked.as_ref()?.follow.iter().copied().find(|id| units.get(*id).is_some())
+    }
+
+    /// The panel's heading, and its line about the stack and the city.
+    pub fn picked_title(&self) -> &str {
+        &self.picked_title.text
+    }
+
+    pub fn picked_line(&self) -> &str {
+        &self.picked_line.text
+    }
+
+    /// The numbers under the icons of the stack's boxes that have a unit,
+    /// the leader's first.
+    pub fn stack(&self) -> Vec<&str> {
+        self.stack_bar.numbers()
+    }
+
+    /// The picture of the `i`th box (0: the leader's): the image of the
+    /// unit's kind, and its side.
+    pub fn box_icon(&self, i: usize) -> Option<(&str, Side)> {
+        self.stack_bar.icon(i)
+    }
+
+    /// The lines of the box the pointer opens over a unit's (none while it
+    /// is closed).
+    pub fn tip(&self) -> Vec<&str> {
+        self.stack_bar.tip(&self.screen.ui)
+    }
+
+    /// The lines about the city of the hex shown (none if it has none).
+    pub fn city(&self) -> Vec<&str> {
+        self.city_lines.iter().map(|l| l.text.as_str()).filter(|t| !t.is_empty()).collect()
+    }
+
+    /// Of each side, whether its disc shows it out (crossed out), in the
+    /// seats' order.
+    pub fn crossed_out(&self) -> Vec<bool> {
+        self.side_discs.iter().map(|(_, out)| out.unwrap_or(false)).collect()
+    }
+
+    /// Show what is at `hex` in the panel under the map (a click on it, or
+    /// Enter): the stack there, followed wherever it goes; or the city
+    /// there. It only looks: the game is as it was.
+    pub fn choose(&mut self, hex: Hex) {
+        let map = &self.screen.game.map;
+        if !map.contains(hex) {
+            return;
+        }
+        let follow = if map.city_at(hex).is_some() { Vec::new() } else { map.units_at(hex).to_vec() };
+        self.picked = Some(Picked { hex, follow });
+        self.refresh_picked();
+    }
+
     /// Size everything from the window's size: the map and its lines, the
     /// minimap, the sidebar's lines; the list has what the sidebar leaves.
     fn apply_layout_sizes(&mut self) {
@@ -565,18 +718,32 @@ impl Simulation {
         self.screen.set_clear_top(bar_h);
         let h = (window_h - bar_h - spacing).max(0);
         let line_h = dp(&self.screen, LINE_DP);
+        let (disc, disc_gap) = (dp(&self.screen, DISC_DP), dp(&self.screen, DISC_GAP_DP));
         let ui = &mut self.screen.ui;
-        for line in [&self.status, &self.hex_line] {
+        for line in [&self.status, &self.hex_line, &self.picked_title, &self.picked_line] {
             ui.set_layout_params(line.widget, Some(LayoutParams::fixed(map_w, line_h)));
         }
-        for line in self.side_lines.iter().chain([&self.when, &self.game_line]) {
+        self.stack_bar.size(ui, map_w, map_w);
+        for line in self.city_lines.iter().chain([&self.when, &self.game_line]) {
             ui.set_layout_params(line.widget, Some(LayoutParams::fixed(side_w, line_h)));
+        }
+        // A side's lines have what its disc leaves of the width.
+        for line in &self.side_lines {
+            ui.set_layout_params(line.widget, Some(LayoutParams::fixed((side_w - disc - disc_gap).max(0), line_h)));
+        }
+        for (widget, _) in &self.side_discs {
+            ui.set_layout_params(*widget, Some(LayoutParams::fixed(disc, disc)));
+        }
+        for widget in &self.side_gaps {
+            ui.set_layout_params(*widget, Some(LayoutParams::fixed(disc, 1)));
         }
         let narrow = LayoutParams { min_w: Some(0), max_w: Some(side_w), ..LayoutParams::default() };
         ui.set_layout_params(self.sidebar, Some(LayoutParams { max_h: Some(h), ..narrow }));
         let slider_h = ui.preferred_size_free(self.slider).pref.h;
         ui.set_layout_params(self.slider, Some(LayoutParams::fixed(side_w, slider_h)));
-        let map_h = (h - spacing - 2 * line_h - dp(&self.screen, 3)).max(0);
+        // The map has what the panel under it leaves.
+        let panel_h = ui.preferred_size_free(self.panel).pref.h;
+        let map_h = (h - spacing - panel_h).max(0);
         let minimap_h = (h as f32 * MINIMAP_HEIGHT_SHARE) as i32;
         self.screen.set_map_sizes(Size::new(map_w, map_h), Size::new(side_w, minimap_h));
         self.size_events();
@@ -635,6 +802,8 @@ impl Simulation {
         let over = self.over();
         // Each side, two lines.
         let mut sides: Vec<String> = Vec::new();
+        // (Whether each is out: its disc is crossed out.)
+        let mut outs: Vec<bool> = Vec::new();
         for seat in &game.setup().seats {
             let side = seat.side;
             let who = match &seat.controller {
@@ -652,6 +821,7 @@ impl Simulation {
                     Some(round) => format!("{name} ({who}): out in round {round}"),
                     None => format!("{name} ({who}): out"),
                 });
+                outs.push(true);
                 sides.push(String::new());
                 continue;
             }
@@ -659,8 +829,9 @@ impl Simulation {
             let units = game.map.units().of_side(side).count();
             let won = if game.winner() == Some(side) { ", the winner" } else { "" };
             sides.push(format!("{name} ({who}){won}: {cities} {}", if cities == 1 { "city" } else { "cities" }));
+            outs.push(false);
             sides.push(format!(
-                "  {units} {}, gold {} +{} -{}",
+                "{units} {}, gold {} +{} -{}",
                 if units == 1 { "unit" } else { "units" },
                 game.gold(side),
                 game.income(side),
@@ -669,6 +840,7 @@ impl Simulation {
         }
         let status = info::cursor_line_for(game, &SEE_ALL);
         let hex_line = hex_words(&game.map, game.map.cursor);
+        let seats: Vec<Side> = game.setup().seats.iter().map(|s| s.side).collect();
         let holders: Vec<Side> = game.map.cities().iter().map(|c| c.side).collect();
 
         self.when.set(&mut self.screen, &when);
@@ -689,6 +861,21 @@ impl Simulation {
             let shown = if text.is_empty() { Visibility::Gone } else { Visibility::Visible };
             set_visibility(&mut self.screen, line.widget, shown);
         }
+        // Each side's color, crossed out once it is out (the owner's word,
+        // 2026-11-28: "Add the side color to the name or something for
+        // quick viewing", "Add a red X or similar to sides when they are
+        // out").
+        let disc_px = self.screen.ui.dimension_converter().dp_to_px(DISC_DP);
+        for ((widget, shows), (side, out)) in self.side_discs.iter_mut().zip(seats.iter().zip(&outs)) {
+            if *shows != Some(*out) {
+                let disc = side_disc(*side, *out, disc_px);
+                let name = format!("side disc {side:?} {out} {disc_px}");
+                let handle = self.screen.ui.image_from_pixels(&name, disc.size, &disc.rgba);
+                self.screen.ui.with_widget::<ImageWidget, _>(*widget, |w, cx| w.set_image(cx, handle));
+                *shows = Some(*out);
+            }
+        }
+        self.refresh_picked();
         self.status.set(&mut self.screen, &status);
         self.hex_line.set(&mut self.screen, &hex_line);
         if holders != self.holders {
@@ -702,6 +889,69 @@ impl Simulation {
             if self.menus.open_menu(&self.screen.ui).is_some_and(|open| open != title) {
                 self.open_menu(title);
             }
+        }
+    }
+
+    /// The panel under the map and the city in the sidebar: what is at the
+    /// hex shown, in the game shown (live or past).
+    fn refresh_picked(&mut self) {
+        let shown = self.shown();
+        // (Where the stack clicked was last, if it is not on the map in
+        // another round shown.)
+        if let (Some(picked), Some(at)) = (&mut self.picked, shown) {
+            picked.hex = at;
+        }
+        let gone = self.picked.as_ref().is_some_and(|p| !p.follow.is_empty()) && self.followed().is_none();
+        let game = &self.screen.game;
+        let map = &game.map;
+        let ids = shown.map_or(Vec::new(), |hex| map.units_at(hex).to_vec());
+        let boxes = stack_bar::boxes(map, &ids);
+        let shows: Vec<Option<BoxShows>> = boxes
+            .iter()
+            .map(|id| {
+                let unit = map.units().get((*id)?)?;
+                let numbers = info::unit_numbers(unit);
+                Some(BoxShows { icon: stack_bar::icon_key(map, unit), numbers, chosen: false, coming: false })
+            })
+            .collect();
+        let leader_word = stack_bar::leader_word(map);
+        let tip = self.stack_bar.hovered(&self.screen.ui).and_then(|i| {
+            let unit = map.units().get(boxes.get(i).copied().flatten()?)?;
+            Some((info::unit_details(map, unit), self.stack_bar.button(i)?))
+        });
+        let (title, line) = match shown {
+            None => (PICK_WORDS.to_string(), String::new()),
+            Some(hex) => {
+                let words = hex_words(map, hex);
+                let line = match gone {
+                    true if words.is_empty() => GONE_WORDS.to_string(),
+                    true => format!("{GONE_WORDS}  {words}"),
+                    false => words,
+                };
+                (info::hex_title_for(map, hex, &SEE_ALL), line)
+            }
+        };
+        // (Everything is the watcher's to see.)
+        let city =
+            shown.and_then(|hex| map.city_at(hex)).map_or(Vec::new(), |c| info::city_brief(map, c, info::Known::All));
+
+        self.picked_title.set(&mut self.screen, &title);
+        self.picked_line.set(&mut self.screen, &line);
+        self.stack_bar.show(&mut self.screen.ui, &mut self.icons, &shows, &leader_word);
+        match tip {
+            Some((lines, button)) => self.stack_bar.show_tip(&mut self.screen.ui, &lines, Some((button, false))),
+            None => self.stack_bar.show_tip(&mut self.screen.ui, &[], None),
+        }
+        for (i, line) in self.city_lines.iter_mut().enumerate() {
+            let text = city.get(i).map_or("", String::as_str);
+            line.set(&mut self.screen, text);
+            let shown = if text.is_empty() { Visibility::Gone } else { Visibility::Visible };
+            set_visibility(&mut self.screen, line.widget, shown);
+        }
+        let city_shown = city.len().min(CITY_LINES);
+        if city_shown != self.city_shown {
+            self.city_shown = city_shown;
+            self.size_events();
         }
     }
 
@@ -849,7 +1099,21 @@ impl Simulation {
                 }
                 _ => {}
             }
+            // Esc forgets what was clicked, once the help is closed.
+            if command == MapCommand::Key(MapKey::Esc) && !self.screen.help_open() {
+                self.picked = None;
+            }
             self.screen.navigate(command);
+            // A click shows what is there; so does Enter, at the cursor.
+            match command {
+                MapCommand::Click(p, size, _) => {
+                    if let Some(hex) = self.screen.pick(p, size) {
+                        self.choose(hex);
+                    }
+                }
+                MapCommand::Key(MapKey::Enter) => self.choose(self.screen.game.map.cursor),
+                _ => {}
+            }
         }
         for command in self.screen.pump_shared() {
             if let RootCommand::Click(id) = command {
@@ -888,6 +1152,7 @@ impl Simulation {
                     if let Some(hex) = row.and_then(|i| self.event_places.get(i)).copied() {
                         if self.screen.game.map.contains(hex) {
                             self.look_at(hex);
+                            self.choose(hex);
                         }
                     }
                 }
@@ -982,6 +1247,16 @@ impl Scene for Simulation {
 
     fn marked(&self, _hex: Hex) -> bool {
         false
+    }
+
+    /// The stack clicked shows on its hex, whoever else is there.
+    fn front_unit(&self) -> Option<UnitId> {
+        self.followed()
+    }
+
+    /// The hex the panel under the map is about, ringed.
+    fn rings(&self) -> Vec<(Hex, [f32; 3])> {
+        self.shown().map_or(Vec::new(), |hex| vec![(hex, SELECTED_BORDER)])
     }
 
     /// The window closes: a game that is kept is written first.

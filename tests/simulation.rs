@@ -13,11 +13,15 @@ use common::assets;
 use hexlords::game::Game;
 use hexlords::headless;
 use hexlords::new_game::{START_ID, continue_id, seat_id};
+use hexlords::render::SELECTED_BORDER;
 use hexlords::screen::Scene;
+use hexlords::script;
 use hexlords::setup::Setup;
 use hexlords::shell::Shell;
-use hexlords::simulation::{KEEP_ID, LIVE_ID, PAUSE_ID, SLIDER_ID, Simulation};
-use hexlords::state::Side;
+use hexlords::simulation::{GONE_WORDS, KEEP_ID, LIVE_ID, PAUSE_ID, PICK_WORDS, SLIDER_ID, Simulation, event_id};
+use hexlords::stack_bar::{LEADER_ID, STACK_SLOTS, unit_button_id};
+use hexlords::state::scenario::side_name;
+use hexlords::state::{Hex, Side, UnitId};
 use turbo_ferret::{Modifiers, Point, Size, SpecialKey, TbId};
 
 /// The continent, every side the computer's, the seed 7.
@@ -68,6 +72,11 @@ fn type_char(sim: &mut Simulation, ch: char) {
 fn disabled(sim: &Simulation, id: &str) -> bool {
     let ui = &sim.screen.ui;
     ui.find(ui.root(), TbId::new(id)).and_then(|w| ui.node(w)).is_some_and(|n| n.is_disabled())
+}
+
+/// A word with a capital: "Red".
+fn title(word: &str) -> String {
+    format!("{}{}", word[..1].to_uppercase(), &word[1..])
 }
 
 /// Play until the game is over (or stops).
@@ -313,7 +322,221 @@ fn the_help_says_its_keys() {
     let sim = watch(continent(FOUR));
     let help = sim.screen.help();
     let text: String = help.iter().flat_map(|s| &s.rows).map(|(k, w)| format!("{k}: {w}\n")).collect();
-    for keys in ["[  /  ]", "{  /  }", "Space,  P,  or  Pause", "L,  or  Live", "The slider", "+S,  or  Keep"] {
+    for keys in [
+        "[  /  ]",
+        "{  /  }",
+        "Space,  P,  or  Pause",
+        "L,  or  Live",
+        "The slider",
+        "+S,  or  Keep",
+        "Click a stack (any side's)",
+        "Click a city",
+        "Enter,  Esc",
+        "Point at a unit below",
+        "crossed out",
+    ] {
         assert!(text.contains(keys), "{keys}: {text}");
     }
+}
+
+/// Click the middle of a hex of the main map, as the window does (the view
+/// first goes to it).
+fn click(sim: &mut Simulation, hex: Hex) {
+    script::run(sim, &format!("cursor:{}:{},click:{}:{}", hex.row, hex.col, hex.row, hex.col)).unwrap();
+}
+
+/// A stack in the field (on no city), of more than one unit if there is
+/// one: its hex and its units.
+fn a_stack(game: &Game) -> (Hex, Vec<UnitId>) {
+    let map = &game.map;
+    let mut stacks: Vec<Hex> = map.units().iter().map(|u| u.pos()).filter(|hex| map.city_at(*hex).is_none()).collect();
+    stacks.sort_by_key(|hex| std::cmp::Reverse(map.units_at(*hex).len()));
+    let hex = *stacks.first().expect("a stack in the field");
+    (hex, map.units_at(hex).to_vec())
+}
+
+/// The owner's word, 2026-11-28: "Add the stack bar at bottom back and allow
+/// the view to click any stacks or cities to view them."
+#[test]
+fn a_click_on_a_stack_shows_its_units_and_follows_it() {
+    let mut sim = watch(continent(FOUR));
+    assert_eq!(sim.picked_title(), PICK_WORDS);
+    assert!(sim.stack().is_empty());
+    for _ in 0..4 {
+        sim.next_round();
+    }
+    sim.toggle_pause();
+    let (hex, units) = a_stack(&sim.screen.game);
+    click(&mut sim, hex);
+    assert_eq!(sim.shown(), Some(hex));
+    assert!(
+        sim.picked_title().starts_with(&format!("Row {}, column {}: ", hex.row, hex.col)),
+        "{}",
+        sim.picked_title()
+    );
+    assert_eq!(sim.stack().len(), units.len(), "a box for each: {:?}", sim.stack());
+    // The boxes are the units' (any side's), in their colors, with their
+    // numbers.
+    let map = &sim.screen.game.map;
+    let side = map.units().get(units[0]).unwrap().side();
+    let first = (0..=STACK_SLOTS).find_map(|i| sim.box_icon(i)).expect("an icon");
+    assert_eq!(first.1, side);
+    assert!(sim.stack().iter().all(|n| n.contains(" \u{b7} ")), "{:?}", sim.stack());
+    assert!(sim.picked_line().starts_with(&format!("{}: ", title(side_name(side)))), "{}", sim.picked_line());
+    // The pointer on a box: all about the unit.
+    let first_box = if sim.box_icon(0).is_some() { LEADER_ID.to_string() } else { unit_button_id(0) };
+    script::run(&mut sim, &format!("point:{first_box}")).unwrap();
+    let tip = sim.tip();
+    assert!(!tip.is_empty() && tip[0].contains(&format!("({})", side_name(side))), "{tip:?}");
+    // The map rings it.
+    assert_eq!(sim.rings(), vec![(hex, SELECTED_BORDER)]);
+    // It only looks: nothing is selected, the game is as it was.
+    assert!(sim.screen.game.selection().is_empty());
+    // As the game goes on, the stack is followed wherever it goes.
+    sim.toggle_pause();
+    let follow = units[0];
+    let mut moved = false;
+    for _ in 0..10 {
+        sim.next_round();
+        let Some(unit) = sim.screen.game.map.units().get(follow) else { break };
+        let at = unit.pos();
+        assert_eq!(sim.shown(), Some(at), "where it is now");
+        assert!(sim.stack().len() == sim.screen.game.map.units_at(at).len());
+        moved |= at != hex;
+        if moved {
+            break;
+        }
+    }
+    assert!(moved, "it went somewhere in 10 rounds");
+    // Esc forgets it.
+    sim.screen.ui.key(None, SpecialKey::Esc, Modifiers::NONE, true);
+    sim.screen.ui.key(None, SpecialKey::Esc, Modifiers::NONE, false);
+    sim.pump();
+    assert_eq!((sim.shown(), sim.picked_title()), (None, PICK_WORDS));
+    assert!(sim.stack().is_empty() && sim.rings().is_empty());
+}
+
+#[test]
+fn what_was_clicked_shows_as_it_was_in_the_round_shown() {
+    let mut sim = watch(continent(FOUR));
+    for _ in 0..8 {
+        sim.next_round();
+    }
+    sim.toggle_pause();
+    let (hex, units) = a_stack(&sim.screen.game);
+    click(&mut sim, hex);
+    // Back to a round's beginning: the same stack, where it was then (or,
+    // not built yet, where it was last seen, and the line says so).
+    for i in (0..sim.timeline().marks().len()).rev() {
+        sim.go_to(i);
+        let then = sim.timeline().state(i).unwrap();
+        match units.iter().find_map(|id| then.map.units().get(*id)) {
+            Some(unit) => {
+                assert_eq!(sim.shown(), Some(unit.pos()), "round {}", sim.round_shown());
+                assert_eq!(sim.stack().len(), then.map.units_at(unit.pos()).len());
+            }
+            None => assert!(sim.picked_line().starts_with(GONE_WORDS), "{}", sim.picked_line()),
+        }
+    }
+    // Live again: where it is now.
+    sim.back_to_live();
+    let now = units.iter().find_map(|id| sim.screen.game.map.units().get(*id)).map(|u| u.pos());
+    assert_eq!(sim.shown(), Some(now.unwrap_or(hex)));
+    // A click in the past shows the past's stack.
+    sim.go_to(2);
+    let (then, then_units) = a_stack(&sim.screen.game);
+    click(&mut sim, then);
+    assert_eq!((sim.shown(), sim.stack().len()), (Some(then), then_units.len()));
+}
+
+#[test]
+fn a_click_on_a_city_shows_it_and_stays_on_it() {
+    let mut sim = watch(continent(FOUR));
+    for _ in 0..3 {
+        sim.next_round();
+    }
+    let map = &sim.screen.game.map;
+    let city = map.cities().iter().find(|c| !map.units_at(c.pos).is_empty()).expect("a city with a garrison");
+    let (at, name, garrison) = (city.pos, city.name.clone(), map.units_at(city.pos).len());
+    click(&mut sim, at);
+    let lines = sim.city();
+    assert_eq!(lines[0], name, "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with("Walls ")) && lines.iter().any(|l| l.contains("Garrison")), "{lines:?}");
+    // What it builds, whose ever it is: the watcher sees it all.
+    assert!(lines.iter().any(|l| l.contains("Builds") || l.contains("builds") || l.contains('/')), "{lines:?}");
+    assert_eq!(sim.stack().len(), garrison, "who stands in it, under the map");
+    assert!(sim.picked_title().contains(&format!("({name})")), "{}", sim.picked_title());
+    // The game goes on: the panel stays on the city, whoever comes and goes.
+    for _ in 0..5 {
+        sim.next_round();
+        assert_eq!(sim.shown(), Some(at));
+        assert_eq!(sim.city()[0], name);
+        assert_eq!(sim.stack().len(), sim.screen.game.map.units_at(at).len());
+    }
+    // A hex with neither: no city in the sidebar.
+    let map = &sim.screen.game.map;
+    let empty = (0..map.rows())
+        .flat_map(|r| (0..map.cols()).map(move |c| Hex::new(r, c)))
+        .find(|h| map.city_at(*h).is_none() && map.units_at(*h).is_empty())
+        .unwrap();
+    click(&mut sim, empty);
+    assert!(sim.city().is_empty() && sim.stack().is_empty());
+    assert!(sim.picked_title().ends_with("no units"), "{}", sim.picked_title());
+}
+
+#[test]
+fn a_row_of_the_cities_taken_shows_the_city() {
+    let mut sim = watch(continent(FOUR));
+    while sim.event_lines() == ["None yet"] {
+        sim.next_round();
+    }
+    sim.toggle_pause();
+    press(&mut sim, &event_id(0));
+    let city = sim.screen.game.map.city_at(sim.shown().expect("shown")).expect("a city");
+    assert!(sim.event_lines()[0].contains(&city.name), "{:?}", sim.event_lines());
+    assert_eq!(sim.city()[0], city.name);
+}
+
+/// The owner's word, 2026-11-28: "Add the side color to the name or
+/// something for quick viewing", "Add a red X or similar to sides when they
+/// are out".
+#[test]
+fn each_side_has_its_color_and_one_out_is_crossed_out() {
+    let mut sim = watch(continent(FOUR));
+    assert_eq!(sim.crossed_out(), [false; 4]);
+    while !sim.live().out().iter().any(|_| true) && sim.live().turn() < 150 && sim.playing() {
+        sim.next_round();
+    }
+    let out = sim.live().out().to_vec();
+    assert!(!out.is_empty(), "a side went out");
+    let seats: Vec<Side> = sim.screen.game.setup().seats.iter().map(|s| s.side).collect();
+    let crossed: Vec<bool> = seats.iter().map(|s| out.contains(s)).collect();
+    assert_eq!(sim.crossed_out(), crossed);
+    // Back before it went out: not crossed out then.
+    sim.go_to(0);
+    assert_eq!(sim.crossed_out(), [false; 4]);
+}
+
+#[test]
+fn watching_and_clicking_change_nothing_of_the_game() {
+    let mut sim = watch(continent(STEADY));
+    sim.set_rounds(40);
+    let mut alone = continent(STEADY);
+    while sim.playing() {
+        sim.next_round();
+        // Clicks on stacks and cities, the boxes pointed at, Enter, the past.
+        let (hex, _) = a_stack(&sim.screen.game);
+        click(&mut sim, hex);
+        script::run(&mut sim, &format!("point:{},enter", unit_button_id(0))).unwrap();
+        let city = sim.screen.game.map.cities().iter().next().map(|c| c.pos);
+        if let Some(city) = city {
+            click(&mut sim, city);
+        }
+        let marks = sim.timeline().marks().len();
+        sim.go_to(marks / 2);
+        click(&mut sim, hex);
+        sim.back_to_live();
+    }
+    headless::play(&mut alone, 40, &mut |_, _| {}).unwrap();
+    assert_eq!(sim.live().digest(), alone.digest(), "the same game, step for step");
 }

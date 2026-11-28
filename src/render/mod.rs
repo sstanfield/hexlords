@@ -29,7 +29,7 @@ pub use minimap_image::minimap_image;
 pub use minimap_renderer::{CHOSEN_COLOR, MiniMapRenderer, MiniMarks, battle_marks, flag_marks, mini_marks};
 pub use shaders::Pipelines;
 pub use textures::AssetDirs;
-pub use unit_icon::{city_icon, coin_icon, unit_icon};
+pub use unit_icon::{city_icon, coin_icon, side_disc, unit_icon};
 
 use turbo_ferret::Rect;
 
