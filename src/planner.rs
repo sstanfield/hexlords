@@ -382,6 +382,12 @@ impl Planner {
         i64::from(game.gold(side) / SPEND)
     }
 
+    /// True if the unit `id` is one of its pickets or in its standing
+    /// reserve: kept for that.
+    fn kept(&self, id: UnitId) -> bool {
+        self.reserve.contains(&id) || self.pickets.iter().any(|(p, _)| *p == id)
+    }
+
     /// True while it leaves `hex` be (the game refused to send it there).
     fn is_blocked(&self, hex: Hex, game: &Game) -> bool {
         self.blocked.iter().any(|(h, until)| *h == hex && game.turn() <= *until)
@@ -1235,8 +1241,10 @@ impl Planner {
         // While there is land it has not seen, one unit goes on looking: its
         // fastest that is free and no commander (another when it is lost).
         if !frontier.is_empty() && !lost {
-            // (Another if it is gone, or stays in a city now.)
-            if self.scout.is_none_or(|id| map.units().get(id).is_none() || staying.contains(&id)) {
+            // (Another if it is gone, or stays in a city now, or is a picket
+            // or in the reserve: under total fog the picket chosen was its
+            // scout, the fastest, and nobody went on looking.)
+            if self.scout.is_none_or(|id| map.units().get(id).is_none() || staying.contains(&id) || self.kept(id)) {
                 let fastest = free.iter().filter(|u| !map.is_commander(u.id())).max_by_key(|u| u.base_move_points);
                 self.scout = fastest.map(|u| u.id());
             }
@@ -3258,6 +3266,57 @@ mod tests {
                 assert!(!planner.reserve.is_empty(), "a reserve stands by");
                 assert!(!planner.reserve.contains(&bound), "not the one bound for the ship");
             }
+        }
+    }
+
+    /// The review (2026-11-28): under total fog its scout, the fastest, was
+    /// the one a picket is chosen as; once on patrol it was still its
+    /// scout, and nobody went to see more for as long as it lived.
+    #[test]
+    fn a_scout_made_a_picket_is_a_scout_no_more() {
+        for mode in [crate::setup::Mode::Turns, crate::setup::Mode::Rounds] {
+            let mut rows = vec!["g".repeat(30); 30];
+            rows[5].replace_range(5..6, "c");
+            rows[5].replace_range(19..20, "c");
+            let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+            let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nenter grass 2, city 1\n\
+                         unit riders\nname Riders\nstrength 2\nmoves 20\nenter grass 2, city 1\n";
+            let cities = "city 5 5\nname Redhold\nside red\ncapital red\nincome 30\ngarrison militia 8\n\
+                          city 5 19\nname Bluegate\nside blue\nwalls 5\ngarrison militia 8\n";
+            let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+            let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+            let mut setup = crate::setup::Setup::solo(&game.map, None, "steady");
+            setup.set_players("red=steady,blue=passive").unwrap();
+            (setup.fog, setup.mode) = (crate::setup::Fog::Total, mode);
+            let mut game = game.with_setup(setup);
+            let put = |game: &mut Game, kind: &str, hex: Hex| {
+                let kind = game.map.units().kind_named(kind).unwrap();
+                let id = game.map.new_unit_of(Side::Red, kind).unwrap();
+                game.map.place_unit(id, hex).unwrap();
+                id
+            };
+            // (One of red's beside Bluegate: it knows where it is.)
+            put(&mut game, "militia", Hex::new(7, 19));
+            for _ in 0..4 {
+                put(&mut game, "militia", Hex::new(5, 3));
+            }
+            let riders = put(&mut game, "riders", Hex::new(5, 7));
+            let redhold = Hex::new(5, 5);
+            let beat = vec![Hex::new(3, 7), Hex::new(7, 7)];
+            game.apply(Order::Patrol { units: vec![riders], waypoints: beat.clone(), attack: None }).unwrap();
+            let mut planner = Planner::new(Style { opening: 0, ..STEADY });
+            (planner.scout, planner.pickets) = (Some(riders), vec![(riders, (redhold, beat))]);
+            for _ in 0..30 {
+                let order = crate::agents::Agent::next_order(&mut planner, &game.view_for(Side::Red), Side::Red);
+                if order == Order::EndTurn {
+                    break;
+                }
+                if let Err(why) = game.apply(order.clone()) {
+                    crate::agents::Agent::refused(&mut planner, &order, &why);
+                }
+            }
+            assert!(planner.pickets.iter().any(|(id, _)| *id == riders), "{mode:?}: still a picket");
+            assert!(planner.scout.is_some_and(|id| id != riders), "{mode:?}: another scouts ({:?})", planner.scout);
         }
     }
 }

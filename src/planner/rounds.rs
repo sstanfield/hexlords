@@ -251,7 +251,7 @@ impl Planner {
         // fastest that is free and no commander (another when it is lost).
         // It goes where it goes: it is there to see.
         if !frontier.is_empty() && !lost {
-            if self.scout.is_none_or(|id| map.units().get(id).is_none() || staying.contains(&id)) {
+            if self.scout.is_none_or(|id| map.units().get(id).is_none() || staying.contains(&id) || self.kept(id)) {
                 let fastest = free.iter().filter(|u| !map.is_commander(u.id())).max_by_key(|u| u.base_move_points);
                 self.scout = fastest.map(|u| u.id());
             }
