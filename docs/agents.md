@@ -178,7 +178,20 @@ Each turn, order by order, it:
    cities in turns, was 4.4, green 16.9, was 19.6; in rounds about the
    same, 3.3 and 18.7, was 3.8 and 19.8. Patrols two marches out, and a
    reserve taken from the garrisons of the cities near the capital, did
-   worse: units behind walls are worth more there) (not `novice`);
+   worse: units behind walls are worth more there); and under fog it
+   guesses where the others go next (the owner, 2026-11-28: "it does know
+   where cities are and it does have a heuristic to determine what is
+   attractive to another player holding those cities"): for each side
+   whose cities it has seen, the city it would most want as this planner
+   weighs one (what it is worth, for the way from that side's nearest
+   city), within three marches; if that is its own (or one of its own as
+   good, nine tenths), that city keeps the home guard too, and the reserve
+   stands beside the first of them, not the capital (16 games, round 100:
+   blue 4.7 cities in rounds, was 3.3 without it, green 17.2, was 18.7; in
+   turns blue 7.2 as before, green 15.6, was 16.9, and one side out in
+   sixteen games, was seven. Calling the army home for a guess, as for a
+   stack seen, and counting the cities never seen as anyone's, did
+   worse) (not `novice`);
 3. strikes where the game's own odds (`Game::battle_forecast`, with the
    rules in them) are good enough for its style (its commander stays out
    of an attack its soldiers make without it, and goes into one they

@@ -265,6 +265,9 @@ pub struct Planner {
     covered: (u32, Vec<Hex>),
     /// Its standing reserve beside its capital (`reserve`).
     reserve: Vec<UnitId>,
+    /// Under fog, its cities another side would go for next, as it guesses
+    /// (`foreseen`), worked out once a turn.
+    foreseen: Option<((u32, Side), Vec<Foreseen>)>,
     /// Where its armies gather this turn: its commander's hex at the start
     /// of the turn (or its biggest stack's).
     hub: Option<Hex>,
@@ -332,6 +335,7 @@ impl Planner {
             pickets: Vec::new(),
             covered: (0, Vec::new()),
             reserve: Vec::new(),
+            foreseen: None,
             hub: None,
             blocked: Vec::new(),
             refusals: 0,
@@ -660,6 +664,15 @@ const PICKET_HALF_MARCHES: u32 = 3;
 const PICKET_SOLDIERS: usize = 10;
 /// The fewest a standing reserve holds (`Style::reserve`).
 const RESERVE_LEAST: usize = 3;
+
+/// One of its cities another side would go for next, as it guesses: the
+/// city, that side's nearest city to it, what would come (a full stack of
+/// that side's soldiers), and in how many marches (`Planner::foreseen`).
+type Foreseen = (Hex, Hex, f64, u32);
+
+/// How many marches off a city another side would go for is put on alert
+/// (`Planner::foreseen`).
+const FORESEE_MARCHES: u32 = 3;
 
 /// A picket's beat: the city it watches for, and its patrol's waypoints.
 type Beat = (Hex, Vec<Hex>);
@@ -1805,6 +1818,71 @@ impl Planner {
         None
     }
 
+    /// Under fog (not total), its cities the other sides would go for next, as it
+    /// guesses (the owner, 2026-11-28: "it does know where cities are and
+    /// it does have a heuristic to determine what is attractive to another
+    /// player holding those cities"): for each side whose cities it knows
+    /// on its land, the city not that side's it would most want, as this
+    /// planner weighs a city across (what it is worth, for the way to it
+    /// from that side's nearest city: `overseas`), within `FORESEE_MARCHES`
+    /// marches of one; if that one is its own, and any of its own as good
+    /// as nine tenths of it, with a full stack of that side's soldiers
+    /// coming, as far as it has seen them, and how many marches off.
+    /// Worked out once a turn.
+    pub(super) fn foreseen(&mut self, game: &Game, side: Side, sight: &Sight) -> Vec<Foreseen> {
+        if let Some((when, f)) = &self.foreseen {
+            if *when == (game.turn(), side) {
+                return f.clone();
+            }
+        }
+        let land = self.across(game, side, sight);
+        let map = &game.map;
+        let (typical, march) = soldiering(game);
+        let reach = FORESEE_MARCHES * march;
+        let mut sides: Vec<Side> =
+            map.cities().iter().map(|c| sight.holder(c)).filter(|s| *s != side && *s != Side::Grey).collect();
+        sides.sort_by_key(|s| s.index());
+        sides.dedup();
+        let mut found: Vec<Foreseen> = Vec::new();
+        for other in sides {
+            let theirs: Vec<Hex> = map
+                .cities()
+                .iter()
+                .filter(|c| sight.knows(c.pos) && sight.holder(c) == other && land.piece(c.pos) != 0)
+                .map(|c| c.pos)
+                .collect();
+            // What each city not its is worth to it, and from where.
+            let wanted: Vec<(f64, Hex, Hex, u32)> = map
+                .cities()
+                .iter()
+                .filter(|c| sight.holder(c) != other && land.piece(c.pos) != 0)
+                .filter_map(|c| {
+                    let from = theirs
+                        .iter()
+                        .copied()
+                        .filter(|t| land.piece(*t) == land.piece(c.pos))
+                        .min_by_key(|t| (t.distance(c.pos), t.row, t.col))?;
+                    let d = from.distance(c.pos);
+                    (d <= reach).then(|| (f64::from(100 + c.income * 4) / (1.0 + f64::from(d) / 8.0), c.pos, from, d))
+                })
+                .collect();
+            let Some(best) = wanted.iter().map(|(v, ..)| *v).max_by(f64::total_cmp) else { continue };
+            let top = wanted.iter().filter(|(v, ..)| *v >= best).min_by_key(|(_, h, ..)| (h.row, h.col));
+            if top.is_none_or(|(_, h, ..)| map.city_at(*h).is_none_or(|c| c.side != side)) {
+                continue;
+            }
+            let stack = MAX_STACK as f64 * worth(soldier_of(game, other).unwrap_or(typical), game);
+            for (v, city, from, d) in wanted {
+                if v >= best * 0.9 && map.city_at(city).is_some_and(|c| c.side == side) {
+                    found.push((city, from, stack, d.div_ceil(march)));
+                }
+            }
+        }
+        found.sort_by_key(|(h, _, _, m)| (*m, h.row, h.col));
+        self.foreseen = Some(((game.turn(), side), found.clone()));
+        found
+    }
+
     /// Under fog, its cities facing another side: each with the nearest
     /// city of another side on its land, as far as it knows, within
     /// `HOME_MARCHES` marches and a march of it. Its capital first, then
@@ -1998,8 +2076,14 @@ impl Planner {
     ) -> Option<Order> {
         let on = self.style.reserve > 0 && game.setup().fog.on() && game.turn() > self.style.opening;
         let capital = self.seat.and_then(|id| game.map.cities().get(id)).map(|c| c.pos);
-        let front = match (on, capital) {
-            (true, Some(home)) => self.fronts(game, side, sight).into_iter().find(|(c, _)| *c == home),
+        // (Beside the city it guesses another side goes for first, if any;
+        // else its capital, facing another side.)
+        let normal = game.setup().fog == crate::setup::Fog::On;
+        let foreseen =
+            if on && normal { self.foreseen(game, side, sight).first().map(|(h, from, ..)| (*h, *from)) } else { None };
+        let front = match (on, foreseen, capital) {
+            (true, Some(front), _) => Some(front),
+            (true, None, Some(home)) => self.fronts(game, side, sight).into_iter().find(|(c, _)| *c == home),
             _ => None,
         };
         let Some((home, foe)) = front else {
@@ -2200,6 +2284,18 @@ impl Planner {
             let kinds: Vec<_> = map.units().kinds().iter().filter(|k| k.commander == 0).collect();
             kinds.iter().map(|k| k.strength).sum::<u32>() / (kinds.len() as u32).max(1)
         };
+        // (Under fog, what it guesses the others go for next: `foreseen`.)
+        // (Not under total fog, for now: what it knows of the map there is
+        // what it has explored, and the guess kept home guards that took
+        // the cities a side found; the owner, 2026-11-28: "We are not
+        // focused on total FOW yet ... lets try to get normal FOW working".)
+        let normal = game.setup().fog == crate::setup::Fog::On;
+        let foreseen = if normal && game.turn() > style.opening && style.recall {
+            self.foreseen(game, side, sight)
+        } else {
+            Vec::new()
+        };
+        let map = &game.map;
         let mut staying: Vec<UnitId> = Vec::new();
         let mut short: Vec<Short> = Vec::new();
         for city in map.cities().iter().filter(|c| c.side == side) {
@@ -2266,6 +2362,11 @@ impl Planner {
                 })
             };
             let keep = if border && is_capital && facing() { keep.max(style.home) } else { keep };
+            // (A city it guesses another side goes for next: its home guard
+            // too. Under fog blue did not see green coming, and green took
+            // its frontier cities, four in each.)
+            let alert = !early && foreseen.iter().any(|(h, ..)| *h == city.pos);
+            let keep = if alert { keep.max(style.home) } else { keep };
             let mut here: Vec<&Unit> = map
                 .units_at(city.pos)
                 .iter()

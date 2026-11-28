@@ -1471,3 +1471,64 @@ fn under_fog_a_capital_facing_another_side_keeps_a_standing_reserve_beside_it() 
         }
     }
 }
+
+/// Under fog: red's Redhold, its capital, far south at (25, 3) with seven
+/// militia; Redgate at (5, 5) with one, four militia free beside it; blue's
+/// Bluegate twelve hexes east of Redgate. With `lure`, nobody's Goldmere,
+/// rich, three hexes from Bluegate, is what blue would go for first. With
+/// `seen`, red has seen Bluegate and Goldmere.
+fn guessed(lure: bool, seen: bool) -> Game {
+    let mut rows = vec!["g".repeat(30); 30];
+    let mut at = vec![(25, 3), (5, 5), (5, 17)];
+    if lure {
+        at.push((8, 18));
+    }
+    for (r, c) in at {
+        rows[r].replace_range(c..c + 1, "c");
+    }
+    let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+    let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n";
+    let mut cities = "city 25 3\nname Redhold\nside red\ncapital red\nincome 30\ngarrison militia 7\n\
+                      city 5 5\nname Redgate\nside red\nincome 10\ngarrison militia\n\
+                      city 5 17\nname Bluegate\nside blue\nwalls 5\ngarrison militia 8\n"
+        .to_string();
+    if lure {
+        cities.push_str("city 8 18\nname Goldmere\nincome 40\ngarrison militia\n");
+    }
+    let (map, warnings) = scenario::parse(&terrain, Some(units), Some(&cities)).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    let mut s = Setup::solo(&game.map, None, "steady");
+    s.set_players("red=steady,blue=passive").unwrap();
+    (s.mode, s.fog) = (Mode::Turns, hexlords::setup::Fog::On);
+    let mut game = game.with_setup(s);
+    place(&mut game, Side::Red, "militia", Hex::new(6, 7), 4);
+    if seen {
+        // (A scout of red's between Bluegate and Goldmere has seen both.)
+        place(&mut game, Side::Red, "militia", Hex::new(7, 17), 1);
+    }
+    game
+}
+
+#[test]
+fn under_fog_a_city_another_side_would_go_for_next_keeps_its_home_guard() {
+    // Redgate is what blue would want most, as red weighs a city (what it
+    // is worth, for the way there): it keeps the home guard, six, and the
+    // four beside it go in. With Goldmere nearer and richer for blue,
+    // Redgate keeps the border's four, and three go in. (Under fog blue
+    // did not see green coming, and green took its frontier cities.)
+    // Never seen, Bluegate is nobody's for all red knows, and Redgate keeps
+    // the border's four. (Counted as anyone's, the cities never seen put
+    // cities on alert that nobody came for: on ondaril under fog blue held
+    // fewer cities, and early every side took fewer.)
+    for (lure, seen, sent) in [(false, true, 4), (true, true, 3), (false, false, 3)] {
+        let game = guessed(lure, seen);
+        let mut planner = Planner::new(Style { opening: 0, ..STEADY });
+        match agents::Agent::next_order(&mut planner, &game, Side::Red) {
+            hexlords::orders::Order::Move { units, to } => {
+                assert_eq!(to, Hex::new(5, 5), "lure {lure}, seen {seen}");
+                assert_eq!(units.len(), sent, "lure {lure}, seen {seen}");
+            }
+            other => panic!("lure {lure}, seen {seen}: {other:?}"),
+        }
+    }
+}
