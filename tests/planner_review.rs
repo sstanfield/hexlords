@@ -1647,3 +1647,27 @@ fn a_standing_reserve_does_not_strike_again_where_the_game_refused_it() {
     let again = agents::Agent::next_order(&mut planner, &game.view_for(Side::Red), Side::Red);
     assert!(!strike(&again), "{again:?}");
 }
+
+#[test]
+fn a_reserve_against_a_city_never_seen_is_not_doubled_for_the_cities_of_nobody() {
+    // Bluegate never seen (red's scout gone), past the opening: anyone's,
+    // for all red knows, and Redhold what its holder would go for first.
+    // Red holds one city; there is one of nobody's far off. The reserve is
+    // a quarter of the field army, three: half is for a side that holds
+    // more cities than red, and nobody's and those never seen are no side's
+    // (they were counted as one, two cities, and the reserve was six).
+    let more = "city 25 25\nname Farfield\nincome 1\ngarrison militia\n";
+    let mut game = facing(Mode::Turns, hexlords::setup::Fog::On, more);
+    let scout: Vec<UnitId> = game.map.units_at(Hex::new(7, 19)).to_vec();
+    for id in scout {
+        game.map.kill_unit(id);
+    }
+    let (redhold, bluegate) = (Hex::new(5, 5), Hex::new(5, 19));
+    place(&mut game, Side::Red, "militia", Hex::new(5, 3), 6);
+    place(&mut game, Side::Red, "militia", Hex::new(6, 3), 6);
+    agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+    let post = game.map.neighbours(redhold).min_by_key(|h| (h.distance(bluegate), h.row, h.col)).unwrap();
+    let at_post =
+        game.map.units().of_side(Side::Red).filter(|u| u.route.last().copied().unwrap_or(u.pos()) == post).count();
+    assert!((3..=4).contains(&at_post), "a quarter stands beside Redhold ({at_post})");
+}

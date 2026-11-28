@@ -2208,7 +2208,10 @@ impl Planner {
             .count();
         let held = |s: Side| map.cities().iter().filter(|c| sight.knows(c.pos) && sight.holder(c) == s).count();
         let mine = map.cities().iter().filter(|c| c.side == side).count();
-        let stronger = map.city_at(foe).is_some_and(|c| held(sight.holder(c)) > mine);
+        // (Nobody's is no side: a city never seen, which `foreseen` counts
+        // as one side's, shows as nobody's, and the cities of nobody's, and
+        // those never seen, were counted as that side's.)
+        let stronger = map.city_at(foe).map(|c| sight.holder(c)).is_some_and(|s| s != Side::Grey && held(s) > mine);
         let wanted = (if stronger { field / 2 } else { field / 4 }).min(self.style.reserve);
         if wanted < RESERVE_LEAST {
             self.reserve.clear();
