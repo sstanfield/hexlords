@@ -43,12 +43,14 @@ anywhere else.
 The same options set up a game in the window: `--map` with `--players`,
 `--mode turns|rounds`, `--order fixed|drawn`, `--seed`, `--chance <0-10>`,
 `--battles lines|strength`, `--no-wounds`, `--no-blows-back`, `--cap <n>`, `--gold <n>`, and `--fog` or
-`--total-fog` (without `--map`, the new game screen sets them). To compare
-two ways of fighting, play the same seeds with each:
+`--total-fog` (without `--map`, the new game screen sets them; a game
+starts from the one way a new game fights for now, `Rules::PLAYED`:
+strength against strength, wounds that last, losers hitting back). To
+compare two ways of fighting, play the same seeds with each:
 
 ```sh
 for seed in 1 2 3 4 5 6; do
-  cargo run -q --release -- --headless --map assets/maps/continent --seed $seed --battles strength | head -1
+  cargo run -q --release -- --headless --map assets/maps/continent --seed $seed --battles lines | head -1
 done
 ```
 
@@ -595,8 +597,9 @@ end
 - `order`: this round's order of turns.
 - `battles <lines or strength> chance <0 to 10>`: how the game's
   battles go (`docs/gameplay.md`, "Fighting"); then `wounds last` when
-  a unit's hits stay with it until its side's turn ends (`--wounds`); and
-  `blows back` when the loser of an exchange may hit back (`--blows-back`);
+  a unit's hits stay with it until its side's turn ends (on unless
+  `--no-wounds`); and `blows back` when the loser of an exchange may hit
+  back (on unless `--no-blows-back`);
   `cap <n>` when no unit fights stronger than `n`, its bonuses counted
   (`--cap`): `battles strength chance 5 wounds last blows back cap 9`.
 - `fog <off, on or total>`: fog of war (`docs/gameplay.md`).
