@@ -182,16 +182,20 @@ Each turn, order by order, it:
    guesses where the others go next (the owner, 2026-11-28: "it does know
    where cities are and it does have a heuristic to determine what is
    attractive to another player holding those cities"): for each side
-   whose cities it has seen, the city it would most want as this planner
+   whose cities it has seen (past the opening, the cities it has never
+   seen counted as one side's: the owner, "assume it was hostile without
+   seeing it"), the city it would most want as this planner
    weighs one (what it is worth, for the way from that side's nearest
    city), within three marches; if that is its own (or one of its own as
    good, nine tenths), that city keeps the home guard too, and the reserve
    stands beside the first of them, not the capital (16 games, round 100:
    blue 4.7 cities in rounds, was 3.3 without it, green 17.2, was 18.7; in
    turns blue 7.2 as before, green 15.6, was 16.9, and one side out in
-   sixteen games, was seven. Calling the army home for a guess, as for a
-   stack seen, and counting the cities never seen as anyone's, did
-   worse) (not `novice`); and under fog a city of nobody's out of its
+   sixteen games, was seven; with the cities never seen, on 0.3.4: blue
+   6.8 in rounds, was 4.8, and 5.7 in turns, was 3.4, green 14.2 and 17.0,
+   and the sides' cities nearer each other's at the end. Calling the army
+   home for a guess, as for a stack seen, did worse; so did counting the
+   cities never seen only some rounds after the opening) (not `novice`); and under fog a city of nobody's out of its
    sight (last seen so, or never seen while most it has seen are
    nobody's) that a stack would likely take, half again as strong as the
    strongest garrison of nobody's it has seen, it goes straight for, not

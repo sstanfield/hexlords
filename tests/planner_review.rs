@@ -1516,11 +1516,10 @@ fn under_fog_a_city_another_side_would_go_for_next_keeps_its_home_guard() {
     // four beside it go in. With Goldmere nearer and richer for blue,
     // Redgate keeps the border's four, and three go in. (Under fog blue
     // did not see green coming, and green took its frontier cities.)
-    // Never seen, Bluegate is nobody's for all red knows, and Redgate keeps
-    // the border's four. (Counted as anyone's, the cities never seen put
-    // cities on alert that nobody came for: on ondaril under fog blue held
-    // fewer cities, and early every side took fewer.)
-    for (lure, seen, sent) in [(false, true, 4), (true, true, 3), (false, false, 3)] {
+    // Never seen, past the opening, Bluegate is anyone's for all red knows
+    // (the owner: "assume it was hostile without seeing it"), and Redgate
+    // is what its holder would want most all the same.
+    for (lure, seen, sent) in [(false, true, 4), (true, true, 3), (false, false, 4)] {
         let game = guessed(lure, seen);
         let mut planner = Planner::new(Style { opening: 0, ..STEADY });
         match agents::Agent::next_order(&mut planner, &game, Side::Red) {

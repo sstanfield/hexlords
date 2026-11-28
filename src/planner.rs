@@ -1898,7 +1898,8 @@ impl Planner {
     /// player holding those cities"): for each side whose cities it knows
     /// on its land, the city not that side's it would most want, as this
     /// planner weighs a city across (what it is worth, for the way to it
-    /// from that side's nearest city: `overseas`), within `FORESEE_MARCHES`
+    /// from that side's nearest city: `overseas`; past the opening, the
+    /// cities it has never seen counted as one side's), within `FORESEE_MARCHES`
     /// marches of one; if that one is its own, and any of its own as good
     /// as nine tenths of it, with a full stack of that side's soldiers
     /// coming, as far as it has seen them, and how many marches off.
@@ -1913,23 +1914,34 @@ impl Planner {
         let map = &game.map;
         let (typical, march) = soldiering(game);
         let reach = FORESEE_MARCHES * march;
-        let mut sides: Vec<Side> =
-            map.cities().iter().map(|c| sight.holder(c)).filter(|s| *s != side && *s != Side::Grey).collect();
-        sides.sort_by_key(|s| s.index());
+        // (Past the opening, the cities it has never seen count as one
+        // side's: anyone's, for all it knows; the owner: "assume it was
+        // hostile without seeing it". Seen ones only, blue had seen few of
+        // green's. Later, to give the cities of nobody's time to fall, did
+        // worse: on ondaril, 16 games, blue held 6.8 cities at round 100 in
+        // rounds and 5.7 in turns counting them from the opening's end, 4.3
+        // and 5.1 ten rounds after, 4.2 and 2.9 thirty after, 4.8 and 3.4
+        // not at all.)
+        let late = game.turn() > self.style.opening;
+        let never = |c: &crate::state::City| !sight.sees(c.pos) && sight.held(c.pos).is_none();
+        let whose = |c: &crate::state::City| if late && never(c) { None } else { Some(sight.holder(c)) };
+        let mut sides: Vec<Option<Side>> =
+            map.cities().iter().map(whose).filter(|s| s.is_none_or(|s| s != side && s != Side::Grey)).collect();
+        sides.sort_by_key(|s| s.map(|s| s.index()));
         sides.dedup();
         let mut found: Vec<Foreseen> = Vec::new();
         for other in sides {
             let theirs: Vec<Hex> = map
                 .cities()
                 .iter()
-                .filter(|c| sight.knows(c.pos) && sight.holder(c) == other && land.piece(c.pos) != 0)
+                .filter(|c| sight.knows(c.pos) && whose(c) == other && land.piece(c.pos) != 0)
                 .map(|c| c.pos)
                 .collect();
             // What each city not its is worth to it, and from where.
             let wanted: Vec<(f64, Hex, Hex, u32)> = map
                 .cities()
                 .iter()
-                .filter(|c| sight.holder(c) != other && land.piece(c.pos) != 0)
+                .filter(|c| whose(c) != other && land.piece(c.pos) != 0)
                 .filter_map(|c| {
                     let from = theirs
                         .iter()
@@ -1945,7 +1957,8 @@ impl Planner {
             if top.is_none_or(|(_, h, ..)| map.city_at(*h).is_none_or(|c| c.side != side)) {
                 continue;
             }
-            let stack = MAX_STACK as f64 * worth(soldier_of(game, other).unwrap_or(typical), game);
+            let soldier = other.and_then(|other| soldier_of(game, other)).unwrap_or(typical);
+            let stack = MAX_STACK as f64 * worth(soldier, game);
             for (v, city, from, d) in wanted {
                 if v >= best * 0.9 && map.city_at(city).is_some_and(|c| c.side == side) {
                     found.push((city, from, stack, d.div_ceil(march)));
