@@ -500,15 +500,18 @@ shows it), in columns:
   remove the chosen one (not while a city builds or keeps it).
 
 The buttons under a field of a few words (a side, a level, land, sea or air)
-put that word in it. **Apply** (or Enter in a field) puts what the fields say
-into the map, checked by the game's own reader: what it cannot read is not
-kept, and the status line says why (the file and the line). An edit is a
-step that Undo takes back, as a stroke of the brush is. `--check` reads a
-whole map as the game does and reports on all of it.
+put that word in it. What a field says goes into the map when you leave it
+(another field, Tab, Enter, a click on a button or the map, another city,
+another mode, Save, closing the window): there is nothing to apply, and
+nothing typed is lost. It is checked by the game's own reader: what it
+cannot read stays in its field as you typed it, with why (the file and the
+line), and is not saved until you mend it (Undo takes it away). Each
+field's edit is a step that Undo takes back, as a stroke of the brush is.
+`--check` reads a whole map as the game does and reports on all of it.
 
 It takes the game's `--assets`, `--frames`, `--screenshot` and `--script`
 (`--script "press:terrain_w,press:brush_7,click:10:12,key:ctrl+s"`; in the
-panel `press:mode_cities,press:city_row_3,press:apply_city`).
+panel `press:mode_cities,press:city_row_3,press:cf_walls_0,key:5,enter`).
 
 ## The pictures
 

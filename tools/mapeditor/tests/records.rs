@@ -61,6 +61,14 @@ fn put(e: &mut Editor, form: char, key: &str, line: usize, text: &str) {
     e.screen.ui.set_text(id, text);
 }
 
+/// The keyboard goes back to the map (as with Enter, or a click on it):
+/// what the fields say is kept.
+fn leave(e: &mut Editor) {
+    let map = e.screen.map_widget();
+    e.screen.ui.set_focus(map);
+    e.pump();
+}
+
 fn field(e: &Editor, form: char, key: &str, line: usize) -> String {
     let id = find(e, &forms::field_id(form, key, line)).unwrap();
     e.screen.ui.text(id).unwrap_or("").to_string()
@@ -124,46 +132,90 @@ fn a_city_is_chosen_edited_and_the_edit_undone() {
     // The minimap rings it.
     let ring = hexlords::screen::Scene::minimap_marks(&e).rings;
     assert_eq!(ring.first().map(|(h, _)| *h), Some(city_named(&e, "Eskerfall").pos));
-    // Walls 5, a side by its button, and Apply.
+    // Walls 5, then a side by its button: each kept as it is made, a step
+    // each (nothing to apply).
     put(&mut e, 'c', "walls", 0, "5");
     push(&mut e, &forms::choice_id('c', "side", "purple"));
     assert_eq!(field(&e, 'c', "side", 0), "purple");
-    push(&mut e, forms::APPLY_CITY_ID);
     assert_eq!(e.message(), "Changed");
     assert!(e.modified());
     assert_eq!((city_named(&e, "Eskerfall").walls, city_named(&e, "Eskerfall").side), (5, Side::Purple));
     assert_eq!(e.cities().records[i].get("walls"), Some("5"));
-    // Undo: as it was; Redo: again.
+    // Undo: the side; again, the walls; Redo: again.
+    e.undo();
+    assert_eq!((city_named(&e, "Eskerfall").walls, city_named(&e, "Eskerfall").side), (5, Side::Green));
+    assert_eq!(field(&e, 'c', "side", 0), "green");
     e.undo();
     assert_eq!(city_named(&e, "Eskerfall").walls, 2);
     assert_eq!(field(&e, 'c', "walls", 0), "2");
     e.redo();
     assert_eq!(city_named(&e, "Eskerfall").walls, 5);
+    assert_eq!(field(&e, 'c', "walls", 0), "5");
 }
 
+/// What the game cannot read is not put into the map, nor saved; but it
+/// does not vanish either: the field keeps what was typed, with why, until
+/// it is mended (or undone), wherever the person goes in between.
 #[test]
-fn what_the_game_cannot_read_is_not_kept() {
+fn what_the_game_cannot_read_stays_in_its_field_with_why() {
     let dir = copy("continent");
     let mut e = open(&dir);
     push(&mut e, "mode_cities");
+    let city = e.chosen().0.unwrap();
     put(&mut e, 'c', "side", 0, "mauve");
-    push(&mut e, forms::APPLY_CITY_ID);
-    assert!(e.message().starts_with("Not changed: cities.txt line"), "{}", e.message());
-    assert_eq!(e.cities().records[e.chosen().0.unwrap()].get("side"), Some("red"));
-    assert!(!e.modified());
-    // A city builds a unit there is none of.
+    leave(&mut e);
+    assert!(e.message().starts_with("Not in the map: cities.txt line"), "{}", e.message());
+    assert_eq!(e.cities().records[city].get("side"), Some("red"));
+    assert!(!e.modified(), "the records are as they were");
+    assert_eq!(field(&e, 'c', "side", 0), "mauve", "what was typed is still there");
+    assert_eq!(e.drafts().len(), 1);
+    assert!(e.status().contains("(changed)"), "but it is a change not saved: {}", e.status());
+    // Another city, another mode, and back: still there, and why.
+    push(&mut e, &forms::city_row_id(city + 1));
+    push(&mut e, "mode_units");
+    push(&mut e, "mode_cities");
+    push(&mut e, &forms::city_row_id(city));
+    assert_eq!(field(&e, 'c', "side", 0), "mauve");
+    assert!(find(&e, "editor_panel").is_some());
+    // Saved: the rest is, and not it (the file is one the game reads).
+    put(&mut e, 'c', "walls", 0, "7");
+    e.save();
+    assert!(e.message().contains("Not saved: a city's edit that is not in the map"), "{}", e.message());
+    let text = std::fs::read_to_string(dir.join(scenario::CITIES_FILE)).unwrap();
+    assert!(!text.contains("mauve"));
+    scenario::load(&dir).expect("the game reads what was saved");
+    assert_eq!(field(&e, 'c', "walls", 0), "7", "the walls are in the draft too");
+    // A city builds a unit there is none of: why is that.
+    put(&mut e, 'c', "side", 0, "red");
+    put(&mut e, 'c', "walls", 0, "");
     put(&mut e, 'c', "produce", 0, "dragons 3");
-    push(&mut e, forms::APPLY_CITY_ID);
+    leave(&mut e);
     assert!(e.message().contains("dragons"), "{}", e.message());
+    assert_eq!(field(&e, 'c', "produce", 0), "dragons 3");
+    // Undo takes the draft away first: the record as it is, in the form.
+    e.undo();
+    assert!(e.drafts().is_empty());
+    assert!(e.message().starts_with("Undid the edit that was not in the map"), "{}", e.message());
+    assert_eq!(field(&e, 'c', "side", 0), "red");
+    assert_eq!(field(&e, 'c', "produce", 0), e.cities().records[city].all("produce")[0]);
+    // Mended: kept, and the draft gone.
+    put(&mut e, 'c', "side", 0, "mauve");
+    leave(&mut e);
+    put(&mut e, 'c', "side", 0, "purple");
+    leave(&mut e);
+    assert!(e.drafts().is_empty());
+    assert_eq!(e.cities().records[city].get("side"), Some("purple"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn enter_in_a_field_applies_it() {
+fn enter_in_a_field_keeps_it() {
     let dir = copy("continent");
     let mut e = open(&dir);
     push(&mut e, "mode_cities");
     let id = find(&e, &forms::field_id('c', "income", 0)).unwrap();
     e.screen.ui.set_focus(id);
+    e.pump();
     e.screen.ui.set_text(id, "45");
     e.screen.ui.key(None, SpecialKey::Enter, Modifiers::NONE, true);
     e.screen.ui.key(None, SpecialKey::Enter, Modifiers::NONE, false);
@@ -194,7 +246,7 @@ fn a_unit_is_edited_for_every_city_or_made_a_citys_own() {
     push(&mut e, forms::SCOPE_CITY_ID);
     assert_eq!(e.scope(), Scope::City);
     put(&mut e, 'u', "strength", 0, "5");
-    push(&mut e, forms::APPLY_UNIT_ID);
+    leave(&mut e);
     let copy = e.units().find("militia_brindlewick").expect("a kind of its own");
     assert_eq!(e.units().records[copy].get("strength"), Some("5"));
     assert_eq!(
@@ -221,7 +273,7 @@ fn a_unit_is_edited_for_every_city_or_made_a_citys_own() {
     push(&mut e, "mode_units");
     push(&mut e, &forms::unit_row_id(militia));
     put(&mut e, 'u', "price", 0, "4");
-    push(&mut e, forms::APPLY_UNIT_ID);
+    leave(&mut e);
     assert_eq!(e.units().records[militia].get("price"), Some("4"));
 }
 
@@ -239,7 +291,7 @@ fn in_unit_mode_the_cities_that_build_it_are_listed_and_one_is_edited() {
     let name = e.cities().records[builders[0]].get("name").unwrap().to_string();
     assert_eq!(field(&e, 'c', "name", 0), name);
     put(&mut e, 'c', "walls", 0, "4");
-    push(&mut e, forms::APPLY_CITY_ID);
+    leave(&mut e);
     assert_eq!(city_named(&e, &name).walls, 4);
     assert_eq!(e.mode(), Mode::Units, "still in unit mode");
 }
@@ -277,7 +329,7 @@ fn the_records_are_saved_with_their_comments_and_read_back() {
     let mut e = open(&dir);
     push(&mut e, "mode_cities");
     put(&mut e, 'c', "income", 0, "41");
-    push(&mut e, forms::APPLY_CITY_ID);
+    leave(&mut e);
     e.save();
     assert!(e.message().starts_with("Saved "), "{}", e.message());
     let text = std::fs::read_to_string(dir.join(scenario::CITIES_FILE)).unwrap();
@@ -373,7 +425,7 @@ fn the_list_stays_where_it_was_scrolled_to() {
     assert!(row_shows(&e, 25));
     // Its taxes, applied: the list has not moved.
     put(&mut e, 'c', "income", 0, "20");
-    push(&mut e, forms::APPLY_CITY_ID);
+    leave(&mut e);
     assert_eq!(e.cities().records[25].get("income"), Some("20"));
     assert_eq!(list_scrolled(&e), at, "the list where it was");
     // Another near it: still there.
@@ -455,15 +507,15 @@ fn a_kinds_id_is_set_and_renamed_everywhere() {
     assert_eq!(field(&e, 'u', "id", 0), "militia");
     // Not an id; one there is.
     put(&mut e, 'u', "id", 0, "Town Guard");
-    push(&mut e, forms::APPLY_UNIT_ID);
-    assert!(e.message().starts_with("Not changed: \"Town Guard\" is not an id"), "{}", e.message());
+    leave(&mut e);
+    assert!(e.message().starts_with("Not in the map: \"Town Guard\" is not an id"), "{}", e.message());
     put(&mut e, 'u', "id", 0, "archers");
-    push(&mut e, forms::APPLY_UNIT_ID);
+    leave(&mut e);
     assert!(e.message().contains("there is a kind archers already"), "{}", e.message());
     // A new one: renamed, and every city with it.
     let users = forms::users(e.cities(), "militia");
     put(&mut e, 'u', "id", 0, "town_guard");
-    push(&mut e, forms::APPLY_UNIT_ID);
+    leave(&mut e);
     assert_eq!(e.message(), "Changed");
     assert!(e.units().find("militia").is_none());
     assert_eq!(forms::users(e.cities(), "town_guard"), users);
@@ -471,14 +523,14 @@ fn a_kinds_id_is_set_and_renamed_everywhere() {
     // A kind added is given its id the same way.
     push(&mut e, forms::ADD_UNIT_ID);
     put(&mut e, 'u', "id", 0, "pikes");
-    push(&mut e, forms::APPLY_UNIT_ID);
+    leave(&mut e);
     assert!(e.units().find("pikes").is_some() && e.units().find("newunit1").is_none());
     // And a city's own copy may be named.
     push(&mut e, "mode_cities");
     push(&mut e, &forms::city_unit_id("produce", 0));
     push(&mut e, forms::SCOPE_CITY_ID);
     put(&mut e, 'u', "id", 0, "red_guard");
-    push(&mut e, forms::APPLY_UNIT_ID);
+    leave(&mut e);
     assert!(e.units().find("red_guard").is_some(), "{}", e.message());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -500,7 +552,7 @@ fn the_changes_not_saved_are_kept_as_they_are_made() {
     // A city's walls, changed, not saved: kept, the files as they were.
     push(&mut e, "mode_cities");
     put(&mut e, 'c', "walls", 0, "6");
-    push(&mut e, forms::APPLY_CITY_ID);
+    leave(&mut e);
     let kept = std::fs::read_to_string(auto.join(scenario::CITIES_FILE)).unwrap();
     assert!(kept.contains("  walls    6"), "kept");
     assert!(
@@ -541,7 +593,7 @@ fn a_city_is_made_a_sides_capital_and_saved() {
     push(&mut e, &forms::city_row_id(i));
     push(&mut e, &forms::choice_id('c', "capital", "purple"));
     assert_eq!(field(&e, 'c', "capital", 0), "purple");
-    push(&mut e, forms::APPLY_CITY_ID);
+    leave(&mut e);
     assert_eq!(e.message(), "Changed");
     assert_eq!(city_named(&e, "Eskerfall").capital, Some(Side::Purple));
     e.save();
@@ -549,8 +601,246 @@ fn a_city_is_made_a_sides_capital_and_saved() {
     assert!(whole.map.cities().iter().any(|c| c.name == "Eskerfall" && c.capital == Some(Side::Purple)));
     // An empty field takes it away.
     put(&mut e, 'c', "capital", 0, "");
-    push(&mut e, forms::APPLY_CITY_ID);
+    leave(&mut e);
     assert_eq!(city_named(&e, "Eskerfall").capital, None);
     assert_eq!(e.cities().records[i].get("capital"), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The owner's word, 2026-11-28: "changing city and units is still easy to
+// lose changes. Keep track of these changes even when changing to other
+// screens and save them all on save ... Undo should work on these and the
+// 'apply' buttons should not be needed anymore." Each way an edit was lost
+// (typed, and then gone with the panel built again before Apply), driven as
+// the window drives the editor: the scene pumped after every event.
+
+/// A click on a widget as the window gives it: a pump after the press and
+/// after the release.
+fn click(e: &mut Editor, name: &str) {
+    let id = find(e, name).unwrap_or_else(|| panic!("no widget {name}"));
+    e.screen.ui.scroll_into_view_recursive(id);
+    e.screen.settle();
+    let r = e.screen.area(id);
+    let p = Point::new(r.x + r.w / 2, r.y + r.h / 2);
+    e.screen.ui.pointer_move(p, Modifiers::NONE);
+    e.pump();
+    e.screen.ui.pointer_down(p, 1, Modifiers::NONE);
+    e.pump();
+    e.screen.ui.pointer_up(p, Modifiers::NONE);
+    e.pump();
+}
+
+fn key(e: &mut Editor, ch: Option<char>, special: SpecialKey, mods: Modifiers) {
+    e.screen.ui.key(ch, special, mods, true);
+    e.pump();
+    e.screen.ui.key(ch, special, mods, false);
+    e.pump();
+}
+
+/// Click a field of a form, and type `text` in place of what it said, key
+/// by key.
+fn type_in(e: &mut Editor, form: char, key_name: &str, line: usize, text: &str) {
+    click(e, &forms::field_id(form, key_name, line));
+    let field = find(e, &forms::field_id(form, key_name, line)).unwrap();
+    assert_eq!(e.screen.ui.focused(), Some(field), "the field has the keyboard");
+    e.screen.ui.shortcut(TbId::new("selectall"), Modifiers::NONE);
+    for ch in text.chars() {
+        key(e, Some(ch), SpecialKey::None, Modifiers::NONE);
+    }
+    assert_eq!(field_text(e, form, key_name, line), text);
+}
+
+fn field_text(e: &Editor, form: char, key_name: &str, line: usize) -> String {
+    field(e, form, key_name, line)
+}
+
+fn chosen_city(e: &Editor) -> &mapeditor::records::Record {
+    &e.cities().records[e.chosen().0.unwrap()]
+}
+
+#[test]
+fn an_edit_is_kept_when_another_city_is_chosen() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    click(&mut e, "mode_cities");
+    let first = e.chosen().0.unwrap();
+    type_in(&mut e, 'c', "walls", 0, "6");
+    // Still in the field, not in the map yet.
+    assert_eq!(chosen_city(&e).get("walls"), Some("2"));
+    click(&mut e, &forms::city_row_id(first + 1));
+    assert_eq!(e.chosen().0, Some(first + 1), "the click was not lost either");
+    assert_eq!(e.cities().records[first].get("walls"), Some("6"));
+    assert!(e.modified());
+    // And back: the form shows it.
+    click(&mut e, &forms::city_row_id(first));
+    assert_eq!(field_text(&e, 'c', "walls", 0), "6");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_edit_is_kept_when_the_mode_changes_or_the_panel_closes() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    click(&mut e, "mode_cities");
+    let city = e.chosen().0.unwrap();
+    type_in(&mut e, 'c', "income", 0, "33");
+    click(&mut e, "mode_units");
+    assert_eq!(e.cities().records[city].get("income"), Some("33"));
+    // A unit's, and the panel closed with its button.
+    let unit = e.chosen().1.unwrap();
+    type_in(&mut e, 'u', "moves", 0, "13");
+    click(&mut e, forms::CLOSE_PANEL_ID);
+    assert_eq!(e.mode(), Mode::Terrain);
+    assert_eq!(e.units().records[unit].get("moves"), Some("13"));
+    // Or with Esc from the field (the keyboard back to the map), then Esc.
+    click(&mut e, "mode_units");
+    type_in(&mut e, 'u', "upkeep", 0, "3");
+    key(&mut e, None, SpecialKey::Esc, Modifiers::NONE);
+    assert_eq!(e.units().records[unit].get("upkeep"), Some("3"));
+    key(&mut e, None, SpecialKey::Esc, Modifiers::NONE);
+    assert_eq!(e.mode(), Mode::Terrain);
+    // Or with the Terrain button of the sidebar.
+    click(&mut e, "mode_units");
+    type_in(&mut e, 'u', "price", 0, "9");
+    click(&mut e, "mode_terrain");
+    assert_eq!(e.units().records[unit].get("price"), Some("9"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Tab (or a click) to the next field: the one left is kept, a step of its
+/// own, and the keyboard is where it went; Undo and Redo put back the record
+/// and what the form shows.
+#[test]
+fn each_field_left_is_kept_as_a_step_of_its_own() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    click(&mut e, "mode_cities");
+    let city = e.chosen().0.unwrap();
+    type_in(&mut e, 'c', "walls", 0, "4");
+    key(&mut e, None, SpecialKey::Tab, Modifiers::NONE);
+    assert_eq!(e.cities().records[city].get("walls"), Some("4"));
+    let income = find(&e, &forms::field_id('c', "income", 0)).unwrap();
+    assert_eq!(e.screen.ui.focused(), Some(income), "the keyboard went on to the next field");
+    // Typed there, it goes on at the end of what it says.
+    key(&mut e, Some('5'), SpecialKey::None, Modifiers::NONE);
+    assert_eq!(field_text(&e, 'c', "income", 0), "405");
+    click(&mut e, &forms::field_id('c', "name", 0));
+    assert_eq!(e.cities().records[city].get("income"), Some("405"));
+    // A new line of what it builds.
+    let lines = e.cities().records[city].all("produce").len();
+    type_in(&mut e, 'c', "produce", lines, "highlanders 2");
+    click(&mut e, &forms::field_id('c', "name", 0));
+    assert_eq!(e.cities().records[city].all("produce").len(), lines + 1, "{} {:?}", e.message(), e.drafts());
+    assert!(find(&e, &forms::field_id('c', "produce", lines + 1)).is_some(), "an empty line again, for one more");
+    // Back, a field at a time.
+    e.undo();
+    assert_eq!(e.cities().records[city].all("produce").len(), lines);
+    e.undo();
+    assert_eq!(e.cities().records[city].get("income"), Some("40"));
+    assert_eq!(field_text(&e, 'c', "income", 0), "40");
+    assert_eq!(field_text(&e, 'c', "walls", 0), "4");
+    e.undo();
+    assert_eq!(field_text(&e, 'c', "walls", 0), "2");
+    assert_eq!(e.cities().records[city].get("walls"), Some("2"));
+    e.redo();
+    assert_eq!(field_text(&e, 'c', "walls", 0), "4");
+    assert_eq!(e.cities().records[city].get("walls"), Some("4"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Undo with an edit still in its field: the edit is what is undone.
+#[test]
+fn undo_with_an_edit_in_its_field_takes_that_edit_back() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    click(&mut e, "mode_cities");
+    type_in(&mut e, 'c', "walls", 0, "8");
+    click(&mut e, "undo");
+    assert_eq!(field_text(&e, 'c', "walls", 0), "2");
+    assert_eq!(chosen_city(&e).get("walls"), Some("2"));
+    click(&mut e, "redo");
+    assert_eq!(field_text(&e, 'c', "walls", 0), "8");
+    assert_eq!(chosen_city(&e).get("walls"), Some("8"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Save, with the keyboard still in the field: what it says is saved.
+#[test]
+fn save_writes_what_the_fields_say() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    click(&mut e, "mode_cities");
+    let name = chosen_city(&e).get("name").unwrap().to_string();
+    type_in(&mut e, 'c', "income", 0, "47");
+    key(&mut e, Some('s'), SpecialKey::None, Modifiers::CTRL);
+    assert!(e.message().starts_with("Saved "), "{}", e.message());
+    let whole = scenario::load(&dir).unwrap();
+    assert!(whole.map.cities().iter().any(|c| c.name == name && c.income == 47));
+    assert!(!e.modified());
+    // The keyboard is still in the field.
+    let income = find(&e, &forms::field_id('c', "income", 0)).unwrap();
+    assert_eq!(e.screen.ui.focused(), Some(income));
+    // And with the Save button.
+    type_in(&mut e, 'c', "walls", 0, "3");
+    click(&mut e, "save");
+    let whole = scenario::load(&dir).unwrap();
+    assert!(whole.map.cities().iter().any(|c| c.name == name && c.walls == 3));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Closing the window with an edit in a field: it is a change not saved,
+/// so it asks first, and it is kept with the others not saved.
+#[test]
+fn quitting_with_an_edit_in_a_field_asks_and_keeps_it() {
+    let dir = copy("continent");
+    let keep = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("autosaves_quit_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&keep);
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    click(&mut e, "mode_cities");
+    type_in(&mut e, 'c', "walls", 0, "9");
+    assert!(!hexlords::screen::Scene::confirm_quit(&mut e), "asked first");
+    let auto = e.autosave_dir().unwrap();
+    let kept = std::fs::read_to_string(auto.join(scenario::CITIES_FILE)).unwrap();
+    assert!(kept.contains("  walls    9"), "kept");
+    drop(e);
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    assert!(e.cities().records.iter().any(|c| c.get("walls") == Some("9")));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&keep);
+}
+
+/// The window resized with an edit in a field (the panel is built again).
+#[test]
+fn a_resize_keeps_an_edit() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    click(&mut e, "mode_cities");
+    type_in(&mut e, 'c', "walls", 0, "5");
+    e.resize(Size::new(1500, 950));
+    assert_eq!(chosen_city(&e).get("walls"), Some("5"));
+    assert_eq!(field_text(&e, 'c', "walls", 0), "5");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The buttons that put a word or a picture in a field: kept at once.
+#[test]
+fn a_word_or_a_picture_chosen_is_kept_at_once() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    click(&mut e, "mode_cities");
+    click(&mut e, &forms::choice_id('c', "trains", "elite"));
+    assert_eq!(chosen_city(&e).get("trains"), Some("elite"));
+    click(&mut e, "mode_units");
+    let unit = e.chosen().1.unwrap();
+    click(&mut e, &forms::picture_id(0));
+    let picture = field_text(&e, 'u', "image", 0);
+    assert!(picture.starts_with("units/"), "{picture}");
+    assert_eq!(e.units().records[unit].get("image"), Some(picture.as_str()));
+    // A unit's edit is kept when another unit is chosen.
+    type_in(&mut e, 'u', "strength", 0, "7");
+    click(&mut e, &forms::unit_row_id(unit + 1));
+    assert_eq!(e.units().records[unit].get("strength"), Some("7"));
     let _ = std::fs::remove_dir_all(&dir);
 }

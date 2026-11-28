@@ -10,6 +10,16 @@
 //! game's reader, the map is made again from them (its cities in their
 //! sides' colors), and it is a step that Undo takes back.
 //!
+//! What is typed in a field of the panel goes into the records when the
+//! person leaves the field: for another field, a button (another city, a
+//! mode, Save, Undo ...), the map, Enter; and before the window closes or
+//! is resized (the owner's word, 2026-11-28: "changing city and units is
+//! still easy to lose changes. Keep track of these changes even when
+//! changing to other screens and save them all on save ... Undo should work
+//! on these and the 'apply' buttons should not be needed anymore"). Each
+//! field's edit is a step. One the game cannot read is kept as a draft: the
+//! form shows it, with why, until it is mended or undone; it is not written.
+//!
 //! The widgets hold nothing: the sidebar's buttons and the keys arrive as
 //! commands (`hexlords::gui`), and everything the editor knows is here.
 
@@ -20,6 +30,8 @@ use hexlords::gui::{MapCommand, MapKey, RootCommand};
 use hexlords::help::{HelpSection, command_key};
 use hexlords::screen::{MapScreen, Scene};
 use hexlords::state::{Hex, Map, TileType, scenario};
+use turbo_ferret::edit::CaretPos;
+use turbo_ferret::widgets::EditField;
 use turbo_ferret::{LayoutParams, Modifiers, Point, Size, SpecialKey, TbId, WidgetId, tbid};
 
 use crate::brush::{MAX_RADIUS, footprint, region};
@@ -121,7 +133,11 @@ fn help_section() -> HelpSection {
                 "Choose it: its fields beside the list (and the city, ringed on the minimap)",
             ),
             ("A city on the minimap, there", "Choose it (the nearest to the click), and show it in the list"),
-            ("Apply,  or  Enter in a field", "What the fields say goes into the map, if the game can read it"),
+            (
+                "Leaving a field (Enter, Tab, a click)",
+                "What it says goes into the map, a step Undo takes back; nothing to apply",
+            ),
+            ("A field the game cannot read", "Stays as typed, with why; not saved until it is mended (or undone)"),
             ("Unit, beside what a city builds", "That kind: for all its cities, or as a copy for this city alone"),
             ("Move the city", "Then a click on the map (or Enter at the cursor): it goes there, with all it has"),
             ("Esc, in the cities or units", "Back to the terrain (while a city moves: it stays)"),
@@ -180,6 +196,24 @@ pub struct Editor {
     restored: Option<PathBuf>,
     /// A change not kept in the autosave directory yet.
     unkept: bool,
+    /// The edits of the forms the game could not read, oldest first.
+    drafts: Vec<Draft>,
+    /// The widget that had the keyboard at the end of the last pump.
+    focus_seen: Option<WidgetId>,
+}
+
+/// An edit of a record's form that the game could not read: what the
+/// person typed, shown in the form in place of the record (with why) until
+/// it is mended, or undone. It is not in the map, and not saved.
+#[derive(Clone, Debug)]
+struct Draft {
+    /// `c`, a city's form; `u`, a unit's.
+    form: char,
+    /// The record it is of (its head).
+    head: String,
+    /// What the form said.
+    read: Vec<(String, Vec<String>)>,
+    why: String,
 }
 
 fn terrain_id(kind: TileType) -> TbId {
@@ -235,6 +269,8 @@ impl Editor {
             autosaves: None,
             restored: None,
             unkept: false,
+            drafts: Vec::new(),
+            focus_seen: None,
         };
         if let Some(path) = editor.path.as_ref().filter(|p| !p.exists()) {
             editor.message = format!("{} is not there yet: save to make it", path.display());
@@ -276,6 +312,18 @@ impl Editor {
         self.modified
     }
 
+    /// True if the map differs from its file, or a form has an edit the
+    /// game cannot read (which the file does not have either).
+    fn unsaved(&self) -> bool {
+        self.modified || !self.drafts.is_empty()
+    }
+
+    /// The edits of the forms the game could not read, kept in the forms:
+    /// the head of each one's record, and why.
+    pub fn drafts(&self) -> Vec<(String, String)> {
+        self.drafts.iter().map(|d| (d.head.clone(), d.why.clone())).collect()
+    }
+
     /// What the last action had to say.
     pub fn message(&self) -> &str {
         &self.message
@@ -309,6 +357,7 @@ impl Editor {
 
     /// The window was resized.
     pub fn resize(&mut self, viewport: Size) {
+        self.keep_forms();
         self.screen.ui.set_viewport(viewport);
         self.apply_layout_sizes();
         self.screen.settle();
@@ -318,7 +367,12 @@ impl Editor {
     /// Apply what the widgets recorded since the last call. The host calls this
     /// after every input event it forwards to the UI.
     pub fn pump(&mut self) {
-        for command in self.screen.take_map_commands() {
+        let commands = self.screen.take_map_commands();
+        // Anything done but moving the pointer: the fields' edits first.
+        if commands.iter().any(|c| !matches!(c, MapCommand::Hover(..))) {
+            self.keep_forms();
+        }
+        for command in commands {
             self.screen.navigate(command);
             match command {
                 // Moving a city: the press says where to.
@@ -360,27 +414,38 @@ impl Editor {
             }
         }
         let shared = self.screen.pump_shared();
-        if let Some(hex) = self.screen.take_minimap_pick() {
+        let picked = self.screen.take_minimap_pick();
+        if picked.is_some() || !shared.is_empty() {
+            self.keep_forms();
+        }
+        if let Some(hex) = picked {
             self.minimap_picked(hex);
         }
         for command in shared {
             match command {
                 RootCommand::Click(id) => self.clicked(id),
                 RootCommand::Key(ch, mods) => self.key(ch, mods),
-                // Enter in a field of a city or a unit: apply it.
-                RootCommand::Special(SpecialKey::Enter, _) if self.mode != Mode::Terrain => {
-                    self.apply_forms();
-                    self.focus_map();
-                }
                 // Esc, in the cities or the units, with the map's keys: back
                 // to the terrain.
                 RootCommand::Special(SpecialKey::Esc, _) if self.mode != Mode::Terrain && self.map_has_focus() => {
                     self.set_mode(Mode::Terrain)
                 }
-                // Enter or Esc in a text field: back to the map.
-                RootCommand::Special(SpecialKey::Enter | SpecialKey::Esc, _) => self.focus_map(),
+                // Enter or Esc in a text field: back to the map (and what
+                // the field says, kept).
+                RootCommand::Special(SpecialKey::Enter | SpecialKey::Esc, _) => {
+                    self.focus_map();
+                    self.keep_forms();
+                }
                 _ => {}
             }
+        }
+        // The keyboard has left a field of the forms (for another, or for
+        // the map): what it says is kept. (Not while a button is held: the
+        // panel built again would lose its click.)
+        let focus = self.screen.ui.focused();
+        if self.screen.ui.captured().is_none() && (focus != self.focus_seen || !self.form_field_focused()) {
+            self.keep_forms();
+            self.focus_seen = self.screen.ui.focused();
         }
         // The buttons and the keys may have changed the map.
         self.screen.sync_game();
@@ -641,7 +706,14 @@ impl Editor {
     }
 
     pub fn undo(&mut self) {
+        self.keep_forms();
         self.stroke = None;
+        // An edit the game could not read is the newest of all: it goes first.
+        if let Some(draft) = self.drafts.pop() {
+            self.message = format!("Undid the edit that was not in the map ({})", draft.why);
+            self.show_panel();
+            return;
+        }
         match self.history.undo(&mut self.screen.game.map) {
             Some(what) => {
                 self.modified = true;
@@ -654,6 +726,7 @@ impl Editor {
     }
 
     pub fn redo(&mut self) {
+        self.keep_forms();
         match self.history.redo(&mut self.screen.game.map) {
             Some(what) => {
                 self.modified = true;
@@ -699,6 +772,7 @@ impl Editor {
     /// text, and what they have to say about the new terrain (a city that is
     /// no longer on a city tile) is said after the saving.
     pub fn save(&mut self) {
+        self.keep_forms();
         let Some(path) = self.typed_path() else { return };
         self.history.commit();
         // A map with units or cities is a directory: its three files.
@@ -737,7 +811,20 @@ impl Editor {
     }
 
     /// The map is saved: nothing is changed, and its autosave directory goes.
+    /// (Not the drafts: the game cannot read them, and they stay to be
+    /// mended. The status line says so.)
     fn saved(&mut self) {
+        if let Some(draft) = self.drafts.last() {
+            let what = match draft.form {
+                'c' => "a city's",
+                _ => "a unit's",
+            };
+            let others = match self.drafts.len() {
+                1 => String::new(),
+                n => format!(" (and {} more)", n - 1),
+            };
+            self.message.push_str(&format!(". Not saved: {what} edit{others} that is not in the map: {}", draft.why));
+        }
         self.modified = false;
         self.armed = None;
         self.unkept = false;
@@ -782,6 +869,7 @@ impl Editor {
 
     /// Read the file named in the sidebar, in place of the map being edited.
     pub fn open(&mut self) {
+        self.keep_forms();
         let Some(path) = self.typed_path() else { return };
         // Find out that the file is no good before asking to discard anything.
         // Of a map directory the editor has the terrain; the rest is text.
@@ -818,6 +906,7 @@ impl Editor {
 
     /// Start a map of the size in the sidebar's fields, all of the chosen terrain.
     pub fn new_map(&mut self) {
+        self.keep_forms();
         let number = |id: WidgetId| self.screen.ui.text(id).unwrap_or("").trim().parse::<u16>().ok();
         let (Some(rows), Some(cols)) = (number(self.widgets.rows), number(self.widgets.cols)) else {
             self.message = "New map: the rows and columns have to be numbers".to_string();
@@ -842,6 +931,7 @@ impl Editor {
         self.screen.set_game(Game::new(map));
         (self.units, self.cities, self.has_records) = (Records::empty("unit"), Records::empty("city"), false);
         (self.city, self.unit) = (None, None);
+        self.drafts.clear();
         self.history.clear();
         self.stroke = None;
         self.path = path;
@@ -865,7 +955,7 @@ impl Editor {
     /// True if nothing would be lost, or the player asked for this a second
     /// time in a row. Otherwise the status line says what is at stake.
     fn may_discard(&mut self, what: Discard) -> bool {
-        if !self.modified || self.armed == Some(what) {
+        if !self.unsaved() || self.armed == Some(what) {
             self.armed = None;
             return true;
         }
@@ -889,10 +979,10 @@ impl Editor {
             Vec::new()
         };
 
+        // (An edit still in its field is one Undo takes back too.)
+        let can_undo = self.history.can_undo() || !self.drafts.is_empty() || self.form_has_edit();
         let ui = &mut self.screen.ui;
-        for (button, enabled) in
-            [(self.widgets.undo, self.history.can_undo()), (self.widgets.redo, self.history.can_redo())]
-        {
+        for (button, enabled) in [(self.widgets.undo, can_undo), (self.widgets.redo, self.history.can_redo())] {
             if ui.node(button).is_some_and(|n| n.is_disabled()) == enabled {
                 ui.set_disabled(button, !enabled);
             }
@@ -919,7 +1009,7 @@ impl Editor {
             Some(path) => path.display().to_string(),
             None => "no file".to_string(),
         };
-        let modified = if self.modified { " (changed)" } else { "" };
+        let modified = if self.unsaved() { " (changed)" } else { "" };
         let mut status = format!(
             "  {} x {}   |   row {}, column {}: {terrain}   |   {tool}   |   {file}{modified}",
             map.rows(),
@@ -1027,23 +1117,27 @@ impl Editor {
 
     /// Change the records with `change`, as one step: kept only if the game
     /// can read the map then (else the status line says why, and nothing
-    /// changes). True if kept.
-    pub fn edit_records(&mut self, change: impl FnOnce(&mut Records, &mut Records) -> Result<(), String>) -> bool {
+    /// changes, and the error is why). True if kept, false if it changed
+    /// nothing.
+    pub fn edit_records(
+        &mut self,
+        change: impl FnOnce(&mut Records, &mut Records) -> Result<(), String>,
+    ) -> Result<bool, String> {
         let before = self.texts();
         let (mut units, mut cities) = (self.units.clone(), self.cities.clone());
         if let Err(e) = change(&mut units, &mut cities) {
             self.message = format!("Not changed: {e}");
-            return false;
+            return Err(e);
         }
         let after = (units.to_text(), cities.to_text());
         if after == before {
             self.message = "Nothing to change".to_string();
-            return false;
+            return Ok(false);
         }
         let terrain = self.map().to_text();
         if let Err(e) = scenario::parse(&terrain, Some(&after.0), Some(&after.1)) {
             self.message = format!("Not changed: {e}");
-            return false;
+            return Err(e.to_string());
         }
         (self.units, self.cities, self.has_records) = (units, cities, true);
         self.history.records(before, after);
@@ -1053,18 +1147,21 @@ impl Editor {
         self.unkept = true;
         self.armed = None;
         self.message = "Changed".to_string();
-        true
+        Ok(true)
     }
 
-    /// The choices stay on what there is.
+    /// The choices stay on what there is, and the drafts too.
     fn keep_choices(&mut self) {
         self.city = self.city.filter(|i| *i < self.cities.records.len());
         self.unit = self.unit.filter(|i| *i < self.units.records.len());
+        let (units, cities) = (&self.units, &self.cities);
+        self.drafts.retain(|d| if d.form == 'c' { cities.find(&d.head) } else { units.find(&d.head) }.is_some());
     }
 
     /// Change modes: the terrain's sidebar, or the panel of the cities or the
     /// units over the map.
     pub fn set_mode(&mut self, mode: Mode) {
+        self.keep_forms();
         self.mode = mode;
         let id = match mode {
             Mode::Terrain => tbid!("mode_terrain"),
@@ -1087,6 +1184,7 @@ impl Editor {
     /// Choose a city (its record's place): in city mode the unit shown is
     /// one it builds, if the one shown is not.
     pub fn choose_city(&mut self, i: usize) {
+        self.keep_forms();
         if i >= self.cities.records.len() {
             return;
         }
@@ -1105,6 +1203,7 @@ impl Editor {
     }
 
     pub fn choose_unit(&mut self, i: usize) {
+        self.keep_forms();
         if i < self.units.records.len() {
             self.unit = Some(i);
             self.show_panel();
@@ -1122,6 +1221,9 @@ impl Editor {
             return;
         }
         let area = self.screen.map_rect();
+        // An edit the game could not read is shown in place of its record.
+        let city_draft = self.city.and_then(|i| self.draft_of('c', &self.cities.records[i]));
+        let unit_draft = self.unit.and_then(|u| self.draft_of('u', &self.units.records[u]));
         let view = View {
             mode: self.mode,
             units: &self.units,
@@ -1132,6 +1234,8 @@ impl Editor {
             pictures: &self.pictures,
             note: &self.message,
             terrain_only: !self.has_records,
+            city_draft: city_draft.as_ref().map(|(r, why)| (r, why.as_str())),
+            unit_draft: unit_draft.as_ref().map(|(r, why)| (r, why.as_str())),
         };
         let old = self.panel.take();
         // (Where its columns were scrolled to, and what they showed: the
@@ -1156,6 +1260,24 @@ impl Editor {
         }
         self.panel = Some(panel);
         self.screen.settle();
+        // (The keyboard was in the panel built again, on a button or a field
+        // that is gone: the map has it, and its keys work.)
+        let ui = &self.screen.ui;
+        if ui.focused().is_none_or(|f| ui.node(f).is_none_or(|n| n.is_dying())) {
+            self.focus_map();
+        }
+    }
+
+    /// Record `record` of the form `form` as its draft has it, if it has
+    /// one, and why the game cannot read that.
+    fn draft_of(&self, form: char, record: &Record) -> Option<(Record, String)> {
+        let draft = self.drafts.iter().find(|d| d.form == form && d.head == record.head)?;
+        let mut shown = record.clone();
+        write_fields(&mut shown, &draft.read);
+        if let Some(id) = read_id(&draft.read) {
+            shown.head = id;
+        }
+        Some((shown, draft.why.clone()))
     }
 
     /// The minimap was clicked on `hex`: in the cities or the units, the
@@ -1190,10 +1312,6 @@ impl Editor {
             self.choose_city(i);
         } else if let Some(i) = n(&forms::unit_row_id, self.units.records.len()) {
             self.choose_unit(i);
-        } else if id == TbId::new(forms::APPLY_CITY_ID) {
-            self.apply_city();
-        } else if id == TbId::new(forms::APPLY_UNIT_ID) {
-            self.apply_unit();
         } else if id == TbId::new(forms::SCOPE_ALL_ID) {
             self.scope = Scope::All;
             self.show_panel();
@@ -1260,6 +1378,7 @@ impl Editor {
                         let field = forms::field_id(form, key, 0);
                         if let Some(f) = self.screen.ui.find(self.screen.ui.root(), TbId::new(&field)) {
                             self.screen.ui.set_text(f, word);
+                            self.keep_forms();
                         }
                         return true;
                     }
@@ -1269,87 +1388,121 @@ impl Editor {
         false
     }
 
-    /// A picture of the library goes into the unit's Picture field.
+    /// A picture of the library goes into the unit's Picture field, and so
+    /// into the unit.
     fn pick_picture(&mut self, i: usize) {
         let Some(picture) = self.pictures.get(i).cloned() else { return };
         let field = forms::field_id('u', "image", 0);
         if let Some(id) = self.screen.ui.find(self.screen.ui.root(), TbId::new(&field)) {
             self.screen.ui.set_text(id, &picture);
-            self.message = format!("{picture}: Apply to keep it");
+            self.keep_forms();
         }
     }
 
-    /// Enter in a field: the forms, applied (each one an edit of its own if
-    /// it changed anything).
-    fn apply_forms(&mut self) {
-        let units = self.panel.as_ref().and_then(|p| p.unit_form.as_ref()).map(|f| f.read(&self.screen.ui));
-        let cities = self.panel.as_ref().and_then(|p| p.city_form.as_ref()).map(|f| f.read(&self.screen.ui));
-        let unit_changed = units.is_some_and(|u| self.unit_differs(&u));
-        let city_changed = cities.is_some_and(|c| self.city_differs(&c));
-        if city_changed {
-            self.apply_city();
+    /// True if a field of the forms has the keyboard.
+    fn form_field_focused(&self) -> bool {
+        let Some(focused) = self.screen.ui.focused() else { return false };
+        self.panel.as_ref().is_some_and(|p| {
+            p.city_form.iter().chain(&p.unit_form).any(|f| f.fields.iter().any(|(_, ids)| ids.contains(&focused)))
+        })
+    }
+
+    /// True if a form says what its record does not (and is not a draft
+    /// refused already): an edit not yet kept, in its field.
+    fn form_has_edit(&self) -> bool {
+        let Some(panel) = self.panel.as_ref() else { return false };
+        let ui = &self.screen.ui;
+        let pending = |form: Option<&forms::Form>, records: &Records, chosen: Option<usize>, letter: char| {
+            let (Some(form), Some(record)) = (form, chosen.and_then(|i| records.records.get(i))) else { return false };
+            let read = form.read(ui);
+            differs(record, &read)
+                && !self.drafts.iter().any(|d| d.form == letter && d.head == record.head && d.read == read)
+        };
+        pending(panel.city_form.as_ref(), &self.cities, self.city, 'c')
+            || pending(panel.unit_form.as_ref(), &self.units, self.unit, 'u')
+    }
+
+    /// What the forms say that their records do not goes into the records:
+    /// the city's, then the unit's, each a step of its own. One the game
+    /// cannot read is kept as a draft, which the form shows (with why) until
+    /// it is mended or undone. Called whenever the person leaves a field or
+    /// does anything else, before it is done: nothing typed is lost to a
+    /// panel built again, a mode, a city chosen, Save or Undo.
+    pub fn keep_forms(&mut self) {
+        let Some(panel) = self.panel.as_ref() else { return };
+        let ui = &self.screen.ui;
+        let city = panel.city_form.as_ref().map(|f| f.read(ui));
+        let unit = panel.unit_form.as_ref().map(|f| f.read(ui));
+        let mut changed = false;
+        if let (Some(read), Some(i)) = (city, self.city) {
+            changed |= self.keep_form('c', i, read);
         }
-        if unit_changed {
-            self.apply_unit();
+        // (The unit's after the city's: a kind renamed is renamed in the
+        // cities, and the city's form, read before, did not know it.)
+        if let (Some(read), Some(u)) = (unit, self.unit) {
+            changed |= self.keep_form('u', u, read);
         }
-        if !city_changed && !unit_changed {
-            self.message = "Nothing to change".to_string();
-            self.show_panel();
+        if changed {
+            self.show_panel_keeping_focus();
         }
     }
 
-    fn city_differs(&self, read: &[(String, Vec<String>)]) -> bool {
-        self.city.and_then(|i| self.cities.records.get(i)).is_some_and(|r| differs(r, read))
-    }
-
-    fn unit_differs(&self, read: &[(String, Vec<String>)]) -> bool {
-        self.unit.and_then(|i| self.units.records.get(i)).is_some_and(|r| differs(r, read))
+    /// The form `form` of record `i` said `read`: into the record, or a
+    /// draft. True if anything changed (the panel is to be built again).
+    fn keep_form(&mut self, form: char, i: usize, read: Vec<(String, Vec<String>)>) -> bool {
+        let records = if form == 'c' { &self.cities } else { &self.units };
+        let Some(record) = records.records.get(i) else { return false };
+        let head = record.head.clone();
+        let draft = self.drafts.iter().position(|d| d.form == form && d.head == head);
+        if !differs(record, &read) {
+            // As the record is (a draft typed back to it): nothing to keep.
+            return draft.map(|d| self.drafts.remove(d)).is_some();
+        }
+        if draft.is_some_and(|d| self.drafts[d].read == read) {
+            return false; // the draft as it was: refused already
+        }
+        if let Some(d) = draft {
+            self.drafts.remove(d);
+        }
+        let kept = if form == 'c' { self.keep_city(i, &read) } else { self.keep_unit(i, &read) };
+        if let Err(why) = kept {
+            self.message = format!("Not in the map: {why}");
+            self.drafts.push(Draft { form, head, read, why });
+        }
+        true
     }
 
     /// What the city's form says goes into its record.
-    pub fn apply_city(&mut self) {
-        let Some(i) = self.city else { return };
-        let Some(read) = self.panel.as_ref().and_then(|p| p.city_form.as_ref()).map(|f| f.read(&self.screen.ui)) else {
-            return;
-        };
+    fn keep_city(&mut self, i: usize, read: &[(String, Vec<String>)]) -> Result<bool, String> {
         self.edit_records(|_, cities| {
-            write_fields(&mut cities.records[i], &read);
+            write_fields(&mut cities.records[i], read);
             Ok(())
-        });
-        self.show_panel();
+        })
     }
 
     /// What the unit's form says goes into its record; in city mode, for
     /// this city alone, into a copy of it the city builds and keeps instead.
-    pub fn apply_unit(&mut self) {
-        let Some(u) = self.unit else { return };
-        let Some(read) = self.panel.as_ref().and_then(|p| p.unit_form.as_ref()).map(|f| f.read(&self.screen.ui)) else {
-            return;
-        };
+    fn keep_unit(&mut self, u: usize, read: &[(String, Vec<String>)]) -> Result<bool, String> {
         let alone = (self.mode == Mode::Cities && self.scope == Scope::City).then_some(self.city).flatten();
         let old = self.units.records[u].head.clone();
         // A new id (the owner's word, 2026-11-26: "When adding a new unit
         // need to be able to set the id name"): the kind is renamed, and so
         // is it in every city that builds or keeps it.
-        let new = read_id(&read).filter(|id| *id != old);
+        let new = read_id(read).filter(|id| *id != old);
         if let Some(why) = new.as_deref().and_then(|id| bad_id(&self.units, id)) {
-            self.message = format!("Not changed: {why}");
-            self.show_panel();
-            return;
+            return Err(why);
         }
         match alone {
-            None => {
-                self.edit_records(|units, cities| {
-                    write_fields(&mut units.records[u], &read);
-                    if let Some(id) = &new {
-                        units.records[u].head = id.clone();
-                        for city in &mut cities.records {
-                            swap_unit(city, &old, id);
-                        }
+            None => self.edit_records(|units, cities| {
+                write_fields(&mut units.records[u], read);
+                if let Some(id) = &new {
+                    units.records[u].head = id.clone();
+                    for city in &mut cities.records {
+                        swap_unit(city, &old, id);
                     }
-                    Ok(())
-                });
-            }
+                }
+                Ok(())
+            }),
             Some(c) => {
                 let (mut copy, mut id) = self.copy_for_city(u, c);
                 if let Some(named) = &new {
@@ -1357,19 +1510,35 @@ impl Editor {
                 }
                 let kept = self.edit_records(|units, cities| {
                     let mut record = copy;
-                    write_fields(&mut record, &read);
+                    write_fields(&mut record, read);
                     units.records.insert(u + 1, record);
                     swap_unit(&mut cities.records[c], &units.records[u].head, &id);
                     Ok(())
                 });
-                if kept {
+                if kept == Ok(true) {
                     self.unit = Some(u + 1);
                     self.scope = Scope::All;
                     self.message = format!("A kind of its own for this city: {id}");
                 }
+                kept
             }
         }
+    }
+
+    /// The panel built again, and the field that had the keyboard has it
+    /// again (the same field: its id), the caret at its end.
+    fn show_panel_keeping_focus(&mut self) {
+        let ui = &self.screen.ui;
+        let field = ui.focused().filter(|_| self.form_field_focused()).and_then(|f| ui.node(f)).map(|n| n.id());
         self.show_panel();
+        let Some(window) = self.panel.as_ref().map(|p| p.parts.window) else { return };
+        let Some(field) = field.and_then(|id| self.screen.ui.find(window, id)) else { return };
+        self.screen.ui.set_focus(field);
+        self.screen.ui.with_widget::<EditField, _>(field, |edit, cx| {
+            let text = edit.style_edit().text();
+            edit.set_text_and_caret(cx, &text, CaretPos::End);
+        });
+        self.focus_seen = Some(field);
     }
 
     /// A copy of unit `u` for city `c`, and its id (the kind's and the
@@ -1399,6 +1568,7 @@ impl Editor {
 
     /// A new city record at the cursor (a city tile with none), chosen.
     pub fn add_city(&mut self) {
+        self.keep_forms();
         let hex = self.map().cursor;
         if self.map().tile(hex).is_none_or(|t| t.kind != TileType::City) {
             self.message = "Not added: put the cursor on a city tile (paint one with c)".to_string();
@@ -1419,7 +1589,7 @@ impl Editor {
             cities.records.push(record);
             Ok(())
         });
-        if kept {
+        if kept == Ok(true) {
             self.city = Some(self.cities.records.len() - 1);
         }
         self.show_panel();
@@ -1428,6 +1598,7 @@ impl Editor {
     /// Move the chosen city: the panel makes way, and the next click on the
     /// map (or Enter at the cursor) says where to; Esc, nowhere.
     pub fn start_move(&mut self) {
+        self.keep_forms();
         let Some(i) = self.city else { return };
         let name = self.cities.records[i].get("name").unwrap_or("the city").to_string();
         self.moving = Some(i);
@@ -1497,11 +1668,13 @@ impl Editor {
     }
 
     pub fn remove_city(&mut self) {
+        self.keep_forms();
         let Some(i) = self.city else { return };
         if self.edit_records(|_, cities| {
             cities.records.remove(i);
             Ok(())
-        }) {
+        }) == Ok(true)
+        {
             self.city = None;
         }
         self.show_panel();
@@ -1509,6 +1682,7 @@ impl Editor {
 
     /// A new kind of unit (one that walks on grass), chosen.
     pub fn add_unit(&mut self) {
+        self.keep_forms();
         let id = (1..).map(|n| format!("newunit{n}")).find(|id| self.units.find(id).is_none()).unwrap_or_default();
         let kept = self.edit_records(|units, _| {
             let mut record = Record::new(&id);
@@ -1519,7 +1693,7 @@ impl Editor {
             units.records.push(record);
             Ok(())
         });
-        if kept {
+        if kept == Ok(true) {
             self.unit = Some(self.units.records.len() - 1);
         }
         self.show_panel();
@@ -1527,6 +1701,7 @@ impl Editor {
 
     /// The chosen kind of unit goes, if no city builds or keeps it.
     pub fn remove_unit(&mut self) {
+        self.keep_forms();
         let Some(u) = self.unit else { return };
         let head = self.units.records[u].head.clone();
         let users = forms::users(&self.cities, &head);
@@ -1538,20 +1713,25 @@ impl Editor {
         if self.edit_records(|units, _| {
             units.records.remove(u);
             Ok(())
-        }) {
+        }) == Ok(true)
+        {
             self.unit = None;
         }
         self.show_panel();
     }
 }
 
-/// True if what a form read differs from the record.
+/// True if what a form read differs from the record. (A key of one line
+/// is its first line: the form shows no other, and a record written by hand
+/// with two is not changed by being looked at.)
 fn differs(record: &Record, read: &[(String, Vec<String>)]) -> bool {
     read.iter().any(|(key, values)| {
         let now: Vec<String> = if key == "id" {
             vec![record.head.clone()]
+        } else if forms::CITY_LISTS.iter().chain(&forms::UNIT_LISTS).any(|(k, _)| k == key) {
+            record.all(key).iter().filter(|v| !v.trim().is_empty()).map(|v| v.trim().to_string()).collect()
         } else {
-            record.all(key).iter().map(|v| v.to_string()).collect()
+            record.get(key).map(str::trim).filter(|v| !v.is_empty()).into_iter().map(String::from).collect()
         };
         now != *values
     })
@@ -1648,6 +1828,9 @@ impl Scene for Editor {
 
     /// Quitting with unsaved changes has to be asked for twice.
     fn confirm_quit(&mut self) -> bool {
+        // What a field says is a change too, and is kept as one.
+        self.keep_forms();
+        self.autosave();
         let sure = self.may_discard(Discard::Quit);
         self.refresh();
         sure

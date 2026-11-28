@@ -11,8 +11,10 @@
 //!   that build it; and one of those cities, edited there.
 //!
 //! The panel holds no data: the editor's records (`records`) are what it
-//! shows, and what its fields say goes back into them when the person
-//! applies them (Apply, or Enter in a field), checked by the game's reader.
+//! shows, and what its fields say goes back into them as soon as the person
+//! leaves the field (another field, a button, the map, Enter), checked by
+//! the game's reader. An edit the reader refuses is a draft (the editor's):
+//! the form shows it in place of the record, with why, until it is mended.
 
 use hexlords::gui::build::{self, WindowParts};
 use turbo_ferret::widgets::{ScrollContainer, ScrollMode};
@@ -93,8 +95,6 @@ pub fn choice_id(form: char, key: &str, word: &str) -> String {
 
 /// The ids of the panel's buttons and fields.
 pub const PANEL_ID: &str = "editor_panel";
-pub const APPLY_CITY_ID: &str = "apply_city";
-pub const APPLY_UNIT_ID: &str = "apply_unit";
 pub const ADD_CITY_ID: &str = "add_city";
 pub const REMOVE_CITY_ID: &str = "remove_city";
 pub const MOVE_CITY_ID: &str = "move_city";
@@ -149,6 +149,11 @@ pub struct View<'a> {
     pub note: &'a str,
     /// The map is a single terrain file: it has no units or cities to edit.
     pub terrain_only: bool,
+    /// An edit of the chosen city, of the chosen unit, that the game cannot
+    /// read: the record as the person typed it, shown in place of the
+    /// record, and why it is not in the map.
+    pub city_draft: Option<(&'a Record, &'a str)>,
+    pub unit_draft: Option<(&'a Record, &'a str)>,
 }
 
 /// A form's fields: for each key, its fields (one, or a line each and one
@@ -348,10 +353,10 @@ pub fn build(ui: &mut Ui, root: WidgetId, area: Rect, old: Option<Panel>, view: 
             }
             if let Some(city) = view.city.and_then(|i| view.cities.records.get(i)) {
                 build::heading(ui, middle, &format!("City at {}", city.head));
+                let city = drafted(ui, middle, city, view.city_draft);
                 let open = |key: &str, i: usize| city_unit_id(key, i);
                 city_form =
                     Some(form(ui, middle, (city, 'c'), (&CITY_KEYS, &CITY_LISTS), col_w - dp(ui, 20), Some(&open)));
-                build::primary_button(ui, middle, APPLY_CITY_ID, "Apply (Enter)");
                 if let Some(unit) = view.unit.and_then(|i| view.units.records.get(i)) {
                     unit_column(ui, right, view, unit, col_w, &mut unit_form, true);
                     pictures(ui, right, view, col_w);
@@ -382,8 +387,8 @@ pub fn build(ui: &mut Ui, root: WidgetId, area: Rect, old: Option<Panel>, view: 
                 pictures(ui, middle, view, col_w);
                 if let Some(city) = view.city.and_then(|i| view.cities.records.get(i)) {
                     build::heading(ui, right, &format!("City at {}", city.head));
+                    let city = drafted(ui, right, city, view.city_draft);
                     city_form = Some(form(ui, right, (city, 'c'), (&CITY_KEYS, &CITY_LISTS), col_w - dp(ui, 20), None));
-                    build::primary_button(ui, right, APPLY_CITY_ID, "Apply (Enter)");
                 }
             }
         }
@@ -424,14 +429,23 @@ fn unit_column(
         let note = match view.scope {
             Scope::All => "A change here changes the kind for every city that builds or keeps it.",
             Scope::City => {
-                "Apply makes a copy of the kind for this city alone (a new id), and the city builds and keeps the \
-                 copy from then on; the others keep the kind as it is."
+                "An edit here makes a copy of the kind for this city alone (a new id), and the city builds and \
+                 keeps the copy from then on; the others keep the kind as it is."
             }
         };
         build::text(ui, parent, note);
     }
+    let unit = drafted(ui, parent, unit, view.unit_draft);
     *out = Some(form(ui, parent, (unit, 'u'), (&UNIT_KEYS, &UNIT_LISTS), w - dp(ui, 20), None));
-    build::primary_button(ui, parent, APPLY_UNIT_ID, "Apply (Enter)");
+}
+
+/// The record a form shows: the draft of it, if it has one (an edit the
+/// game cannot read), said above the form with why; else the record.
+fn drafted<'a>(ui: &mut Ui, parent: WidgetId, record: &'a Record, draft: Option<(&'a Record, &str)>) -> &'a Record {
+    let Some((shown, why)) = draft else { return record };
+    let note = build::text(ui, parent, &format!("Not in the map: {why}"));
+    ui.set_skin(note, TbId::new("Warning"));
+    shown
 }
 
 /// The library of pictures, for a unit's `image`.
