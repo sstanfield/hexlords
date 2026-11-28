@@ -749,6 +749,8 @@ impl Editor {
             Undone::Records((units, cities)) => {
                 self.units = Records::parse("unit", &units);
                 self.cities = Records::parse("city", &cities);
+                // (The city being moved may be another record now, or none.)
+                self.moving = None;
                 let _ = self.rebuild();
                 self.keep_choices();
                 self.show_panel();
@@ -930,7 +932,7 @@ impl Editor {
     fn replace_map(&mut self, map: Map, path: Option<PathBuf>) {
         self.screen.set_game(Game::new(map));
         (self.units, self.cities, self.has_records) = (Records::empty("unit"), Records::empty("city"), false);
-        (self.city, self.unit) = (None, None);
+        (self.city, self.unit, self.moving) = (None, None, None);
         self.drafts.clear();
         self.history.clear();
         self.stroke = None;
@@ -1163,6 +1165,8 @@ impl Editor {
     pub fn set_mode(&mut self, mode: Mode) {
         self.keep_forms();
         self.mode = mode;
+        // (A city being moved stays: the map's clicks are the mode's now.)
+        self.moving = None;
         let id = match mode {
             Mode::Terrain => tbid!("mode_terrain"),
             Mode::Cities => tbid!("mode_cities"),
@@ -1613,7 +1617,7 @@ impl Editor {
     /// back. Not into the water, nor onto another city.
     pub fn move_city(&mut self, to: Hex) {
         let Some(i) = self.moving.take() else { return };
-        let from_head = self.cities.records[i].head.clone();
+        let Some(from_head) = self.cities.records.get(i).map(|r| r.head.clone()) else { return };
         let pos: Vec<u16> = from_head.split_whitespace().filter_map(|w| w.parse().ok()).collect();
         let Some(from) = (pos.len() == 2).then(|| Hex::new(pos[0], pos[1])) else { return };
         let refuse = |editor: &mut Editor, why: &str| {

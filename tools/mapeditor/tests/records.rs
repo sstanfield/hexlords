@@ -844,3 +844,41 @@ fn a_word_or_a_picture_chosen_is_kept_at_once() {
     assert_eq!(e.units().records[unit].get("strength"), Some("7"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A city being moved is let go when what it was chosen in goes: the mode,
+/// the records (an undo), the map. It was not: the next click on the map, in
+/// the terrain mode, moved the city; and once an undo had taken the city
+/// away, it was a panic.
+#[test]
+fn a_city_being_moved_is_let_go_when_the_mode_or_the_records_change() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    push(&mut e, "mode_cities");
+    let i = e.cities().records.iter().position(|r| r.get("name") == Some("Brindlewick")).unwrap();
+    push(&mut e, &forms::city_row_id(i));
+    // Another mode: a click on the map is the terrain's.
+    push(&mut e, forms::MOVE_CITY_ID);
+    push(&mut e, "mode_terrain");
+    hexlords::script::run(&mut e, "cursor:14:9,enter").unwrap();
+    assert_eq!(e.cities().records[i].head, "13 7", "it stays: {}", e.message());
+    assert_eq!(e.mode(), Mode::Terrain);
+    // A city added, being moved, and the adding undone.
+    hexlords::script::run(&mut e, "press:terrain_c,cursor:30:30,enter").unwrap();
+    push(&mut e, "mode_cities");
+    e.add_city();
+    let added = e.cities().records.len() - 1;
+    assert_eq!(e.chosen().0, Some(added), "{}", e.message());
+    push(&mut e, forms::MOVE_CITY_ID);
+    e.undo();
+    assert_eq!(e.cities().records.len(), added);
+    hexlords::script::run(&mut e, "cursor:32:30,enter").unwrap();
+    assert!(e.cities().find("32 30").is_none(), "nothing moved there");
+    // Another map: a city of the one before is not moved on it.
+    push(&mut e, &forms::city_row_id(i));
+    push(&mut e, forms::MOVE_CITY_ID);
+    e.open();
+    e.open();
+    hexlords::script::run(&mut e, "cursor:14:9,enter").unwrap();
+    assert_eq!(e.cities().records[i].head, "13 7", "{}", e.message());
+    let _ = std::fs::remove_dir_all(&dir);
+}
