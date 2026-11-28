@@ -749,6 +749,36 @@ fn a_map_directory_is_opened_and_saved_whole() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A map with no units or cities of its own (a terrain file, a new map)
+/// saved into a map directory there is: its terrain, and the directory's
+/// units and cities as they were. (They were written empty: lost.)
+#[test]
+fn a_terrain_saved_into_a_map_directory_keeps_its_units_and_cities() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor_terrain_into_mapdir");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut rows = vec!["g".repeat(20); 20];
+    rows[4] = "ggggcggggggggggggggg".to_string();
+    std::fs::write(dir.join("terrain.map"), format!("20\n20\n{}\n", rows.join("\n"))).unwrap();
+    let (units, cities) = ("unit riders\nmoves 9\nenter grass 2\n", "city 4 4\nname Wrenfold\ngarrison riders\n");
+    std::fs::write(dir.join("units.txt"), units).unwrap();
+    std::fs::write(dir.join("cities.txt"), cities).unwrap();
+    // A new map of 20 x 20 forest, with a city tile where Wrenfold is.
+    let mut map = Map::new(20, 20, TileType::Forest).unwrap();
+    map.tile_mut(Hex::new(4, 4)).unwrap().kind = TileType::City;
+    let mut e = editor_on(map);
+    set_file(&mut e, &dir);
+    push(&mut e, "save");
+    assert!(e.message().starts_with("Saved "), "{}", e.message());
+    assert!(!e.message().contains("but:"), "{}", e.message());
+    let terrain = std::fs::read_to_string(dir.join("terrain.map")).unwrap();
+    assert_eq!(terrain.lines().nth(2), Some("ffffffffffffffffffff"));
+    assert_eq!(std::fs::read_to_string(dir.join("units.txt")).unwrap(), units);
+    assert_eq!(std::fs::read_to_string(dir.join("cities.txt")).unwrap(), cities);
+    assert!(!e.modified());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_maps_in_the_repository_are_good() {
     let dir = assets().join("maps");

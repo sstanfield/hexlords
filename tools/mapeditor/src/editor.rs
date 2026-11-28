@@ -777,8 +777,10 @@ impl Editor {
         self.keep_forms();
         let Some(path) = self.typed_path() else { return };
         self.history.commit();
-        // A map with units or cities is a directory: its three files.
-        let directory = path.is_dir() || (self.has_records && path.extension().is_none());
+        // A map with units or cities is a directory: its three files. (One
+        // without, saved into a map directory there is, is its terrain: the
+        // directory's units and cities stay as they are, not written empty.)
+        let directory = self.has_records && (path.is_dir() || path.extension().is_none());
         if directory {
             self.save_directory(path);
             return;
