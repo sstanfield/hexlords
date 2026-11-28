@@ -268,6 +268,9 @@ pub struct Planner {
     /// Under fog, its cities another side would go for next, as it guesses
     /// (`foreseen`), worked out once a turn.
     foreseen: Option<((u32, Side), Vec<Foreseen>)>,
+    /// The strongest garrison of a city of nobody's it has seen, what it is
+    /// worth outside walls (`likely_takes`).
+    neutrals: Option<f64>,
     /// Where its armies gather this turn: its commander's hex at the start
     /// of the turn (or its biggest stack's).
     hub: Option<Hex>,
@@ -336,6 +339,7 @@ impl Planner {
             covered: (0, Vec::new()),
             reserve: Vec::new(),
             foreseen: None,
+            neutrals: None,
             hub: None,
             blocked: Vec::new(),
             refusals: 0,
@@ -762,6 +766,56 @@ pub(super) fn menace(
     (seen.max(remembered), nearest)
 }
 
+/// How much stronger than the strongest garrison of nobody's it has seen a
+/// stack must be to go for a city of nobody's out of its sight
+/// (`likely_takes`).
+const LIKELY_MARGIN: f64 = 1.5;
+
+/// Under (normal) fog, whether the stack `ids` would likely take the city on
+/// `t`, out of its sight and nobody's as far as it knows: last seen as
+/// nobody's, or never seen while most of the others' cities it has seen
+/// are nobody's (early in the game). Likely, if it is worth `LIKELY_MARGIN`
+/// times the strongest garrison of nobody's it has seen (`neutrals`,
+/// behind `t`'s walls as it saw them, or as they began). None seen, it
+/// does not guess. Such a city it goes straight for, not to look first.
+/// (Under fog a city it could not see might hold anyone: a stack stopped
+/// two hexes short to look, a round, then took it; a small one waited for
+/// the army. White, whose island has eight cities of nobody's, took them
+/// in thirty-five rounds, in eighteen without fog.)
+pub(super) fn likely_takes(
+    game: &Game,
+    (side, sight): (Side, &Sight),
+    (ids, neutrals): (&[UnitId], Option<f64>),
+    t: Hex,
+) -> bool {
+    if game.setup().fog != crate::setup::Fog::On || sight.sees(t) {
+        return false;
+    }
+    let Some(strongest) = neutrals else { return false };
+    let map = &game.map;
+    let Some(city) = map.city_at(t) else { return false };
+    let never = |c: &crate::state::City| !sight.sees(c.pos) && sight.held(c.pos).is_none();
+    let nobodys = if never(city) {
+        let others: Vec<Side> =
+            map.cities().iter().filter(|c| c.side != side && !never(c)).map(|c| sight.holder(c)).collect();
+        // (It has seen a city of nobody's: `neutrals`.)
+        let grey = others.iter().filter(|s| **s == Side::Grey).count();
+        2 * grey >= others.len()
+    } else {
+        sight.holder(city) == Side::Grey
+    };
+    if !nobodys {
+        return false;
+    }
+    // (Behind its walls: a garrison's worth, as much again for each point
+    // the walls add, as `walls_bonus` adds to each unit's strength.)
+    let walls = sight.walls_seen(t).unwrap_or(city.walls);
+    let (typical, _) = soldiering(game);
+    let behind = strongest * worth(typical + walls_bonus(walls), game) / worth(typical, game).max(f64::MIN_POSITIVE);
+    let own: f64 = ids.iter().filter_map(|id| map.units().get(*id)).map(|u| worth(u.fighting_power(), game)).sum();
+    own >= LIKELY_MARGIN * behind
+}
+
 /// The strength of a typical soldier of `side`, as far as its side sees: of
 /// its soldiers on the map (that walk), on the average; `None` if it sees
 /// none. (Not what its cities build: the view hides that of other sides'
@@ -1018,6 +1072,16 @@ impl Planner {
             self.reserve.retain(mine_alive);
             let patrolling = self.pickets.iter().map(|(id, _)| *id).filter(|id| on_patrol(game, *id));
             self.done.extend(patrolling);
+            // The garrisons of nobody's it sees: the strongest, kept.
+            let sight = game.sight(side);
+            let seen = map.cities().iter().filter(|c| c.side == Side::Grey && sight.sees(c.pos)).map(|c| {
+                map.units_at(c.pos)
+                    .iter()
+                    .filter_map(|id| map.units().get(*id))
+                    .map(|u| worth(u.fighting_power(), game))
+                    .sum::<f64>()
+            });
+            self.neutrals = seen.chain(self.neutrals).max_by(f64::total_cmp);
             // Where the armies gather: its commander, else its biggest stack
             // out of its cities (not its reserve, which stays home, nor a
             // picket).
@@ -1280,7 +1344,9 @@ impl Planner {
                     && (map.units_at(t).is_empty()
                         || game.battle_forecast(&ids, t).is_some_and(|f| f.odds >= daring(&style, game).0))
             };
-            let small = ids.len() < style.muster && !target.is_some_and(|t| sight.sees(t) && takes(t));
+            let neutrals = self.neutrals;
+            let likely = |t: Hex| likely_takes(game, (side, &sight), (&ids, neutrals), t);
+            let small = ids.len() < style.muster && !target.is_some_and(|t| (sight.sees(t) && takes(t)) || likely(t));
             if let Some(order) = self.shelter(game, (side, &sight), &foes, (&ids, lead)) {
                 return order;
             }
@@ -1332,8 +1398,16 @@ impl Planner {
                 }
             };
             // A city it cannot see: near enough, it goes where it can see
-            // it (no nearer), to know what holds it.
-            if !sight.sees(target) {
+            // it (no nearer), to know what holds it; one of nobody's it would
+            // likely take, it goes for (`likely_takes`).
+            if !sight.sees(target) && likely(target) {
+                if all_reach(target) {
+                    match heed(self, Order::Move { units: ids, to: target }) {
+                        Some(order) => return order,
+                        None => continue,
+                    }
+                }
+            } else if !sight.sees(target) {
                 let look = (0..map.rows())
                     .flat_map(|row| (0..map.cols()).map(move |col| Hex::new(row, col)))
                     .filter(|h| *h != target && h.distance(target) <= crate::game::UNIT_SIGHT)

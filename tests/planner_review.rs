@@ -1532,3 +1532,53 @@ fn under_fog_a_city_another_side_would_go_for_next_keeps_its_home_guard() {
         }
     }
 }
+
+/// Under fog, in rounds: red's Redhold at (5, 5); nobody's Farfield at
+/// (5, 16), out of red's sight, with a levy; three red militia at (5, 12),
+/// four hexes from it. With `seen`, nobody's Nearby at (5, 2), in sight of
+/// Redhold, with a levy too: red has seen what a city of nobody's holds.
+fn unseen_neutral(seen: bool) -> Game {
+    let mut rows = vec!["g".repeat(30); 30];
+    let mut at = vec![(5, 5), (5, 16), (25, 25)];
+    if seen {
+        at.push((5, 2));
+    }
+    for (r, c) in at {
+        rows[r].replace_range(c..c + 1, "c");
+    }
+    let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+    let units = "unit militia\nname Militia\nstrength 2\nmoves 10\nprice 4\nupkeep 1\nenter grass 2, city 1\n\
+                 unit levy\nname Levy\nstrength 1\nmoves 10\nenter grass 2, city 1\n";
+    let mut cities = "city 5 5\nname Redhold\nside red\ncapital red\nincome 30\ngarrison militia 2\n\
+                      city 5 16\nname Farfield\nincome 10\ngarrison levy\n\
+                      city 25 25\nname Bluemoor\nside blue\ngarrison levy 8\n"
+        .to_string();
+    if seen {
+        cities.push_str("city 5 2\nname Nearby\nincome 1\ngarrison levy\n");
+    }
+    let (map, warnings) = scenario::parse(&terrain, Some(units), Some(&cities)).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    let mut s = Setup::solo(&game.map, None, "steady");
+    s.set_players("red=steady,blue=passive").unwrap();
+    (s.mode, s.fog) = (Mode::Rounds, hexlords::setup::Fog::On);
+    let mut game = game.with_setup(s);
+    place(&mut game, Side::Red, "militia", Hex::new(5, 12), 3);
+    game
+}
+
+#[test]
+fn under_fog_a_stack_goes_straight_for_a_city_of_nobody_s_it_would_likely_take() {
+    // Red has seen a levy in Nearby: Farfield, out of sight, likely holds no
+    // more, and the three go for it this round. Having seen none, they go
+    // first where they can see it, two hexes off, and take it a round later
+    // (white took its island's cities in thirty-five rounds under fog, in
+    // eighteen without).
+    let farfield = Hex::new(5, 16);
+    for (seen, straight) in [(true, true), (false, false)] {
+        let mut game = unseen_neutral(seen);
+        let army: Vec<UnitId> = game.map.units_at(Hex::new(5, 12)).to_vec();
+        agents::play_turn(&mut game, &mut Planner::new(Style { opening: 0, ..STEADY }));
+        let goes = game.map.units().get(army[0]).unwrap().route.last().copied();
+        assert_eq!(goes == Some(farfield), straight, "seen {seen}: {goes:?}");
+    }
+}

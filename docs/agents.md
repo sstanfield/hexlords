@@ -191,7 +191,13 @@ Each turn, order by order, it:
    turns blue 7.2 as before, green 15.6, was 16.9, and one side out in
    sixteen games, was seven. Calling the army home for a guess, as for a
    stack seen, and counting the cities never seen as anyone's, did
-   worse) (not `novice`);
+   worse) (not `novice`); and under fog a city of nobody's out of its
+   sight (last seen so, or never seen while most it has seen are
+   nobody's) that a stack would likely take, half again as strong as the
+   strongest garrison of nobody's it has seen, it goes straight for, not
+   first to where it can see it: that cost a round a city, and every side
+   took half as many cities by round 20 as without fog (now: 58 of 77 in
+   rounds, was 37; in turns 66, was 52);
 3. strikes where the game's own odds (`Game::battle_forecast`, with the
    rules in them) are good enough for its style (its commander stays out
    of an attack its soldiers make without it, and goes into one they

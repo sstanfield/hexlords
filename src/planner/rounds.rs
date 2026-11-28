@@ -341,7 +341,9 @@ impl Planner {
                 map.city_at(t).is_some_and(|c| c.side == Side::Grey)
                     && (map.units_at(t).is_empty() || game.battle_forecast(&ids, t).is_some_and(|f| f.odds >= dare))
             };
-            let small = ids.len() < style.muster && !target.is_some_and(|t| sight.sees(t) && takes(t));
+            let neutrals = self.neutrals;
+            let likely = |t: Hex| super::likely_takes(game, (side, sight), (&ids, neutrals), t);
+            let small = ids.len() < style.muster && !target.is_some_and(|t| (sight.sees(t) && takes(t)) || likely(t));
             if let Some(order) = self.shelter(game, (side, sight), foes, (&ids, lead)) {
                 return order;
             }
@@ -386,8 +388,16 @@ impl Planner {
                 }
             };
             // A city it cannot see: near enough, it goes where it can see
-            // it (no nearer), to know what holds it.
-            if !sight.sees(target) {
+            // it (no nearer), to know what holds it; one of nobody's it would
+            // likely take, it goes for (`likely_takes`).
+            if !sight.sees(target) && likely(target) {
+                if all_reach(target) {
+                    match wary(self, Order::Move { units: ids.clone(), to: target }) {
+                        Some(order) => return order,
+                        None => continue,
+                    }
+                }
+            } else if !sight.sees(target) {
                 let look = (0..map.rows())
                     .flat_map(|row| (0..map.cols()).map(move |col| Hex::new(row, col)))
                     .filter(|h| *h != target && h.distance(target) <= crate::game::UNIT_SIGHT)
