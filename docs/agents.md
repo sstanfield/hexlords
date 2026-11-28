@@ -233,7 +233,16 @@ Each turn, order by order, it:
      lake kept them in port for good) (soonest there, and nearest to the city): every ship, and the
      wing, go for one city across, until it is taken, and then for one on
      the land where it has a foothold, so that each wave lands where the
-     last did. The water it goes to is beside the city, or beside land of
+     last did. With three ferries or more, one ship in three (its style's
+     `fronts`: bold one in two, careful one in four, none at 0) goes to a
+     second front, a city 20 hexes or more from the first, chosen the same
+     way by how near anything of its is (its island too), twice that with
+     a foothold within ten hexes of it (the owner, 2026-11-27: "devote more
+     to one side and force the other to defend"; white went only for red,
+     and green had no other front); a ship changes fronts only empty and
+     not loading, and tops up only the cities it took on its own front
+     (the main front's waves turned back to the second front's first
+     city). The water it goes to is beside the city, or beside land of
      it where those aboard have room and nobody else stands (one where
      they could do neither is left be for a few rounds). From there those
      aboard attack the city from the ship if the odds are good enough (the

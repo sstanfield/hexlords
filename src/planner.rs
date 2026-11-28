@@ -89,6 +89,11 @@ pub struct Style {
     /// what it would as any city. (A weaker player might keep its starters
     /// home.)
     pub founding: usize,
+    /// Across the water, one ship in this many goes to a second front, a
+    /// city far from the first (the owner, 2026-11-27: "devote more to one
+    /// side and force the other to defend"), once it has three ferries;
+    /// 0: one front. (A weaker player might keep to one.)
+    pub fronts: usize,
 }
 
 /// Balanced: armies around a commander, cities defended as they are
@@ -107,6 +112,7 @@ pub const STEADY: Style = Style {
     opening: 10,
     border: 4,
     founding: 2,
+    fronts: 3,
 };
 /// Fast and many: grabs the empty and weak cities first, few defenders,
 /// attacks at lower odds.
@@ -124,6 +130,7 @@ pub const BOLD: Style = Style {
     opening: 12,
     border: 3,
     founding: 2,
+    fronts: 2,
 };
 /// Slow and sure: strong defenders, big armies, high odds.
 pub const CAREFUL: Style = Style {
@@ -140,6 +147,7 @@ pub const CAREFUL: Style = Style {
     opening: 6,
     border: 5,
     founding: 2,
+    fronts: 4,
 };
 
 pub const STYLES: [Style; 3] = [STEADY, BOLD, CAREFUL];
@@ -218,6 +226,10 @@ pub struct Planner {
     /// the units on their way to a ship that loads, each with its ship.
     beachhead: Option<CityId>,
     bound: Vec<(UnitId, UnitId)>,
+    /// The second front's city across, and the ships that go there
+    /// (`Style::fronts`).
+    second: Option<CityId>,
+    seconds: Vec<UnitId>,
     /// Its ships waiting at the water beside their target for the others,
     /// each since the turn it began.
     held: Vec<(UnitId, u32)>,
@@ -250,6 +262,8 @@ impl Planner {
             late: false,
             beachhead: None,
             bound: Vec::new(),
+            second: None,
+            seconds: Vec::new(),
             held: Vec::new(),
         }
     }

@@ -1032,3 +1032,45 @@ fn a_city_whose_water_is_under_its_bridge_is_a_port() {
     let builds = city.production().map(|p| p.basename.clone());
     assert_eq!(builds.as_deref(), Some("transport"), "Redhold builds a ship");
 }
+
+#[test]
+fn with_three_ships_one_goes_to_a_second_front() {
+    for mode in [Mode::Turns, Mode::Rounds] {
+        // Red's island in the west, Redhold on it with three transports and
+        // twelve soldiers; the mainland east across the sound, blue's
+        // Northgate and Southgate on its shore, 34 hexes apart. One ship in
+        // three goes for the far one (`Style::fronts`): all three went for
+        // the one, and the other front never had to be defended.
+        let mut rows = vec!["w".repeat(30); 40];
+        for row in rows.iter_mut().take(24).skip(16) {
+            row.replace_range(2..9, &"g".repeat(7));
+        }
+        for row in rows.iter_mut() {
+            row.replace_range(16..30, &"g".repeat(14));
+        }
+        rows[20].replace_range(8..9, "c");
+        rows[3].replace_range(16..17, "c");
+        rows[37].replace_range(16..17, "c");
+        let terrain = format!("40\n30\n{}\n", rows.join("\n"));
+        let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 6\nupkeep 1\nenter grass 2, city 1\n\
+                     unit transport\nname Transport\nstrength 1\nmoves 16\nprice 8\nupkeep 1\ntravels sea\ncarries 4\n\
+                     enter water 2, city 2\n";
+        let cities = "city 20 8\nname Redhold\nside red\nincome 30\ngarrison soldiers 5\ngarrison transport 3\n\
+                      city 3 16\nname Northgate\nside blue\nincome 10\ngarrison soldiers\n\
+                      city 37 16\nname Southgate\nside blue\nincome 10\ngarrison soldiers\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let mut setup = Setup::solo(&game.map, None, "passive");
+        setup.set_players("red=steady,blue=passive").unwrap();
+        (setup.mode, setup.gold) = (mode, 60);
+        let mut game = game.with_setup(setup);
+        place(&mut game, Side::Red, "soldiers", Hex::new(19, 6), 7);
+        headless::play(&mut game, 10, &mut |_, _| {}).unwrap();
+        let near = |at: Hex| {
+            game.map.units().of_side(Side::Red).any(|u| game.map.contains(u.pos()) && u.pos().distance(at) <= 6)
+                || game.map.city_at(at).is_some_and(|c| c.side == Side::Red)
+        };
+        let (north, south) = (Hex::new(3, 16), Hex::new(37, 16));
+        assert!(near(north) && near(south), "{mode:?}: both fronts (north {}, south {})", near(north), near(south));
+    }
+}

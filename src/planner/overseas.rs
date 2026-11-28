@@ -78,6 +78,13 @@ const MAX_FERRIES: usize = 6;
 /// What a crossing counts for, in hexes, against a city on its own land
 /// (`Planner::targets_across`).
 const CROSSING: u32 = 6;
+/// How far apart, in hexes, the second front's city is from the first's at
+/// the least; how near a foothold of its is to a city across for it to
+/// count (`Planner::second_beachhead`); from how many ferries it keeps a
+/// second front.
+const SECOND_APART: u32 = 20;
+const FOOTHOLD: u32 = 10;
+const SECOND_SHIPS: usize = 3;
 
 /// The pieces of the land a side's walkers go between: a number for each
 /// hex (0: none walks there).
@@ -391,29 +398,11 @@ impl Planner {
                     .map(|u| u.pos()),
             )
             .collect();
-        // (Only land its ships can sail to: one by straight line on a lake
-        // or the other ocean kept its ships in port for good.)
-        let ports: Vec<Hex> = map
-            .cities()
-            .iter()
-            .filter(|c| c.side == side && across.piece(c.pos) == across.main())
-            .filter(|c| map.by_the_sea(c.pos))
-            .map(|c| c.pos)
-            .collect();
-        let mut by_sea: Vec<(u32, bool)> = Vec::new();
-        let mut sails = |piece: u32| match by_sea.iter().find(|(p, _)| *p == piece) {
-            Some((_, joins)) => *joins,
-            None => {
-                let joins = ports.iter().any(|port| sea_joins(map, *port, &|h| across.piece(h) == piece));
-                by_sea.push((piece, joins));
-                joins
-            }
-        };
-        let flies = map.units().of_side(side).any(|u| map.contains(u.pos()) && map.travel(u.id()) == Travel::Air);
+        let mut goes = goes_to(game, side, &across);
         let chosen = targets
             .iter()
             .filter_map(|id| map.cities().get(*id))
-            .filter(|c| flies || ports.is_empty() || sails(across.piece(c.pos)))
+            .filter(|c| goes(across.piece(c.pos)))
             .map(|c| {
                 let piece = across.piece(c.pos);
                 let foothold = mine.iter().filter(|h| across.piece(**h) == piece).map(|h| h.distance(c.pos)).min();
@@ -426,6 +415,91 @@ impl Planner {
             .map(|(_, id)| id);
         self.beachhead = chosen;
         chosen
+    }
+
+    /// The second front's city across (`Style::fronts`): of the cities
+    /// across `SECOND_APART` hexes or more from the first front's, the one
+    /// most worth it, by how near anything of its is (its island too: the
+    /// first front's foothold, on the same land, counted for the far end of
+    /// it); twice that with a foothold of its own near it (`FOOTHOLD`). The
+    /// one it went for, while it is across, not its own, and far enough.
+    pub(super) fn second_beachhead(&mut self, game: &Game, side: Side, sight: &Sight) -> Option<CityId> {
+        let map = &game.map;
+        let first = self.beachhead(game, side, sight).and_then(|b| map.cities().get(b)).map(|c| c.pos)?;
+        let targets: Vec<CityId> = self.targets_across(game, side, sight).iter().map(|c| c.id).collect();
+        let apart = |id: CityId| map.cities().get(id).is_some_and(|c| c.pos.distance(first) >= SECOND_APART);
+        if let Some(kept) = self.second.filter(|b| targets.contains(b) && apart(*b)) {
+            return Some(kept);
+        }
+        let across = self.across(game, side, sight);
+        let mine: Vec<Hex> = map
+            .cities()
+            .iter()
+            .filter(|c| c.side == side)
+            .map(|c| c.pos)
+            .chain(
+                map.units()
+                    .of_side(side)
+                    .filter(|u| map.contains(u.pos()) && map.travel(u.id()) == Travel::Land)
+                    .map(|u| u.pos()),
+            )
+            .collect();
+        let mut goes = goes_to(game, side, &across);
+        let chosen = targets
+            .iter()
+            .copied()
+            .filter(|id| apart(*id))
+            .filter_map(|id| map.cities().get(id))
+            .filter(|c| goes(across.piece(c.pos)))
+            .map(|c| {
+                let from = mine.iter().map(|h| h.distance(c.pos)).min().unwrap_or(99);
+                let foothold = mine.iter().any(|h| {
+                    across.far(*h) && across.piece(*h) == across.piece(c.pos) && h.distance(c.pos) <= FOOTHOLD
+                });
+                let value = f64::from(20 + c.income * 3 + if c.side == Side::Grey { 0 } else { 10 });
+                let score = value / (1.0 + f64::from(from) / 8.0) * if foothold { 2.0 } else { 1.0 };
+                (score, c.id)
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.0.cmp(&a.1.0)))
+            .map(|(_, id)| id);
+        self.second = chosen;
+        chosen
+    }
+
+    /// Which of its ferries go to the second front, of `ferries` (in the
+    /// order of their ids): one in `Style::fronts`, once it has
+    /// `SECOND_SHIPS`; a ship keeps its front while it floats, and one is
+    /// given to it (or taken from it) when it is empty.
+    fn assign_fronts(&mut self, game: &Game, ferries: &[&Unit]) {
+        let map = &game.map;
+        let fronts = self.style.fronts;
+        let wanted = if fronts == 0 || ferries.len() < SECOND_SHIPS || self.second.is_none() {
+            0
+        } else {
+            ferries.len() / fronts
+        };
+        self.seconds.retain(|id| ferries.iter().any(|f| f.id() == *id));
+        // (Free to change fronts: not loading, and nobody aboard at sea.)
+        let free = |u: &Unit| {
+            !self.loading.iter().any(|(id, _)| *id == u.id())
+                && (map.city_at(u.pos()).is_some()
+                    || !map.units_at(u.pos()).iter().any(|id| id.side == u.side() && map.travel(*id) == Travel::Land))
+        };
+        // (Taken from the last first; given to the free ones nearest the
+        // second front.)
+        while self.seconds.len() > wanted {
+            let Some(i) = self.seconds.iter().rposition(|id| ferries.iter().any(|f| f.id() == *id && free(f))) else {
+                break;
+            };
+            self.seconds.remove(i);
+        }
+        let Some(goal) = self.second.and_then(|b| map.cities().get(b)).map(|c| c.pos) else { return };
+        let mut given: Vec<&Unit> =
+            ferries.iter().copied().filter(|f| !self.seconds.contains(&f.id()) && free(f)).collect();
+        given.sort_by_key(|f| (f.pos().distance(goal), f.id().index));
+        let more = wanted.saturating_sub(self.seconds.len());
+        let ids: Vec<UnitId> = given.into_iter().take(more).map(|f| f.id()).collect();
+        self.seconds.extend(ids);
     }
 
     /// How many ships that carry it wants: one, two from `TWO_FERRIES`
@@ -562,10 +636,26 @@ impl Planner {
         if let Some(beach) = self.beachhead(game, side, sight) {
             targets = vec![beach];
         }
+        // (And one ship in `Style::fronts` to a second, far from it: the
+        // other side has to defend there too.)
+        let second = if self.style.fronts > 0 { self.second_beachhead(game, side, sight) } else { None };
+        let ferries: Vec<&Unit> = map
+            .units()
+            .of_side(side)
+            .filter(|u| map.contains(u.pos()) && !super::navy::warship(game, u.id()) && map.carries(u.id()) > 1)
+            .collect();
+        self.assign_fronts(game, &ferries);
+        let main_targets = targets;
         let across = self.across(game, side, sight);
         for ship in ships {
             let here = ship.pos();
             self.done.push(ship.id());
+            let seconds = self.seconds.contains(&ship.id());
+            let targets: Vec<CityId> = match second.filter(|_| seconds) {
+                Some(second) if !main_targets.is_empty() => vec![second],
+                _ => main_targets.clone(),
+            };
+            let went_for = if seconds { second.or(went_for) } else { went_for };
             let at_sea = map.city_at(here).is_none();
             // (Not those another ship on its hex has taken: each its own,
             // as many as it carries, and a commander.)
@@ -608,7 +698,8 @@ impl Planner {
                 // own land, now taken or near by land again, any city across
                 // sent its army to the far end of the map while its own land
                 // fell. Without one, they land at home.)
-                let going: Vec<CityId> = self.beachhead.or(went_for).filter(|b| any.contains(b)).into_iter().collect();
+                let kept = if seconds { second } else { self.beachhead };
+                let going: Vec<CityId> = kept.or(went_for).filter(|b| any.contains(b)).into_iter().collect();
                 let riders: Vec<UnitId> = aboard.iter().copied().take(map.carries(ship.id()) as usize).collect();
                 if at_sea && !riders.is_empty() {
                     let order = if going.is_empty() {
@@ -667,7 +758,7 @@ impl Planner {
             };
             let loading = self.loading.iter().find(|(id, _)| *id == ship.id()).map(|(_, since)| *since);
             if loading.is_none() && !riders.is_empty() && at_sea {
-                if let Some(order) = self.reinforce(game, (side, sight), ship, &riders, &across) {
+                if let Some(order) = self.reinforce(game, (side, sight), (ship, &riders), (&targets, &across)) {
                     return Some(order);
                 }
                 if let Some(order) = self.sail_or_land(game, (side, sight), ship, &riders, &targets, &across) {
@@ -726,7 +817,7 @@ impl Planner {
             }
             if soldiers >= capacity || (waited && soldiers >= LEAST_ABOARD.min(capacity)) {
                 let order = self
-                    .reinforce(game, (side, sight), ship, &riders, &across)
+                    .reinforce(game, (side, sight), (ship, &riders), (&targets, &across))
                     .or_else(|| self.sail_or_land(game, (side, sight), ship, &riders, &targets, &across));
                 if let Some(order) = order {
                     self.done.extend(riders.iter().copied());
@@ -846,16 +937,19 @@ impl Planner {
     /// ship can sail into (a port of its, on the shore): the ship goes there
     /// with its riders, who are its garrison when it gets in. (Island cities
     /// fell, and were taken back at once: nothing came after the first
-    /// wave.) The nearest such city to the ship.
+    /// wave.) The nearest such city to the ship, on its front: within
+    /// `SECOND_APART` hexes of a city it goes for (the main front's waves
+    /// turned back to the second front's first city, and gave theirs up).
     fn reinforce(
         &self,
         game: &Game,
         (side, sight): (Side, &Sight),
-        ship: &Unit,
-        riders: &[UnitId],
-        across: &Across,
+        (ship, riders): (&Unit, &[UnitId]),
+        (targets, across): (&[CityId], &Across),
     ) -> Option<Order> {
         let map = &game.map;
+        let goals: Vec<Hex> = targets.iter().filter_map(|id| map.cities().get(*id)).map(|c| c.pos).collect();
+        let front = |h: Hex| goals.is_empty() || goals.iter().any(|g| g.distance(h) < SECOND_APART);
         let here = ship.pos();
         let soldiers = |h: Hex| map.units_at(h).iter().filter(|id| id.side == side && !map.is_commander(**id)).count();
         let aboard: Vec<UnitId> = riders.iter().copied().chain([ship.id()]).collect();
@@ -866,7 +960,7 @@ impl Planner {
             .filter(|c| c.side == side && across.far(c.pos))
             .filter(|c| map.by_the_sea(c.pos))
             .map(|c| c.pos)
-            .filter(|h| soldiers(*h) < HOLD && room(*h))
+            .filter(|h| soldiers(*h) < HOLD && room(*h) && front(*h))
             .collect();
         ports.sort_by_key(|h| (h.distance(here), h.row, h.col));
         ports.into_iter().find_map(|port| sail(game, (side, sight), ship, riders, port))
@@ -1279,6 +1373,37 @@ fn room_to_load(map: &Map, ship: &Unit, staying: &[UnitId]) -> usize {
 
 /// True if the open water beside `port` joins, by open water, the water
 /// beside a hex that `shore` takes.
+/// Which pieces of land `side` can go to across the water: any, if it has
+/// flyers or no port; else those the sea joins to one of the ports of its
+/// main piece. (Only land its ships can sail to: one by straight line on a
+/// lake or the other ocean kept its ships in port for good.) Each piece is
+/// searched once.
+fn goes_to<'a>(game: &'a Game, side: Side, across: &'a Across) -> impl FnMut(u32) -> bool + 'a {
+    let map = &game.map;
+    let ports: Vec<Hex> = map
+        .cities()
+        .iter()
+        .filter(|c| c.side == side && across.piece(c.pos) == across.main())
+        .filter(|c| map.by_the_sea(c.pos))
+        .map(|c| c.pos)
+        .collect();
+    let flies = map.units().of_side(side).any(|u| map.contains(u.pos()) && map.travel(u.id()) == Travel::Air);
+    let mut by_sea: Vec<(u32, bool)> = Vec::new();
+    move |piece: u32| {
+        if flies || ports.is_empty() {
+            return true;
+        }
+        match by_sea.iter().find(|(p, _)| *p == piece) {
+            Some((_, joins)) => *joins,
+            None => {
+                let joins = ports.iter().any(|port| sea_joins(map, *port, &|h| across.piece(h) == piece));
+                by_sea.push((piece, joins));
+                joins
+            }
+        }
+    }
+}
+
 fn sea_joins(map: &Map, port: Hex, shore: &dyn Fn(Hex) -> bool) -> bool {
     let cols = usize::from(map.cols());
     let at = |h: Hex| usize::from(h.row) * cols + usize::from(h.col);
