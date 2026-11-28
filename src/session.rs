@@ -3198,8 +3198,12 @@ impl Session {
     }
 
     /// V, or the View menu: in rounds the map outlines every stack's
-    /// orders, or the selected stack's only.
+    /// orders, or the selected stack's only. (In turns nothing is outlined
+    /// so, and the menu's item is greyed: the key does nothing either.)
     fn toggle_orders_shown(&mut self) {
+        if !self.people_in_play() || !self.screen.game.rounds() {
+            return;
+        }
         self.options.own_orders_only = !self.options.own_orders_only;
         self.notice = Some(
             if self.options.own_orders_only {
@@ -5045,7 +5049,7 @@ impl Session {
             let menu = Menu::new(MENU_VIEW_ID)
                 .item(TASKS_ID, "Next that needs orders", "T", people)
                 .item(LOG_ID, "Log", "L", true)
-                .item(ORDERS_SHOWN_ID, orders_shown, "V", people && self.screen.game.rounds())
+                .item(ORDERS_SHOWN_ID, orders_shown, "V", people && game.rounds())
                 .item(REPLAY_ID, "Replay what happened", "W", self.can_replay())
                 .item(TURN_BACK_ID, "Back a turn, as you saw it", "[", self.turn_at().is_some_and(|(at, _)| at > 0))
                 .item(TURN_ON_ID, "On a turn", "]", self.turn_at().is_some_and(|(at, n)| at < n))
