@@ -792,6 +792,50 @@ fn a_map_whose_cities_do_not_fit_is_restored_and_not_saved_over_a_good_one() {
     let _ = std::fs::remove_dir_all(&keep);
 }
 
+/// The review, 2026-11-29: an autosave said nothing of the files it was
+/// made to, and restoring it wrote over what was done to them by hand
+/// since. It is not restored over files that changed; it is set aside, and
+/// the person told where.
+#[test]
+fn changes_kept_are_not_restored_over_files_changed_since() {
+    let dir = copy("continent");
+    let keep = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("autosaves_based_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&keep);
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    let auto = e.autosave_dir().unwrap();
+    push(&mut e, "mode_cities");
+    put(&mut e, 'c', "walls", 0, "6");
+    leave(&mut e);
+    assert!(auto.join(mapeditor::editor::BASED_ON).is_file());
+    drop(e);
+    // The cities, changed by hand.
+    let file = dir.join(scenario::CITIES_FILE);
+    let by_hand = std::fs::read_to_string(&file).unwrap() + "# Changed by hand.\n";
+    std::fs::write(&file, &by_hand).unwrap();
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    assert!(e.message().starts_with("Not restored: "), "{}", e.message());
+    assert!(!e.modified());
+    assert_eq!(city_named(&e, "Brindlewick").walls, 2, "the files as they are");
+    assert!(e.cities().to_text().ends_with("# Changed by hand.\n"));
+    // The changes kept, where it says.
+    let aside = auto.with_file_name(format!("{}-not-restored-1", auto.file_name().unwrap().to_string_lossy()));
+    assert!(e.message().ends_with(&aside.display().to_string()), "{}", e.message());
+    assert!(std::fs::read_to_string(aside.join(scenario::CITIES_FILE)).unwrap().contains("  walls    6"));
+    assert!(!auto.exists());
+    // A change now is kept as before, and restored over the files it was
+    // made to.
+    hexlords::script::run(&mut e, "press:terrain_m,cursor:20:20,enter").unwrap();
+    drop(e);
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    assert!(e.message().starts_with("Restored"), "{}", e.message());
+    assert_eq!(e.map().tile(Hex::new(20, 20)).unwrap().kind, hexlords::state::TileType::Mountain);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&keep);
+}
+
 #[test]
 fn a_city_is_made_a_sides_capital_and_saved() {
     let dir = copy("continent");

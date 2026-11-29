@@ -43,6 +43,10 @@ use crate::records::{Line, Record, Records};
 /// The layout, relative to the asset directory.
 pub const LAYOUT: &str = "layouts/editor.tb.txt";
 
+/// In an autosave directory: what the map's files were when the changes
+/// kept there were begun (`base_of`).
+pub const BASED_ON: &str = "based-on.txt";
+
 /// The sidebar's width, the status line's height and the space between the
 /// widgets (`spacing: 5` in the layout), in dp.
 const SIDEBAR_DP: i32 = 270;
@@ -128,6 +132,10 @@ fn help_section() -> HelpSection {
             ("Enter  or  Esc, in a field", "Give the keys back to the map"),
             ("Open, New, quitting", "Ask a second time when the map has changes not saved"),
             ("Changes not saved", "Kept as you go; the map opened again has them back (Open again: the file)"),
+            (
+                "Its files changed since",
+                "The changes kept are not put back over them: the status line says where they are",
+            ),
             ("Terrain, Cities, Units", "The modes: paint the map, or edit its cities or its kinds of unit"),
             (
                 "A city or a unit in a list",
@@ -201,6 +209,10 @@ pub struct Editor {
     restored: Option<PathBuf>,
     /// A change not kept in the autosave directory yet.
     unkept: bool,
+    /// What the map's files were when it was read or last saved
+    /// (`base_of`): the autosave says so, and is not restored over files
+    /// changed since.
+    base: String,
     /// The edits of the forms the game could not read, oldest first.
     drafts: Vec<Draft>,
     /// The widget that had the keyboard at the end of the last pump.
@@ -277,6 +289,7 @@ impl Editor {
             autosaves: None,
             restored: None,
             unkept: false,
+            base: String::new(),
             drafts: Vec::new(),
             focus_seen: None,
         };
@@ -286,6 +299,7 @@ impl Editor {
         if let Some(path) = editor.path.clone().filter(|p| p.is_dir()) {
             editor.load_records(&path);
         }
+        editor.base = editor.path.as_deref().map(base_of).unwrap_or_default();
         editor.find_pictures();
         editor.show_map_in_fields();
         editor.apply_layout_sizes();
@@ -496,7 +510,7 @@ impl Editor {
             let _ = std::fs::remove_dir_all(&dir);
             return;
         }
-        let mut files = vec![(scenario::TERRAIN_FILE, self.map().to_text())];
+        let mut files = vec![(BASED_ON, self.base.clone()), (scenario::TERRAIN_FILE, self.map().to_text())];
         if self.has_records {
             files.push((scenario::UNITS_FILE, self.units.to_text()));
             files.push((scenario::CITIES_FILE, self.cities.to_text()));
@@ -533,6 +547,31 @@ impl Editor {
             && cities.as_deref().is_none_or(|c| c == self.cities.to_text());
         if same {
             let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        // Made to the files as they were: changed since (by hand, by
+        // another editor), they are not written over. The changes are set
+        // aside where the person can get them.
+        if read(BASED_ON).is_none_or(|based| based != self.base) {
+            let name = dir.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+            let aside = (1..)
+                .map(|n| dir.with_file_name(format!("{name}-not-restored-{n}")))
+                .find(|d| !d.exists())
+                .unwrap_or_default();
+            let path = self.path.as_ref().map_or(String::new(), |p| p.display().to_string());
+            self.message = match std::fs::rename(&dir, &aside) {
+                Ok(()) => format!(
+                    "Not restored: the changes not saved last time were made to {path} as it was before it \
+                     changed on the disk. They are kept in {}",
+                    aside.display()
+                ),
+                Err(e) => format!(
+                    "Not restored: the changes not saved last time were made to {path} as it was before it \
+                     changed on the disk. They are in {} (not moved aside: {e}), and the next change is kept \
+                     there instead",
+                    dir.display()
+                ),
+            };
             return;
         }
         let map = match Map::parse(&terrain) {
@@ -889,6 +928,7 @@ impl Editor {
         self.armed = None;
         self.unkept = false;
         self.restored = None;
+        self.base = self.path.as_deref().map(base_of).unwrap_or_default();
         for dir in kept.into_iter().chain(self.autosave_dir()) {
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -1001,6 +1041,7 @@ impl Editor {
         self.history.clear();
         self.stroke = None;
         self.path = path;
+        self.base = self.path.as_deref().map(base_of).unwrap_or_default();
         self.modified = false;
         self.armed = None;
         self.show_map_in_fields();
@@ -1130,6 +1171,30 @@ fn pictures(assets: &Path, map: Option<&Path>, set: Option<&PictureSet>) -> Vec<
     }
     out.sort();
     out.dedup();
+    out
+}
+
+/// What the files of the map at `path` are now: a line for each, its name
+/// and a fingerprint of what is in it (`none`, if it is not there or cannot
+/// be read). Two maps' files that say the same are the same files.
+fn base_of(path: &Path) -> String {
+    let files = match path.is_dir() {
+        true => {
+            [scenario::TERRAIN_FILE, scenario::UNITS_FILE, scenario::CITIES_FILE].map(|f| (f, path.join(f))).to_vec()
+        }
+        false => vec![(scenario::TERRAIN_FILE, path.to_path_buf())],
+    };
+    let mut out = String::new();
+    for (name, file) in files {
+        // FNV-1a, 64 bits: the same from one build to the next.
+        let print = hexlords::files::read(&file).ok().map(|bytes| {
+            bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3))
+        });
+        match print {
+            Some(print) => out.push_str(&format!("{name} {print:016x}\n")),
+            None => out.push_str(&format!("{name} none\n")),
+        }
+    }
     out
 }
 
