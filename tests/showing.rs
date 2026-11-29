@@ -341,3 +341,16 @@ fn an_order_of_the_persons_leaves_the_battles_still_to_be_played_out() {
     }
     assert!(again, "the second battle is played out");
 }
+
+/// The view goes to the middle of what is seen of a stack's way, and
+/// nowhere when none of it is (it went to the middle of the way in the fog,
+/// and showed where the stack went).
+#[test]
+fn the_view_goes_to_what_is_seen_of_a_way_and_not_into_the_fog() {
+    let (game, _) = Game::load(&assets().join("maps").join("continent")).unwrap();
+    let way: Vec<Hex> = (10..20).map(|col| Hex::new(30, col)).collect();
+    let half = hexlords::game::Sight::by_hand(&game.map, &|h: Hex| h.col < 14, None, Vec::new());
+    assert_eq!(hexlords::showing::view_on(&way, &half), Some(Hex::new(30, 12)));
+    let none = hexlords::game::Sight::by_hand(&game.map, &|_| false, None, Vec::new());
+    assert_eq!(hexlords::showing::view_on(&way, &none), None);
+}

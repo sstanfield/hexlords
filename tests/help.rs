@@ -160,3 +160,23 @@ fn the_help_fits_under_the_menu_bar_on_a_hidpi_screen() {
     let bar = s.screen.area(widget(&s, "menu_bar")).bottom();
     assert!(r.y >= bar && r.bottom() <= 1536, "{r:?} under {bar}");
 }
+
+/// In a browser Ctrl+T and Ctrl+N are the browser's, and nothing is kept:
+/// the game's help and the watched game's do not send the player to them
+/// (the review, 2026-11-29); elsewhere they say the keys.
+#[test]
+fn in_a_browser_the_help_leaves_out_the_browsers_keys() {
+    let text = |sections: Vec<hexlords::help::HelpSection>| -> String {
+        sections.iter().flat_map(|s| s.rows.iter().map(|(k, w)| format!("{k} {w}\n"))).collect()
+    };
+    for sections in [hexlords::session::help_section_for(true), hexlords::simulation::help_section_for(true)] {
+        let text = text(sections);
+        for key in ['T', 'N', 'S'] {
+            assert!(!text.contains(&format!("{}+{key}", command_key())), "{key}: {text}");
+        }
+    }
+    let desktop = text(hexlords::session::help_section_for(false));
+    assert!(desktop.contains(&format!("{}+T", command_key())) && desktop.contains(&format!("{}+N", command_key())));
+    let watched = text(hexlords::simulation::help_section_for(false));
+    assert!(watched.contains(&format!("{}+S", command_key())));
+}

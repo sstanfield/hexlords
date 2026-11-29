@@ -345,6 +345,15 @@ impl Showing {
     }
 }
 
+/// Where the view goes to show a stack going along `way`, as `sight` sees
+/// it: the middle of the hexes of it that are seen; nowhere if none is (a
+/// view that went to the middle of a way in the fog showed where the stack
+/// went, the review, 2026-11-29).
+pub fn view_on(way: &[Hex], sight: &Sight) -> Option<Hex> {
+    let seen: Vec<Hex> = way.iter().copied().filter(|h| sight.sees(*h)).collect();
+    seen.get(seen.len() / 2).copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

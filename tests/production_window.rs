@@ -263,6 +263,28 @@ fn out_of_its_turn_it_shows_and_changes_nothing() {
     push_widget(&mut s, BUILD_NOTHING_ID);
     assert_eq!(s.screen.game.map.city_at(ALDER).unwrap(), &before);
 }
+
+/// Open in one's turn, the city in it is one's own still once another side
+/// plays (it said "Only red sets what it builds", the review, 2026-11-29).
+#[test]
+fn out_of_its_turn_ones_city_is_ones_own_still() {
+    let mut s = session();
+    open(&mut s);
+    push_row(&mut s, ALDER);
+    s.end_turn();
+    s.pump();
+    assert_eq!(s.screen.game.player(), Side::Blue);
+    let ui = &s.screen.ui;
+    let (mut texts, mut stack) = (Vec::new(), vec![ui.root()]);
+    while let Some(w) = stack.pop() {
+        texts.extend(ui.text(w).map(str::to_string));
+        stack.extend(ui.children(w).iter().copied());
+    }
+    let notes: Vec<&String> = texts.iter().filter(|t| t.contains("sets what it builds")).collect();
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(texts.iter().any(|t| t == "Yours: what it builds is set in your turn."), "{texts:?}");
+}
+
 #[test]
 fn the_stacks_dearest_first_defenders_apart_to_select_or_disband() {
     let mut s = session();

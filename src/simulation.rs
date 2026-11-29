@@ -148,8 +148,19 @@ fn set_visibility(screen: &mut MapScreen, widget: WidgetId, visibility: Visibili
 
 /// The scene's keys and clicks, for the help window (F1).
 fn help_section() -> Vec<HelpSection> {
-    let keep = format!("{}+S,  or  Keep", command_key());
-    let new_game = format!("{}+N", command_key());
+    help_section_for(WEB)
+}
+
+/// The scene's keys and clicks for the help, in a browser (`web`) or not: there Ctrl+N is the
+/// browser's, and nothing is kept.
+pub fn help_section_for(web: bool) -> Vec<HelpSection> {
+    let keep = if web { "Keep".to_string() } else { format!("{}+S,  or  Keep", command_key()) };
+    let keep_what = if web {
+        "Not in a browser: there is nowhere to keep it"
+    } else {
+        "Keep the game in a file: the new game screen opens it here again (Watch)"
+    };
+    let new_game = if web { "The Game menu's New game".to_string() } else { format!("{}+N", command_key()) };
     vec![HelpSection::new(
         "Watching the computer play",
         &[
@@ -176,7 +187,7 @@ fn help_section() -> Vec<HelpSection> {
                 "\"20: Eskerfall, green to red\": red took it from green in round 20; a click goes to it, and shows it",
             ),
             ("Pointer on the map", "The lines under the map: the hex, who stands there, its city"),
-            (&keep, "Keep the game in a file: the new game screen opens it here again (Watch)"),
+            (&keep, keep_what),
             (&new_game, "The new game screen"),
         ],
     )]

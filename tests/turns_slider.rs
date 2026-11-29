@@ -110,6 +110,15 @@ fn the_person_goes_back_to_their_turns_as_they_saw_them() {
         assert_eq!(text(&s, GOLD_ID), "50");
         assert_eq!(text(&s, HISTORY_LABEL_ID), "Turn 1");
         assert_eq!(text(&s, END_TURN_ID), "Back to now");
+        // The Game menu's item says what its key does there, and can be
+        // chosen (it was greyed while Ctrl+T went back to now).
+        push_widget(&mut s, hexlords::session::MENU_GAME_ID);
+        let (_, items) = s.open_menu_items().unwrap();
+        assert!(items.iter().any(|(id, label, _)| *id == END_TURN_ID && *label == "Back to now"), "{items:?}");
+        let drop = widget(&s, "menu_drop");
+        let item = s.screen.ui.find(drop, turbo_ferret::TbId::new(END_TURN_ID)).unwrap();
+        assert!(!s.screen.ui.node(item).unwrap().is_disabled());
+        common::press(&mut s, SpecialKey::Esc);
         assert!(s.unit_line().starts_with("Your turn of round 1 as it began"), "{}", s.unit_line());
         // The past takes no orders.
         click_hex(&mut s, Hex::new(6, 5));

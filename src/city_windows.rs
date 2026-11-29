@@ -259,6 +259,9 @@ pub struct CityView {
     point_buttons: Vec<WidgetId>,
     points_row: WidgetId,
     points: [bool; RALLY_POINTS],
+    /// The side of the person at the screen (`set_viewer`): their own city,
+    /// out of their turn, is theirs still.
+    viewer: Side,
     bless: WidgetId,
     bless_row: WidgetId,
     /// The queue (the window's alone): its heading and what it says when
@@ -532,6 +535,7 @@ impl CityView {
             point_buttons,
             points_row,
             points: [false; RALLY_POINTS],
+            viewer: Side::Grey,
             bless,
             bless_row,
             queue_hint,
@@ -568,6 +572,9 @@ impl CityView {
             (info::Known::Outside, _, side) => format!("Only {} knows what it builds.", side_name(side)),
             (_, true, _) => String::new(),
             (_, false, Side::Grey) => "Nobody's: nobody sets what it builds.".to_string(),
+            // (Its own, while it is not its turn: the review, 2026-11-29, it
+            // said that only red set what red's city built.)
+            (_, false, side) if side == self.viewer => "Yours: what it builds is set in your turn.".to_string(),
             (_, false, side) => format!("Only {} sets what it builds.", side_name(side)),
         };
         let all = known == info::Known::All;
@@ -1029,6 +1036,12 @@ impl CityWindow {
     /// the city's new units there); the next `refresh` shows them.
     pub fn set_points(&mut self, points: [bool; RALLY_POINTS]) {
         self.view.points = points;
+    }
+
+    /// The side of the person at the screen (whose own city it may be,
+    /// in another's turn); the next `refresh` says so.
+    pub fn set_viewer(&mut self, viewer: Side) {
+        self.view.viewer = viewer;
     }
 
     /// Bring it up to date with the city. False if the city is gone.

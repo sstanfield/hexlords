@@ -294,9 +294,15 @@ struct Carried {
 
 /// The game's keys and clicks, for the help window (F1).
 fn help_section() -> Vec<HelpSection> {
-    let end_turn = format!("{}+T,  or  End turn", command_key());
+    help_section_for(WEB)
+}
+
+/// The game's keys and clicks for the help, in a browser (`web`) or not: there Ctrl+T and Ctrl+N
+/// are the browser's (the review, 2026-11-29: the help said to use them).
+pub fn help_section_for(web: bool) -> Vec<HelpSection> {
+    let end_turn = if web { "End turn".to_string() } else { format!("{}+T,  or  End turn", command_key()) };
     let undo = format!("{}+Z,  or  Undo", command_key());
-    let new_game = format!("{}+N", command_key());
+    let new_game = if web { "The Game menu's New game".to_string() } else { format!("{}+N", command_key()) };
     let options = format!("{}+,", command_key());
     vec![
         HelpSection::new(
@@ -331,6 +337,7 @@ fn help_section() -> Vec<HelpSection> {
                     "Take it into the selection, or leave it out (the leader's box is the left one)",
                 ),
                 ("Esc", "Close the menu or the window on top; with none open, drop the selection"),
+                ("Enter, in a window that asks", "Its highlighted answer (New game's: Keep playing)"),
                 (
                     &undo,
                     "Take back the last move, a city's work or its walls (not a battle); in rounds: the last plan or leg",
@@ -1615,6 +1622,45 @@ impl Session {
         self.ask_new = Some(parts);
     }
 
+    /// True while a window asks a question Enter answers (`answer_with_enter`).
+    fn asks_question(&self) -> bool {
+        let ui = &self.screen.ui;
+        self.asks_new_game()
+            || self.asks_end_turn()
+            || self.disband.as_ref().is_some_and(|w| w.is_open(ui))
+            || self.temple.as_ref().is_some_and(|w| w.is_open(ui))
+    }
+
+    /// Enter while a window asks a question: its highlighted button (End
+    /// turn's, the turn ends; Disband's, they go; the temple's, they seek
+    /// its blessing, or Close); the new game's, Keep playing (a game is not
+    /// left by Enter). False if none asks.
+    fn answer_with_enter(&mut self) -> bool {
+        if let Some(ask) = self.ask_new.take().filter(|ask| build::is_open(&self.screen.ui, ask.window)) {
+            build::close(&mut self.screen.ui, ask.window);
+            return true;
+        }
+        if self.asks_end_turn() {
+            self.close_end_ask();
+            self.end_turn();
+            return true;
+        }
+        if self.disband.as_ref().is_some_and(|w| w.is_open(&self.screen.ui)) {
+            self.disband_units();
+            return true;
+        }
+        match self.temple.as_ref().filter(|w| w.is_open(&self.screen.ui)).map(|w| w.asks()) {
+            Some(true) => self.bless_stack(),
+            Some(false) => {
+                if let Some(temple) = self.temple.take() {
+                    temple.close(&mut self.screen.ui);
+                }
+            }
+            None => return false,
+        }
+        true
+    }
+
     /// True while the window that asks about a new game is open.
     pub fn asks_new_game(&self) -> bool {
         self.ask_new.as_ref().is_some_and(|ask| build::is_open(&self.screen.ui, ask.window))
@@ -2220,11 +2266,11 @@ impl Session {
     fn bring_into_view(&mut self, way: &[Hex]) {
         let sight = self.shown_sight.as_ref().map_or(&self.sight, |(s, _)| s);
         let seen: Vec<Hex> = way.iter().copied().filter(|h| sight.sees(*h)).collect();
-        let hexes = if seen.is_empty() { way.to_vec() } else { seen };
-        if hexes.is_empty() || hexes.iter().all(|h| self.screen.view.shows(*h)) {
+        let Some(middle) = crate::showing::view_on(way, sight) else { return };
+        if seen.iter().all(|h| self.screen.view.shows(*h)) {
             return;
         }
-        self.screen.view.center_on(hexes[hexes.len() / 2]);
+        self.screen.view.center_on(middle);
     }
 
     /// The numbers under the icons of the selected hex's units, the first unit
@@ -2625,6 +2671,7 @@ impl Session {
         let (ui, game) = (&mut self.screen.ui, &self.screen.game);
         if let Some(window) = &mut self.city_window {
             window.set_points(points);
+            window.set_viewer(seer);
             let known = game
                 .map
                 .cities()
@@ -5093,17 +5140,21 @@ impl Session {
         let orders_shown =
             if self.options.own_orders_only { "Outline all orders" } else { "Outline this stack's orders only" };
         // (In rounds a side says its orders are done.)
-        let turn_word = match (self.between, game.rounds()) {
-            (true, _) => "Start turn",
-            (false, true) => "Orders done",
-            (false, false) => "End turn",
+        // (Looking back at a past turn the button and the key go back to
+        // now: the item says so, and can be chosen, the review, 2026-11-29.)
+        let past = self.past.is_some();
+        let turn_word = match (past, self.between, game.rounds()) {
+            (true, ..) => "Back to now",
+            (false, true, _) => "Start turn",
+            (false, false, true) => "Orders done",
+            (false, false, false) => "End turn",
         };
         let menu = if id == TbId::new(MENU_GAME_ID) {
             // (In a browser Ctrl+T and Ctrl+N are its own, and a page does
             // not quit: its tab is closed.)
             let keys = |key: char| if WEB { String::new() } else { command(key) };
             let menu = Menu::new(MENU_GAME_ID)
-                .item(END_TURN_ID, turn_word, &keys('T'), turn)
+                .item(END_TURN_ID, turn_word, &keys('T'), turn || past)
                 .item(UNDO_ID, "Undo", &command('Z'), turn && game.can_undo())
                 .separator()
                 .item(OPTIONS_ID, "Options...", &command(','), true)
@@ -5240,7 +5291,8 @@ impl Session {
             let held = self.refusal.as_ref().is_some_and(|p| build::is_open(&self.screen.ui, p.window))
                 || self.battle_holds()
                 || self.asks_mission()
-                || self.patrol_window().is_some();
+                || self.patrol_window().is_some()
+                || self.asks_question();
             if producing && !held && !self.screen.help_open() {
                 if let MapCommand::Key(key) = command {
                     if key != MapKey::Esc {
@@ -5260,6 +5312,12 @@ impl Session {
             }
             if refusing && matches!(command, MapCommand::Click(..)) {
                 self.close_refusal();
+            }
+            // A window that asks a question: Enter is its answer (it went to
+            // the map behind it, and sent the selected stack to the cursor,
+            // the review, 2026-11-29).
+            if command == MapCommand::Key(MapKey::Enter) && self.answer_with_enter() {
+                continue;
             }
             if command == MapCommand::Key(MapKey::Esc) && !self.screen.help_open() {
                 let picked = self.picking.take().is_some();

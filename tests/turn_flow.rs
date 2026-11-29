@@ -278,3 +278,34 @@ fn a_temple_can_bless_without_asking() {
     click_hex(&mut s, TEMPLE);
     assert!(s.temple().is_some());
 }
+
+/// Enter, while a window asks a question, is its answer, not a choice of
+/// the hex at the cursor behind it (the review, 2026-11-29: Enter on End
+/// turn's question sent the selected stack to the cursor, and on Disband's
+/// moved the stack and left the question open).
+#[test]
+fn enter_answers_the_window_that_asks() {
+    let red_at = |s: &Session| -> Vec<Hex> { s.screen.game.map.units().of_side(Side::Red).map(|u| u.pos()).collect() };
+    // End turn's question: the turn ends, and nobody moved.
+    let mut s = session(Options { next_after_move: false, ..Options::default() });
+    click_hex(&mut s, SOUTH);
+    assert!(s.screen.game.selected().is_some());
+    s.screen.game.set_cursor(Hex::new(SOUTH.row + 2, SOUTH.col));
+    let before = red_at(&s);
+    push_widget(&mut s, END_TURN_ID);
+    assert!(s.asks_end_turn());
+    common::press(&mut s, SpecialKey::Enter);
+    assert!(!s.asks_end_turn());
+    assert_eq!(red_at(&s), before, "nobody went to the cursor");
+    s.wait_for_turn();
+    assert_eq!(s.screen.game.turn(), 2, "the turn ended");
+    // Disband's: they go, and the question with them.
+    let mut s = session(Options { next_after_move: false, ..Options::default() });
+    click_hex(&mut s, SOUTH);
+    s.screen.game.set_cursor(Hex::new(SOUTH.row + 2, SOUTH.col));
+    type_char(&mut s, 'x');
+    assert!(s.disband().is_some());
+    common::press(&mut s, SpecialKey::Enter);
+    assert!(s.disband().is_none());
+    assert!(at(&s, SOUTH).is_empty() && at(&s, Hex::new(SOUTH.row + 2, SOUTH.col)).is_empty());
+}
