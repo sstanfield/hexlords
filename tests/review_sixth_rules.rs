@@ -72,13 +72,6 @@ fn only_those_whose_way_meets_a_foe_in_the_fog_go_to_it() {
 /// ships sinks: its riders stayed on the water with no room aboard.
 #[test]
 fn defenders_who_lose_a_ship_at_sea_lose_who_it_carried() {
-    // (Under the rules of edition 1, a game saved by 0.7.0, they rode on.)
-    for (rules, left) in [(hexlords::setup::RULES, 2), (1, 4)] {
-        defenders_at_sea(rules, left);
-    }
-}
-
-fn defenders_at_sea(rules: u32, left: usize) {
     let mut rows = vec!["g".repeat(30); 30];
     rows[1] = format!("gc{}cg", "g".repeat(26));
     for row in rows.iter_mut().take(19).skip(16) {
@@ -101,7 +94,6 @@ fn defenders_at_sea(rules: u32, left: usize) {
         blows_back: false,
         cap: None,
     };
-    setup.rules = rules;
     let mut game = game.with_setup(setup);
     let sea = Hex::new(17, 10);
     let raft = put(&mut game, Side::Blue, "raft", sea);
@@ -112,9 +104,8 @@ fn defenders_at_sea(rules: u32, left: usize) {
     // The raft sank and the attack failed: the galley carries two of the
     // four, and the others go down with the raft.
     assert!(pos(&game, raft).is_none() && pos(&game, galley).is_some(), "{events:?}");
-    assert_eq!(riders.iter().filter(|id| pos(&game, **id).is_some()).count(), left, "edition {rules}");
-    let drowned = events.iter().any(|e| matches!(e, Event::Drowned { side: Side::Blue, .. }));
-    assert_eq!(drowned, left < 4, "edition {rules}: {events:?}");
+    assert_eq!(riders.iter().filter(|id| pos(&game, **id).is_some()).count(), 2);
+    assert!(events.iter().any(|e| matches!(e, Event::Drowned { side: Side::Blue, .. })), "{events:?}");
 }
 
 /// Under fog, units sent from several hexes in one order that a watcher
@@ -123,28 +114,21 @@ fn defenders_at_sea(rules: u32, left: usize) {
 /// all of them).
 #[test]
 fn stacks_sent_from_several_hexes_are_remembered_each_where_it_went() {
-    let ghosts = |rules: u32| {
-        let mut game = strait(Fog::On);
-        let mut setup = game.setup().clone();
-        setup.rules = rules;
-        game = game.with_setup(setup);
-        let one = put(&mut game, Side::Red, "soldiers", Hex::new(13, 6));
-        let two = [
-            put(&mut game, Side::Red, "soldiers", Hex::new(13, 12)),
-            put(&mut game, Side::Red, "soldiers", Hex::new(13, 12)),
-        ];
-        put(&mut game, Side::Blue, "soldiers", Hex::new(13, 8));
-        game.apply(Order::Move { units: vec![one, two[0], two[1]], to: Hex::new(4, 8) }).unwrap();
-        let mut counts: Vec<usize> =
-            game.ghosts(Side::Blue).iter().filter(|g| g.side == Side::Red).map(|g| g.count).collect();
-        counts.sort();
-        counts
-    };
-    assert_eq!(ghosts(hexlords::setup::RULES), [1, 2]);
-    assert_eq!(ghosts(1), [3], "edition 1: the first hex's way, with all of them");
+    let mut game = strait(Fog::On);
+    let one = put(&mut game, Side::Red, "soldiers", Hex::new(13, 6));
+    let two = [
+        put(&mut game, Side::Red, "soldiers", Hex::new(13, 12)),
+        put(&mut game, Side::Red, "soldiers", Hex::new(13, 12)),
+    ];
+    put(&mut game, Side::Blue, "soldiers", Hex::new(13, 8));
+    game.apply(Order::Move { units: vec![one, two[0], two[1]], to: Hex::new(4, 8) }).unwrap();
+    let mut counts: Vec<usize> =
+        game.ghosts(Side::Blue).iter().filter(|g| g.side == Side::Red).map(|g| g.count).collect();
+    counts.sort();
+    assert_eq!(counts, [1, 2], "not the first hex's way, with all of them");
 }
 
-fn islands(rules: u32) -> Game {
+fn islands() -> Game {
     let mut rows: Vec<Vec<char>> = vec!["w".repeat(30).chars().collect(); 30];
     rows[1] = format!("gc{}cg", "g".repeat(26)).chars().collect();
     // (An island ringed by land, rows 13 to 15, columns 4 to 8.)
@@ -165,7 +149,6 @@ fn islands(rules: u32) -> Game {
     let mut setup = Setup::solo(&game.map, None, "passive");
     setup.set_players("red=passive,blue=passive").unwrap();
     (setup.mode, setup.fog, setup.combat.chance) = (Mode::Turns, Fog::On, 0);
-    setup.rules = rules;
     game.with_setup(setup)
 }
 
@@ -175,7 +158,7 @@ fn islands(rules: u32) -> Game {
 /// final review, 2026-11-29).
 #[test]
 fn a_rider_goes_with_its_ship_not_with_a_flyer_that_meets_a_foe() {
-    let mut game = islands(hexlords::setup::RULES);
+    let mut game = islands();
     let (a, b, to) = (Hex::new(10, 6), Hex::new(10, 12), Hex::new(18, 6));
     let ship = put(&mut game, Side::Red, "ship", a);
     let rider = put(&mut game, Side::Red, "soldiers", a);

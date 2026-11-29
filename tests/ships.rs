@@ -351,23 +351,6 @@ fn a_ship_that_deserts_at_sea_takes_those_aboard_with_it() {
 }
 
 #[test]
-fn a_game_begun_under_the_old_rules_deserts_as_it_did() {
-    // A saved game from before 0.7.0 (rules of edition 0) plays on as it
-    // was played: the transport goes first, and the militia stay.
-    let game = self::game();
-    let mut setup = game.setup().clone();
-    setup.rules = 0;
-    let mut game = game.with_setup(setup);
-    let at = Hex::new(10, 12);
-    let ship = put(&mut game, Side::Red, "transport", at);
-    let rider = put(&mut game, Side::Red, "militia", at);
-    let ashore = put(&mut game, Side::Red, "militia", REDHOLD);
-    let gone = pay_day_short(&mut game, 4, &[(ship, 3), (rider, 1), (ashore, 3)]);
-    assert_eq!(gone, ["transport"]);
-    assert!(alive(&game, rider) && alive(&game, ashore));
-}
-
-#[test]
 fn a_ship_at_sea_is_selected_with_those_it_carries() {
     let mut game = game();
     let at = Hex::new(10, 9);

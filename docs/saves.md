@@ -8,10 +8,7 @@ the same game because the rules are deterministic.
 
 The format is the game's own, and may change with it: a file is for the
 version of the rules that wrote it. One that no longer comes out as it was
-saved is refused, not guessed at. Since 0.7.0 a file says the edition of
-the rules its game began under (`rules`), and a rule changed in a way that
-would make a game in progress another keeps its old way for the editions
-before it (`Setup::rules`, `setup::RULES`), so that such a game plays on.
+saved is refused, not guessed at.
 
 ## The lines
 
@@ -29,7 +26,6 @@ order fixed
 seed 1795379000123456789
 gold 50
 fog on
-rules 2
 battles strength chance 3 wounds 1 back 1 cap none
 seat red person
 seat green steady
@@ -56,7 +52,6 @@ check 9f3c2a17d05be481
 | `saved` | When it was written, in seconds since 1970: the list shows the last first |
 | `assets` | The map's own pictures, if it had a directory of them, by its whole path (used if it is still there) |
 | `mode`, `order`, `seed`, `gold`, `fog`, `battles` | The setup (`src/setup.rs`): `turns` or `rounds`; `fixed` or `drawn`; the seed of the game's chance; each side's gold at the start; `off`, `on` or `total`; the battles' system, chance, whether wounds last, whether losers hit back, the cap or `none`. A word it does not know is refused |
-| `rules` | The edition of the rules the game began under (`setup::RULES`); without it, 0 (a file from before 0.7.0). One later than this version's is refused |
 | `seat <side> <who>` | A side in the game, in the order of the turns: `person`, or an agent's name (a side seated twice has its first seat) |
 | `seen <side> <n>` | How much of the game's history that person had seen (the log marks the rest as new) |
 | `terrain <n>`, `units <n>`, `cities <n>` | The `n` lines that follow are the map's files as they were read (`docs/map-format.md`); `units` and `cities` only if the map has them |

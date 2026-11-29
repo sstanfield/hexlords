@@ -1938,22 +1938,16 @@ impl Game {
                 // stay where they are, as if they had not been sent. (Each
                 // its own way: a walker beside a flyer whose way crossed
                 // the water there was taken onto it with the flyer, and
-                // drowned, the review, 2026-11-29. Under the rules of
-                // editions before 2, by the hexes they set off from.)
+                // drowned, the review, 2026-11-29.)
                 let movers = group.movers.len();
-                let keep: Vec<bool> = if self.setup.rules >= 2 {
-                    let met = |i: usize| ways.get(i).is_some_and(|w| w.last() == Some(&at));
-                    // (Who rides goes with its hex's ships, if they met them:
-                    // not with a flyer of its hex, without them, the final
-                    // review, 2026-11-29.)
-                    let ship = |i: usize| self.map.travel(going[i].0) == Travel::Sea;
-                    let from: Vec<Hex> = (0..movers).filter(|i| met(*i) && ship(*i)).map(|i| before[i].1).collect();
-                    (0..going.len()).map(|i| if i < movers { met(i) } else { from.contains(&before[i].1) }).collect()
-                } else {
-                    let origins: Vec<Hex> =
-                        ways.iter().filter(|w| w.contains(&at)).filter_map(|w| w.first()).copied().collect();
-                    before.iter().map(|(_, from, _)| origins.contains(from)).collect()
-                };
+                let met = |i: usize| ways.get(i).is_some_and(|w| w.last() == Some(&at));
+                // (Who rides goes with its hex's ships, if they met them:
+                // not with a flyer of its hex, without them, the final
+                // review, 2026-11-29.)
+                let ship = |i: usize| self.map.travel(going[i].0) == Travel::Sea;
+                let from: Vec<Hex> = (0..movers).filter(|i| met(*i) && ship(*i)).map(|i| before[i].1).collect();
+                let keep: Vec<bool> =
+                    (0..going.len()).map(|i| if i < movers { met(i) } else { from.contains(&before[i].1) }).collect();
                 if keep.iter().any(|k| !k) {
                     let kept = |i: &usize| keep.get(*i).copied().unwrap_or(false);
                     let pick = |n: usize| (0..n).filter(kept).collect::<Vec<usize>>();
@@ -2016,10 +2010,10 @@ impl Game {
                 }
                 // Who rode the ships that sank goes down with them; the
                 // defenders' too (four rode on in room for two, the review,
-                // 2026-11-29; not under the rules of editions before 2).
+                // 2026-11-29).
                 let origins: Vec<Hex> = before.iter().map(|(_, from, _)| *from).collect();
                 events.extend(self.drown(side, &origins));
-                let holder = self.map.units_at(to).first().map(|id| id.side).filter(|_| self.setup.rules >= 2);
+                let holder = self.map.units_at(to).first().map(|id| id.side);
                 if let Some(holder) = holder {
                     events.extend(self.drown(holder, &[to]));
                 }
@@ -2053,31 +2047,25 @@ impl Game {
         }
         // Those that watched them go out of their sight remember where: a
         // stack for each hex they set off from, as many as went from it.
-        // (Under the rules of editions before 2, the first hex's way only,
-        // with all of them, the review, 2026-11-29.)
-        if self.setup.rules >= 2 {
-            let mut origins: Vec<&Vec<Hex>> = Vec::new();
-            for way in &ways {
-                if !origins.iter().any(|w| w.first() == way.first()) {
-                    origins.push(way);
-                }
+        // (Not the first hex's way only, with all of them, the review,
+        // 2026-11-29.)
+        let mut origins: Vec<&Vec<Hex>> = Vec::new();
+        for way in &ways {
+            if !origins.iter().any(|w| w.first() == way.first()) {
+                origins.push(way);
             }
-            let each: Vec<(&[Hex], usize)> = origins
-                .into_iter()
-                .map(|way| {
-                    let from = way.first().copied();
-                    let went = arrived
-                        .iter()
-                        .filter(|id| before.iter().any(|(b, at, _)| b == *id && Some(*at) == from))
-                        .count();
-                    (way.as_slice(), went)
-                })
-                .filter(|(_, went)| *went > 0)
-                .collect();
-            self.seen_leaving_all(side, &each);
-        } else if let Some(way) = ways.first() {
-            self.seen_leaving(side, way, arrived.len());
         }
+        let each: Vec<(&[Hex], usize)> = origins
+            .into_iter()
+            .map(|way| {
+                let from = way.first().copied();
+                let went =
+                    arrived.iter().filter(|id| before.iter().any(|(b, at, _)| b == *id && Some(*at) == from)).count();
+                (way.as_slice(), went)
+            })
+            .filter(|(_, went)| *went > 0)
+            .collect();
+        self.seen_leaving_all(side, &each);
         for id in &ids {
             if let Some(unit) = self.map.unit_mut(*id) {
                 (unit.moved, unit.stalled, unit.defending) = (true, false, false);
@@ -3075,8 +3063,7 @@ impl Game {
             }
             // A ship that leaves at sea takes with it those aboard it was
             // the room for: nobody is left on the water without a ship.
-            // (Not in a game begun under rules of edition 0.)
-            let aboard = at.filter(|_| self.setup.rules >= 1).map(|at| self.sinking(side, at));
+            let aboard = at.map(|at| self.sinking(side, at));
             for rider in aboard.unwrap_or_default() {
                 if let Some(unit) = self.map.kill_unit(rider) {
                     events.push(Event::Deserted { side, name: unit.name });
@@ -3125,10 +3112,7 @@ impl Game {
     fn deserter(&self, side: Side, short: u32) -> Option<UnitId> {
         let map = &self.map;
         let paid: Vec<&Unit> = map.units().of_side(side).filter(|u| u.upkeep > 0 && map.contains(u.pos())).collect();
-        // (Rules of edition 0: a ship at sea as anyone else.)
-        let strands = |u: &&Unit| {
-            self.setup.rules >= 1 && !self.afloat(u.pos(), &self.there_after(side, u.pos(), &[u.id()], &[]))
-        };
+        let strands = |u: &&Unit| !self.afloat(u.pos(), &self.there_after(side, u.pos(), &[u.id()], &[]));
         let (carrying, free): (Vec<&Unit>, Vec<&Unit>) = paid.into_iter().partition(strands);
         let pick = |units: Vec<&Unit>| {
             let (leaders, soldiers): (Vec<&Unit>, Vec<&Unit>) =

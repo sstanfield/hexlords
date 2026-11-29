@@ -130,10 +130,6 @@ pub fn text(game: &Game, steps: &[Step], seen: &[(Side, usize)], stamp: u64) -> 
     line(format!("seed {}", setup.seed));
     line(format!("gold {}", setup.gold));
     line(format!("fog {}", setup.fog.word()));
-    // (A game of edition 0 is saved as it was, without one.)
-    if setup.rules > 0 {
-        line(format!("rules {}", setup.rules));
-    }
     let combat = &setup.combat;
     line(format!(
         "battles {} chance {} wounds {} back {} cap {}",
@@ -188,7 +184,6 @@ fn read(text: &str) -> Result<Read<'_>, String> {
         |n: usize, word: &str| word.parse::<u64>().map_err(|_| format!("line {n}: \"{word}\" is not a number"));
     let (mut map, mut round, mut stamp, mut assets) = (None, 1, 0, None);
     let (mut mode, mut order, mut seed, mut gold, mut fog) = (Mode::Turns, TurnOrder::Fixed, None, None, Fog::Off);
-    let mut rules = 0;
     let mut combat = crate::state::combat::Rules::default();
     let (mut seats, mut seen, mut steps, mut check) = (Vec::new(), Vec::new(), None, None);
     let (mut terrain, mut units, mut cities) = (None, None, None);
@@ -225,13 +220,6 @@ fn read(text: &str) -> Result<Read<'_>, String> {
             }
             "seed" => seed = Some(number(n, rest)?),
             "gold" => gold = Some(number(n, rest)? as u32),
-            // (Of an edition after this version's, it would be another game.)
-            "rules" => {
-                rules = number(n, rest)? as u32;
-                if rules > crate::setup::RULES {
-                    return Err(format!("line {n}: rules of edition {rules}, from a later version of the game"));
-                }
-            }
             "fog" => {
                 fog = [Fog::Off, Fog::On, Fog::Total]
                     .into_iter()
@@ -294,7 +282,6 @@ fn read(text: &str) -> Result<Read<'_>, String> {
         combat,
         gold: gold.ok_or_else(|| missing("gold"))?,
         fog,
-        rules,
     };
     if setup.seats.is_empty() {
         return Err(missing("seats"));

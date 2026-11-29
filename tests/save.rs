@@ -498,25 +498,3 @@ fn with_nowhere_to_keep_them_no_game_is_kept() {
     assert!(shell.confirm_quit());
     let _ = widget;
 }
-
-/// A saved game says the edition of the rules it began under, and plays on
-/// under them (`Setup::rules`): one from before editions (no such line) is
-/// of edition 0, and one of an edition later than this version's is
-/// refused.
-#[test]
-fn a_saved_game_plays_on_under_the_rules_it_began_under() {
-    let mut game = computers(Mode::Turns);
-    let mut agents = Agents::for_game(&game).unwrap();
-    play(&mut game, &mut agents, 2);
-    let steps = game.take_steps();
-    let text = save::text(&game, &steps, &[], 0).unwrap();
-    assert!(text.lines().any(|l| l == format!("rules {}", hexlords::setup::RULES)), "a new game's edition");
-    assert_eq!(save::load(&text).unwrap().game.setup().rules, hexlords::setup::RULES);
-    // Without the line: edition 0 (a game the desertion at sea makes no
-    // other: loaded the same).
-    let old: String = text.lines().filter(|l| !l.starts_with("rules ")).map(|l| format!("{l}\n")).collect();
-    assert_eq!(save::load(&old).unwrap().game.setup().rules, 0);
-    let later = text.replace(&format!("rules {}", hexlords::setup::RULES), "rules 999");
-    let why = save::load(&later).err().unwrap();
-    assert!(why.contains("later version"), "{why}");
-}
