@@ -758,7 +758,8 @@ impl Editor {
             }
             Undone::Records((units, cities)) => {
                 self.units = Records::parse("unit", &units);
-                self.cities = Records::parse("city", &cities);
+                let old = std::mem::replace(&mut self.cities, Records::parse("city", &cities));
+                self.drafts_follow(&old);
                 // (The city being moved may be another record now, or none.)
                 self.moving = None;
                 let _ = self.rebuild();
@@ -1192,6 +1193,22 @@ impl Editor {
         self.armed = None;
         self.message = "Changed".to_string();
         Ok(true)
+    }
+
+    /// A city moved (from `old`, the cities as they were, to the cities as
+    /// they are: one record's head gone and one new, all else the same):
+    /// its drafts go with it. (A draft is its record's by the head, and was
+    /// left on the old hex, shown for the next city put there.)
+    fn drafts_follow(&mut self, old: &Records) {
+        let heads = |r: &Records| r.records.iter().map(|r| r.head.clone()).collect::<Vec<_>>();
+        let (was, now) = (heads(old), heads(&self.cities));
+        let gone: Vec<&String> = was.iter().filter(|h| !now.contains(h)).collect();
+        let new: Vec<&String> = now.iter().filter(|h| !was.contains(h)).collect();
+        if let ([from], [to]) = (&gone[..], &new[..]) {
+            for draft in self.drafts.iter_mut().filter(|d| d.form == 'c' && d.head == **from) {
+                draft.head = to.to_string();
+            }
+        }
     }
 
     /// The choices stay on what there is, and the drafts too.
@@ -1696,7 +1713,8 @@ impl Editor {
             self.history.discard(&mut self.screen.game.map);
             return refuse(self, &e.to_string());
         }
-        self.cities = cities;
+        let old = std::mem::replace(&mut self.cities, cities);
+        self.drafts_follow(&old);
         self.history.records_with_tiles(before, after);
         let _ = self.rebuild();
         self.modified = true;

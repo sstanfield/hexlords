@@ -550,6 +550,41 @@ fn a_city_is_moved_with_all_it_has_and_the_move_undone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The review, 2026-11-29: a city's draft (an edit the game could not
+/// read) stayed on the hex the city was moved from, and was shown for the
+/// next city put there. It goes with the city, there and back.
+#[test]
+fn a_moved_citys_draft_goes_with_it() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    push(&mut e, "mode_cities");
+    let i = e.cities().records.iter().position(|r| r.get("name") == Some("Brindlewick")).unwrap();
+    push(&mut e, &forms::city_row_id(i));
+    put(&mut e, 'c', "side", 0, "mauve");
+    leave(&mut e);
+    assert_eq!(e.drafts().len(), 1);
+    push(&mut e, forms::MOVE_CITY_ID);
+    hexlords::script::run(&mut e, "cursor:14:9,enter").unwrap();
+    assert_eq!(e.cities().records[i].head, "14 9");
+    assert_eq!(e.drafts().iter().map(|(head, _)| head.as_str()).collect::<Vec<_>>(), ["14 9"]);
+    assert_eq!(field(&e, 'c', "side", 0), "mauve", "shown for the city it is of");
+    // A city put on the old hex has none of it.
+    push(&mut e, "mode_terrain");
+    hexlords::script::run(&mut e, "press:terrain_c,cursor:13:7,enter").unwrap();
+    push(&mut e, "mode_cities");
+    push(&mut e, forms::ADD_CITY_ID);
+    assert_eq!(e.cities().records[e.chosen().0.unwrap()].head, "13 7");
+    assert_ne!(field(&e, 'c', "side", 0), "mauve");
+    // The new city, its tile and the move undone: the draft is back where
+    // the city is.
+    e.undo();
+    e.undo();
+    e.undo();
+    assert_eq!(e.cities().records[i].head, "13 7", "{}", e.message());
+    assert_eq!(e.drafts().iter().map(|(head, _)| head.as_str()).collect::<Vec<_>>(), ["13 7"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The owner's word, 2026-11-26: "When adding a new unit need to be able to
 /// set the id name." A kind's id is a field of its own: changed, the kind
 /// is renamed, and so is it in every city that builds or keeps it.
