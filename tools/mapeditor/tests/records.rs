@@ -675,6 +675,34 @@ fn the_changes_not_saved_are_kept_as_they_are_made() {
     let _ = std::fs::remove_dir_all(&keep);
 }
 
+/// The review, 2026-11-29: Save As named the map anew before its autosave
+/// was let go, so the new name's went and the old one's stayed; the old map
+/// opened again had the changes that were saved elsewhere.
+#[test]
+fn saved_under_another_name_the_old_names_autosave_goes() {
+    let (dir, elsewhere) = (copy("continent"), copy("continent"));
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    let keep = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("autosaves_as_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&keep);
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    let auto = e.autosave_dir().unwrap();
+    hexlords::script::run(&mut e, "press:terrain_m,cursor:20:20,enter").unwrap();
+    assert!(auto.is_dir(), "the change is kept");
+    let field = find(&e, "file_name").unwrap();
+    e.screen.ui.set_text(field, &elsewhere.display().to_string());
+    e.save();
+    assert!(e.message().starts_with("Saved "), "{}", e.message());
+    assert!(!auto.exists(), "the old name's autosave is gone");
+    // The old map, opened again: as it is on the disk.
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    assert!(!e.modified() && !e.message().starts_with("Restored"), "{}", e.message());
+    for d in [&dir, &elsewhere, &keep] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
 #[test]
 fn a_city_is_made_a_sides_capital_and_saved() {
     let dir = copy("continent");

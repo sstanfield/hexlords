@@ -812,6 +812,9 @@ impl Editor {
             return;
         }
         let file = scenario::terrain_path(&path);
+        // (The autosave of the map as it was called: saved under another
+        // name, it is that one's changes that are saved.)
+        let kept = self.autosave_dir();
         match self.map().save(&file) {
             Ok(()) => {
                 self.message = format!("Saved {}", file.display());
@@ -826,17 +829,19 @@ impl Editor {
                     }
                 }
                 self.path = Some(path);
-                self.saved();
+                self.saved(kept);
             }
             Err(e) => self.message = format!("Not saved: {e}"),
         }
     }
 
-    /// The map is saved: nothing is changed, and its autosave directory goes.
+    /// The map is saved: nothing is changed, and its autosave directory goes
+    /// (`kept`, the one of the map as it was called before the saving, and
+    /// the one of where it is now, whose files it has replaced).
     /// (Not the drafts: the game cannot read them, and they stay to be
     /// mended. The status line says so.) Saved somewhere else, it is drawn
     /// with the pictures there (its assets do not go with it).
-    fn saved(&mut self) {
+    fn saved(&mut self, kept: Option<PathBuf>) {
         self.find_pictures();
         if let Some(draft) = self.drafts.last() {
             let what = match draft.form {
@@ -853,7 +858,7 @@ impl Editor {
         self.armed = None;
         self.unkept = false;
         self.restored = None;
-        if let Some(dir) = self.autosave_dir() {
+        for dir in kept.into_iter().chain(self.autosave_dir()) {
             let _ = std::fs::remove_dir_all(dir);
         }
     }
@@ -866,6 +871,7 @@ impl Editor {
             (scenario::UNITS_FILE, self.units.to_text()),
             (scenario::CITIES_FILE, self.cities.to_text()),
         ];
+        let kept = self.autosave_dir();
         let written = std::fs::create_dir_all(&path).map_err(|e| e.to_string()).and_then(|_| {
             files.iter().try_for_each(|(name, text)| {
                 hexlords::files::write_whole(&path.join(name), text.as_bytes())
@@ -885,7 +891,7 @@ impl Editor {
                 }
                 self.has_records = true;
                 self.path = Some(path);
-                self.saved();
+                self.saved(kept);
             }
             Err(e) => self.message = format!("Not saved: {e}"),
         }
