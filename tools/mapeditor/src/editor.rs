@@ -513,7 +513,10 @@ impl Editor {
 
     /// The changes not saved that the map's autosave directory has, if it
     /// has some that differ from its files: in place of what was read, as
-    /// changes not saved (Save keeps them; Open, the file as it was).
+    /// changes not saved (Save keeps them; Open, the file as it was). Kept
+    /// as they were even if the cities do not fit the terrain (painted
+    /// over, as the editor lets them be between steps): the status line
+    /// says why, and the work is not lost to it.
     fn restore_autosave(&mut self) {
         let Some(dir) = self.autosave_dir().filter(|d| d.join(scenario::TERRAIN_FILE).is_file()) else { return };
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
@@ -532,10 +535,10 @@ impl Editor {
             let _ = std::fs::remove_dir_all(&dir);
             return;
         }
-        let map = match scenario::parse(&terrain, units.as_deref(), cities.as_deref()) {
-            Ok((map, _)) => map,
+        let map = match Map::parse(&terrain) {
+            Ok(map) => map,
             Err(e) => {
-                self.message = format!("The changes kept were not restored: {e}");
+                self.message = format!("The changes kept were not restored ({}): {e}", dir.display());
                 return;
             }
         };
@@ -553,6 +556,9 @@ impl Editor {
         self.restored = path;
         self.message =
             "Restored the changes not saved last time: Save keeps them; Open reads the file as it was".into();
+        if let Err(e) = self.rebuild() {
+            self.message.push_str(&format!(". The cities do not fit the terrain: {e}"));
+        }
         self.show_panel();
     }
 
@@ -823,6 +829,9 @@ impl Editor {
             );
             return;
         }
+        if let Some(why) = would_break(&path, &self.map().to_text(), None) {
+            return self.not_saved(&path, &why);
+        }
         let file = scenario::terrain_path(&path);
         // (The autosave of the map as it was called: saved under another
         // name, it is that one's changes that are saved.)
@@ -845,6 +854,16 @@ impl Editor {
             }
             Err(e) => self.message = format!("Not saved: {e}"),
         }
+    }
+
+    /// Save refused to put a map the game cannot read (`why`) in place of
+    /// the one at `path`, which it reads.
+    fn not_saved(&mut self, path: &Path, why: &str) {
+        self.message = format!(
+            "Not saved: the game could not read the map as it is ({why}), and {} is a map it reads. Undo, or \
+             mend the cities, or save it under another name",
+            path.display()
+        );
     }
 
     /// The map is saved: nothing is changed, and its autosave directory goes
@@ -883,6 +902,9 @@ impl Editor {
             (scenario::UNITS_FILE, self.units.to_text()),
             (scenario::CITIES_FILE, self.cities.to_text()),
         ];
+        if let Some(why) = would_break(&path, &files[0].1, Some((&files[1].1, &files[2].1))) {
+            return self.not_saved(&path, &why);
+        }
         let kept = self.autosave_dir();
         let written = std::fs::create_dir_all(&path).map_err(|e| e.to_string()).and_then(|_| {
             files.iter().try_for_each(|(name, text)| {
@@ -1109,6 +1131,24 @@ fn pictures(assets: &Path, map: Option<&Path>, set: Option<&PictureSet>) -> Vec<
     out.sort();
     out.dedup();
     out
+}
+
+/// Why the game could not read the map directory `path` if it were saved
+/// there with the terrain `terrain` and the records `records` (the texts
+/// of `units.txt` and `cities.txt`; none, the directory's own), when it
+/// reads the map there now: Save is not to put a map it cannot read in
+/// place of one it can. (Of a new place, or one it cannot read already,
+/// nothing: what is saved is no worse, and the status line says why after.)
+fn would_break(path: &Path, terrain: &str, records: Option<(&str, &str)>) -> Option<String> {
+    if !path.is_dir() || scenario::load(path).is_err() {
+        return None;
+    }
+    let read = |name: &str| hexlords::files::read_to_string(&path.join(name)).ok();
+    let (units, cities) = match records {
+        Some((units, cities)) => (Some(units.to_string()), Some(cities.to_string())),
+        None => (read(scenario::UNITS_FILE), read(scenario::CITIES_FILE)),
+    };
+    scenario::parse(terrain, units.as_deref(), cities.as_deref()).err().map(|e| e.to_string())
 }
 
 /// `path` from the root, as the system knows it: what of it is there

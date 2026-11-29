@@ -730,16 +730,26 @@ fn a_map_directory_is_opened_and_saved_whole() {
     );
     assert!(!dir.join("terrain.map").is_dir());
 
-    // Painting the city away leaves its entry without a city: the saving says so.
+    // Painting the city away leaves its entry without a city: the saving
+    // says so, and does not put that map, which the game cannot read, in
+    // place of the one there, which it can (the review, 2026-11-29).
     push(&mut e, "terrain_g");
     script::run(&mut e, "cursor:4:4,click:4:4").unwrap();
     push(&mut e, "save");
+    assert!(e.message().starts_with("Not saved: "), "{}", e.message());
+    assert!(e.message().contains("Wrenfold is at (4, 4), which is grass"), "{}", e.message());
+    assert_eq!(text, std::fs::read_to_string(dir.join("terrain.map")).unwrap());
+    assert!(e.modified());
+    // Under another name it is saved, and the saving says what is wrong.
+    let elsewhere = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor_mapdir_elsewhere");
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    set_file(&mut e, &elsewhere);
+    push(&mut e, "save");
     assert!(e.message().starts_with("Saved "), "{}", e.message());
-    assert!(
-        e.message().contains("but: ") && e.message().contains("Wrenfold is at (4, 4), which is grass"),
-        "{}",
-        e.message()
-    );
+    assert!(e.message().contains("but: ") && e.message().contains("Wrenfold is at (4, 4)"), "{}", e.message());
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    set_file(&mut e, &dir);
+    push(&mut e, "open");
     // So does painting it away with its letter, or with Enter, at once, as
     // a click does.
     for paint in ["key:g", "press:terrain_g,enter"] {

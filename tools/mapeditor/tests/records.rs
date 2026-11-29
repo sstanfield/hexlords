@@ -750,6 +750,48 @@ fn saved_under_another_name_the_old_names_autosave_goes() {
     }
 }
 
+/// The review, 2026-11-29: a city's hex painted over (which the editor lets
+/// be between steps) was kept so in the autosave, and the restore, which
+/// asked the game to read it, refused it every time: the work was lost.
+/// And Save wrote a map the game could not read over a good one.
+#[test]
+fn a_map_whose_cities_do_not_fit_is_restored_and_not_saved_over_a_good_one() {
+    let dir = copy("continent");
+    let keep = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("autosaves_unfit_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&keep);
+    let terrain = std::fs::read_to_string(dir.join(scenario::TERRAIN_FILE)).unwrap();
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    let brindlewick = Hex::new(13, 7);
+    hexlords::script::run(&mut e, "press:terrain_m,cursor:20:20,enter,press:terrain_g,cursor:13:7,enter").unwrap();
+    assert!(e.message().starts_with("The cities do not fit the terrain now"), "{}", e.message());
+    // Save: refused, the files as they were.
+    e.save();
+    assert!(e.message().starts_with("Not saved: the game could not read the map as it is"), "{}", e.message());
+    assert_eq!(std::fs::read_to_string(dir.join(scenario::TERRAIN_FILE)).unwrap(), terrain);
+    scenario::load(&dir).expect("the map on the disk is still one the game reads");
+    assert!(e.modified());
+    // Closed, and opened again: the work is back, and why it does not fit.
+    drop(e);
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    assert!(e.message().starts_with("Restored the changes not saved"), "{}", e.message());
+    assert!(e.message().contains("The cities do not fit the terrain"), "{}", e.message());
+    assert!(e.modified());
+    let kind = |e: &Editor, h: Hex| e.map().tile(h).unwrap().kind;
+    assert_eq!(kind(&e, brindlewick), hexlords::state::TileType::Grass);
+    assert_eq!(kind(&e, Hex::new(20, 20)), hexlords::state::TileType::Mountain);
+    assert!(e.cities().find("13 7").is_some(), "the records as they were");
+    // Mended: saved.
+    hexlords::script::run(&mut e, "press:terrain_c,cursor:13:7,enter").unwrap();
+    e.save();
+    assert!(e.message().starts_with("Saved "), "{}", e.message());
+    let whole = scenario::load(&dir).unwrap();
+    assert_eq!(whole.map.tile(Hex::new(20, 20)).unwrap().kind, hexlords::state::TileType::Mountain);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&keep);
+}
+
 #[test]
 fn a_city_is_made_a_sides_capital_and_saved() {
     let dir = copy("continent");
