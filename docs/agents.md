@@ -244,7 +244,10 @@ Each turn, order by order, it:
    too weak to attack it or kept from it by what it fears on the way,
    leaves that city be for eight rounds and goes for another: purple's
    army stood by orange's ironguard for forty rounds while black took its
-   cities. And it **masses** (the owner, 2026-11-27:
+   cities. Meanwhile the city it stands by **draws a second stack**: one
+   of its other stacks within two marches goes there rather than for its
+   own choice, to follow the first in (ondaril, 64 games a mode: sides out
+   by round 100, 59 to 44 in rounds and 67 to 56 in turns). And it **masses** (the owner, 2026-11-27:
    "powerful stacks is a key part of the game"): a stack that is not full
    joins a bigger one of its side it can get to this turn, all of it or
    its strongest that fit, where it could stand, and the one joined waits

@@ -524,6 +524,12 @@ const WALLS_GOAL: u32 = 3;
 /// How much further (in hexes) a city another of its stacks goes for may
 /// be than its own choice, for a stack to go there instead.
 const SHARED_GOAL: u32 = 6;
+/// How many marches further a city one of its stacks stands by may be, for
+/// another stack to go there instead of its own choice (`shared_target`): a
+/// second stack to follow the first in. (Ondaril, 64 games a mode: sides
+/// out by round 100, 59 to 44 in rounds and 67 to 56 in turns; yellow out
+/// in 8 games of 64 in both, was 18 and 19.)
+const SECOND_MARCHES: u32 = 2;
 /// How much better (in 100) the odds must be for a commander to go into an
 /// attack its stack could not make without it (`spare_leader`).
 const LEADER_RISK: u32 = 15;
@@ -1273,7 +1279,8 @@ impl Planner {
             }
         }
         for city in map.cities().iter().filter(|c| c.side != side && sight.knows(c.pos)) {
-            targets.push((city.pos, 100 + city.income * 4));
+            let value = (100 + i64::from(city.income) * 4) * self.spite(city) / 100;
+            targets.push((city.pos, u32::try_from(value).unwrap_or(u32::MAX)));
         }
         targets.sort_by_key(|(h, value)| (std::cmp::Reverse(*value), h.row, h.col));
         targets.dedup_by_key(|(h, _)| *h);
@@ -1678,7 +1685,8 @@ impl Planner {
     /// those its other stacks went for this turn: one of theirs, if it is
     /// no more than `SHARED_GOAL` hexes further and it has a way there, so
     /// that they come to it together (each went for its own, and was beaten
-    /// alone). Noted for those after it.
+    /// alone); or one a stack of its stands by, too weak to attack it, no
+    /// more than `SECOND_MARCHES` marches further. Noted for those after it.
     fn shared_target(
         &mut self,
         game: &Game,
@@ -1692,11 +1700,19 @@ impl Planner {
         }
         let map = &game.map;
         let room = |hex: Hex| map.has_room(hex, lead.id());
+        // (And a city one of its stacks stands by, too weak to attack it, if
+        // it is no more than `SECOND_MARCHES` marches further: a second stack
+        // to follow the first in, the owner's "waiting for a second stack".
+        // Not one it cannot see: under total fog, stacks drawn to cities
+        // they could not weigh took an eighth fewer.)
+        let (_, march) = soldiering(game);
         let shared = self
             .goals
             .iter()
-            .copied()
-            .filter(|g| *g != own && g.distance(here) <= own.distance(here) + SHARED_GOAL)
+            .map(|g| (*g, SHARED_GOAL))
+            .chain(self.stalls.iter().filter(|(h, ..)| sight.sees(*h)).map(|(h, ..)| (*h, SECOND_MARCHES * march)))
+            .filter(|(g, further)| *g != own && g.distance(here) <= own.distance(here) + further)
+            .map(|(g, _)| g)
             .filter(|g| map.city_at(*g).is_some_and(|c| c.side != lead.side()) && !self.is_blocked(*g, game))
             .min_by_key(|g| (g.distance(here), g.row, g.col))
             .filter(|g| game.known_step_toward(lead, *g, &room, sight).is_some());

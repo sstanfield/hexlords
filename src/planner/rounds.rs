@@ -454,7 +454,7 @@ impl Planner {
 #[cfg(test)]
 mod tests {
     use super::super::wary::{foes, menace};
-    use super::super::{GRUDGE_ROUNDS, STALL_ROUNDS, STEADY, STYLES};
+    use super::super::{GRUDGE_ROUNDS, STALL_BLOCK, STALL_ROUNDS, STEADY, STYLES};
     use super::*;
     use crate::agents::Agent;
     use crate::setup::{Mode, Setup};
@@ -745,6 +745,37 @@ mod tests {
         assert_eq!(target(&novice, &game), Some(MIDWAY));
     }
 
+    /// Of two cities it can strike this turn (or round), the one it lost
+    /// lately first, though the other is richer: in turns the grudge was
+    /// left out of the strikes.
+    #[test]
+    fn of_two_cities_in_reach_it_strikes_the_one_it_lost_first() {
+        for mode in [Mode::Rounds, Mode::Turns] {
+            let mut game = world(mode);
+            let midway = game.map.city_at(MIDWAY).unwrap().id;
+            let bluemoor = game.map.city_at(BLUEMOOR).unwrap().id;
+            // (Midway is blue's too: the taker's city, worth twice; Bluemoor,
+            // lost, three times.)
+            game.map.city_mut(midway).unwrap().income = 25;
+            game.map.city_mut(midway).unwrap().side = Side::Blue;
+            put(&mut game, Side::Blue, "levy", MIDWAY, 1);
+            put(&mut game, Side::Blue, "levy", BLUEMOOR, 1);
+            put(&mut game, Side::Red, "soldiers", Hex::new(15, 21), 3);
+            let first = |game: &mut Game, planner: &mut Planner| {
+                orders(game, planner).into_iter().find_map(|o| match o {
+                    Order::Move { to, .. } if to == MIDWAY || to == BLUEMOOR => Some(to),
+                    _ => None,
+                })
+            };
+            assert_eq!(first(&mut game.clone(), &mut Planner::new(LATER)), Some(MIDWAY), "{mode:?}: the richer");
+            let mut planner = Planner::new(LATER);
+            game.map.city_mut(bluemoor).unwrap().side = Side::Red;
+            planner.note_losses(&game, Side::Red);
+            game.map.city_mut(bluemoor).unwrap().side = Side::Blue;
+            assert_eq!(first(&mut game, &mut planner), Some(BLUEMOOR), "{mode:?}: the one it lost");
+        }
+    }
+
     /// Purple's army stood by orange's ironguard, too weak to attack and
     /// with nowhere it would rather go, for forty rounds while black took
     /// its cities. A stack that stands by its target `STALL_ROUNDS` rounds
@@ -782,6 +813,26 @@ mod tests {
             assert!(gone >= STALL_ROUNDS, "{mode:?}: it waited a while first ({gone})");
             assert!(planner.is_blocked(MIDWAY, &game), "{mode:?}");
         }
+    }
+
+    /// Waiting for a second stack: a city one of its stacks stands by, too
+    /// weak to attack it, draws its other stacks within `SECOND_MARCHES`
+    /// marches from their own choice (each went for its own); not one it
+    /// has left be.
+    #[test]
+    fn a_city_a_stack_stands_by_draws_a_second_stack() {
+        let mut game = world(Mode::Rounds);
+        let army = put(&mut game, Side::Red, "soldiers", Hex::new(15, 22), 3);
+        let lead = game.map.units().get(army[0]).unwrap().clone();
+        let sight = game.sight(Side::Red);
+        let goes = |planner: &mut Planner| planner.shared_target(&game, &sight, (lead.pos(), &lead), Some(BLUEMOOR));
+        assert_eq!(goes(&mut Planner::new(LATER)), Some(BLUEMOOR), "its own choice");
+        let mut planner = Planner::new(LATER);
+        planner.stalls.push((MIDWAY, 1, 1));
+        assert_eq!(goes(&mut planner), Some(MIDWAY), "where its other stack stands");
+        planner.goals.clear();
+        planner.blocked.push((MIDWAY, game.turn() + STALL_BLOCK));
+        assert_eq!(goes(&mut planner), Some(BLUEMOOR), "not a city it leaves be");
     }
 
     /// In rounds a stack beside another side's city came in while the
