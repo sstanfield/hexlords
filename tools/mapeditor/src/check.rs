@@ -77,10 +77,11 @@ pub fn check(text: &str) -> Result<Report, MapError> {
 /// all of it. For a directory that is also its kinds of unit and its cities,
 /// and whether every unit's picture is there: in the map's own assets or in
 /// the game's (`assets`, if it is known). And its sets of pictures, if its
-/// `assets/units` is a file of them: the file must be read, and each set's
-/// directories be there; a set that lacks a unit's picture (one in `units/`,
-/// which the set stands for) is a warning, since the game draws that unit
-/// as if there were no set.
+/// `assets/units` is a file of them. The game forgives all that is wrong
+/// with them (a file it cannot read: the units drawn as if there were no
+/// sets; a set's directory that is not there, or a unit's picture a set
+/// lacks: drawn as without the set), so each is a warning, and the rest of
+/// the report is given.
 pub fn check_path(path: &Path, assets: Option<&Path>) -> Result<Report, String> {
     let terrain = scenario::terrain_path(path);
     let text = std::fs::read_to_string(&terrain).map_err(|e| format!("{}: {e}", terrain.display()))?;
@@ -123,12 +124,14 @@ pub fn check_path(path: &Path, assets: Option<&Path>) -> Result<Report, String> 
     }
     report.warnings.extend(whole.warnings.iter().cloned());
     if let Some(dir) = &whole.assets {
-        check_sets(dir, map, &mut report)?;
+        check_sets(dir, map, &mut report);
     }
     if let Some(assets) = assets {
         let dirs = AssetDirs::new(assets, whole.assets.as_deref());
         // (With sets, as each of them draws it: the set's, else as without.)
-        let sets = PictureSet::all_of(whole.assets.as_deref())?;
+        // (A file of sets that cannot be read is warned of above: the game
+        // draws as without it.)
+        let sets = PictureSet::all_of(whole.assets.as_deref()).unwrap_or_default();
         let ways: Vec<AssetDirs> = match sets.is_empty() {
             true => vec![dirs],
             false => sets.iter().map(|set| dirs.clone().with_set(Some(set))).collect(),
@@ -143,10 +146,18 @@ pub fn check_path(path: &Path, assets: Option<&Path>) -> Result<Report, String> 
 }
 
 /// The sets of pictures in a map's asset directory `dir`, if it has a file
-/// of them: each said, an error if the file cannot be read or a set's
-/// directory is not there, a warning for a set that lacks a unit's picture.
-fn check_sets(dir: &Path, map: &Map, report: &mut Report) -> Result<(), String> {
-    let Some(sets) = scenario::unit_sets(dir).map_err(|e| e.to_string())? else { return Ok(()) };
+/// of them: each said, and a warning if the file cannot be read, a set's
+/// directory is not there or a set lacks a unit's picture (as the game,
+/// which draws on without them).
+fn check_sets(dir: &Path, map: &Map, report: &mut Report) {
+    let sets = match scenario::unit_sets(dir) {
+        Ok(Some(sets)) => sets,
+        Ok(None) => return,
+        Err(e) => {
+            report.warnings.push(format!("{e}: the units are drawn as if there were no sets"));
+            return;
+        }
+    };
     let file = dir.join(scenario::UNIT_PICTURES);
     for set in &sets {
         let opunits = set.opunits.as_ref().map_or(String::new(), |o| format!(", opunits {o}/"));
@@ -157,8 +168,8 @@ fn check_sets(dir: &Path, map: &Map, report: &mut Report) -> Result<(), String> 
             [("units", (&set.units, pictures.units()))].into_iter().chain(theirs.map(|t| ("opunits", t)))
         {
             if !found.is_dir() {
-                return Err(format!(
-                    "{} line {}: {}: the {key} directory {named}/ is not there",
+                report.warnings.push(format!(
+                    "{} line {}: {}: the {key} directory {named}/ is not there: drawn as without it",
                     file.display(),
                     set.line,
                     set.name
@@ -181,7 +192,6 @@ fn check_sets(dir: &Path, map: &Map, report: &mut Report) -> Result<(), String> 
             }
         }
     }
-    Ok(())
 }
 
 impl std::fmt::Display for Report {
@@ -418,13 +428,20 @@ mod tests {
         );
         assert!(report.warnings.iter().any(|w| w.starts_with("the picture of ghosts: units/ghosts.png: no such file")));
 
-        // A directory that is not there, and a file that cannot be read, are errors.
+        // A directory that is not there, and a file that cannot be read, are
+        // warnings, the rest of the report given: the game forgives both
+        // (`PictureSet::for_map`), drawing as without them.
         std::fs::remove_dir_all(dir.join("assets/nato/theirs")).unwrap();
-        let e = check_path(&dir, None).unwrap_err();
-        assert!(e.ends_with("units line 4: NATO Icons: the opunits directory nato/theirs/ is not there"), "{e}");
+        let report = check_path(&dir, Some(&game_assets)).expect("not an error");
+        let missing = "units line 4: NATO Icons: the opunits directory nato/theirs/ is not there: drawn as without it";
+        assert!(report.warnings.iter().any(|w| w.ends_with(missing)), "{:?}", report.warnings);
+        assert_eq!(report.units.len(), 3, "the rest of the report");
         std::fs::write(dir.join("assets/units"), "set Signs\n").unwrap();
-        let e = check_path(&dir, None).unwrap_err();
-        assert!(e.ends_with("units line 1: Signs has no \"units\""), "{e}");
+        let report = check_path(&dir, Some(&game_assets)).expect("not an error");
+        let bad = "units line 1: Signs has no \"units\": the units are drawn as if there were no sets";
+        assert!(report.warnings.iter().any(|w| w.ends_with(bad)), "{:?}", report.warnings);
+        assert!(report.sets.is_empty() && report.units.len() == 3, "{report:?}");
+        assert!(report.to_string().contains(&format!("warning: {}", dir.join("assets/units").display())));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

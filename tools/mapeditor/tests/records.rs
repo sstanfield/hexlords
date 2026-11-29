@@ -208,6 +208,87 @@ fn what_the_game_cannot_read_stays_in_its_field_with_why() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The review, 2026-11-29: Undo took a draft back first however old it
+/// was, before the strokes of the brush made since.
+#[test]
+fn undo_takes_back_the_newest_first_a_draft_or_a_step() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    push(&mut e, "mode_cities");
+    put(&mut e, 'c', "side", 0, "mauve");
+    leave(&mut e);
+    assert_eq!(e.drafts().len(), 1);
+    // Strokes of the brush, after it.
+    push(&mut e, "mode_terrain");
+    let hex = Hex::new(20, 20);
+    let was = e.map().tile(hex).unwrap().kind;
+    hexlords::script::run(&mut e, "press:terrain_m,cursor:20:20,enter,cursor:21:20,enter").unwrap();
+    assert_eq!(e.map().tile(hex).unwrap().kind, hexlords::state::TileType::Mountain);
+    e.undo();
+    e.undo();
+    assert_eq!(e.drafts().len(), 1, "the strokes went first: {}", e.message());
+    assert_eq!(e.map().tile(hex).unwrap().kind, was);
+    e.undo();
+    assert!(e.drafts().is_empty(), "then the draft");
+    assert!(e.message().starts_with("Undid the edit that was not in the map"), "{}", e.message());
+    // A draft made after a step goes before it.
+    hexlords::script::run(&mut e, "cursor:20:20,enter").unwrap();
+    push(&mut e, "mode_cities");
+    put(&mut e, 'c', "side", 0, "mauve");
+    leave(&mut e);
+    e.undo();
+    assert!(e.drafts().is_empty());
+    assert_eq!(e.map().tile(hex).unwrap().kind, hexlords::state::TileType::Mountain);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The review, 2026-11-29: a units.txt that could not be read (not UTF-8)
+/// was taken for an empty one, and the next Save wrote it empty. It is not
+/// edited now, and never written.
+#[test]
+fn a_records_file_that_cannot_be_read_is_never_written() {
+    let dir = copy("continent");
+    let file = dir.join(scenario::UNITS_FILE);
+    let mut bytes = std::fs::read(&file).unwrap();
+    bytes.extend_from_slice(b"# \xff\xfe not UTF-8\n");
+    std::fs::write(&file, &bytes).unwrap();
+    let cities = std::fs::read(dir.join(scenario::CITIES_FILE)).unwrap();
+    let mut e = open(&dir);
+    assert!(e.message().contains("units.txt") && e.message().contains("terrain alone"), "{}", e.message());
+    assert!(e.units().records.is_empty() && e.cities().records.is_empty());
+    // The cities' panel says why; adding a city (on a city's tile) is refused.
+    hexlords::script::run(&mut e, "cursor:13:7").unwrap();
+    push(&mut e, "mode_cities");
+    assert!(find(&e, forms::PANEL_ID).is_some());
+    push(&mut e, forms::ADD_CITY_ID);
+    assert!(e.message().starts_with("Not changed: the units and cities are not edited"), "{}", e.message());
+    assert!(e.cities().records.is_empty());
+    // The terrain is painted; the change kept, and restored when the map
+    // is opened again, as its terrain alone still.
+    let keep = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("autosaves_unread_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&keep);
+    e.keep_autosaves_in(keep.clone());
+    push(&mut e, "mode_terrain");
+    hexlords::script::run(&mut e, "press:terrain_m,cursor:20:20,enter").unwrap();
+    drop(e);
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    assert!(e.message().starts_with("Restored"), "{}", e.message());
+    hexlords::script::run(&mut e, "cursor:13:7").unwrap();
+    push(&mut e, "mode_cities");
+    push(&mut e, forms::ADD_CITY_ID);
+    assert!(e.message().starts_with("Not changed: the units and cities are not edited"), "{}", e.message());
+    // Saved: the terrain; the units and cities are as they were.
+    e.save();
+    assert!(e.message().starts_with("Saved "), "{}", e.message());
+    assert_eq!(std::fs::read(&file).unwrap(), bytes, "units.txt is not written");
+    assert_eq!(std::fs::read(dir.join(scenario::CITIES_FILE)).unwrap(), cities);
+    let terrain = hexlords::state::Map::load(&dir.join(scenario::TERRAIN_FILE)).unwrap();
+    assert_eq!(terrain.tile(Hex::new(20, 20)).unwrap().kind, hexlords::state::TileType::Mountain);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&keep);
+}
+
 #[test]
 fn enter_in_a_field_keeps_it() {
     let dir = copy("continent");
@@ -321,6 +402,28 @@ fn cities_and_units_are_added_and_removed() {
     assert_eq!(e.map().city_at(Hex::new(30, 40)).map(|c| c.name.clone()).as_deref(), Some("New City 1"));
     push(&mut e, forms::REMOVE_CITY_ID);
     assert_eq!(e.cities().records.len(), cities);
+}
+
+/// The review, 2026-11-29: the comments at the top of a file with no empty
+/// line before its first record went with that record when it was removed.
+#[test]
+fn removing_the_first_city_keeps_the_files_comments() {
+    let dir = copy("continent");
+    let file = dir.join(scenario::CITIES_FILE);
+    let text = std::fs::read_to_string(&file).unwrap().replacen("\n\ncity 13 7\n", "\ncity 13 7\n", 1);
+    std::fs::write(&file, &text).unwrap();
+    let mut e = open(&dir);
+    assert!(e.cities().preamble.is_empty(), "the comments are the first record's, as read");
+    push(&mut e, "mode_cities");
+    push(&mut e, &forms::city_row_id(0));
+    push(&mut e, forms::REMOVE_CITY_ID);
+    assert_eq!(e.message(), "Changed");
+    assert!(e.cities().find("13 7").is_none());
+    e.save();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.starts_with("# The cities of this map"), "{saved}");
+    assert!(saved.contains("# Gorsehaven trains its units"), "{saved}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -494,6 +597,41 @@ fn a_city_is_moved_with_all_it_has_and_the_move_undone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The review, 2026-11-29: a city's draft (an edit the game could not
+/// read) stayed on the hex the city was moved from, and was shown for the
+/// next city put there. It goes with the city, there and back.
+#[test]
+fn a_moved_citys_draft_goes_with_it() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    push(&mut e, "mode_cities");
+    let i = e.cities().records.iter().position(|r| r.get("name") == Some("Brindlewick")).unwrap();
+    push(&mut e, &forms::city_row_id(i));
+    put(&mut e, 'c', "side", 0, "mauve");
+    leave(&mut e);
+    assert_eq!(e.drafts().len(), 1);
+    push(&mut e, forms::MOVE_CITY_ID);
+    hexlords::script::run(&mut e, "cursor:14:9,enter").unwrap();
+    assert_eq!(e.cities().records[i].head, "14 9");
+    assert_eq!(e.drafts().iter().map(|(head, _)| head.as_str()).collect::<Vec<_>>(), ["14 9"]);
+    assert_eq!(field(&e, 'c', "side", 0), "mauve", "shown for the city it is of");
+    // A city put on the old hex has none of it.
+    push(&mut e, "mode_terrain");
+    hexlords::script::run(&mut e, "press:terrain_c,cursor:13:7,enter").unwrap();
+    push(&mut e, "mode_cities");
+    push(&mut e, forms::ADD_CITY_ID);
+    assert_eq!(e.cities().records[e.chosen().0.unwrap()].head, "13 7");
+    assert_ne!(field(&e, 'c', "side", 0), "mauve");
+    // The new city, its tile and the move undone: the draft is back where
+    // the city is.
+    e.undo();
+    e.undo();
+    e.undo();
+    assert_eq!(e.cities().records[i].head, "13 7", "{}", e.message());
+    assert_eq!(e.drafts().iter().map(|(head, _)| head.as_str()).collect::<Vec<_>>(), ["13 7"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The owner's word, 2026-11-26: "When adding a new unit need to be able to
 /// set the id name." A kind's id is a field of its own: changed, the kind
 /// is renamed, and so is it in every city that builds or keeps it.
@@ -580,6 +718,120 @@ fn the_changes_not_saved_are_kept_as_they_are_made() {
     e.save();
     assert!(!auto.exists(), "saved: nothing to keep");
     assert_eq!(std::fs::read_to_string(dir.join(scenario::CITIES_FILE)).unwrap(), file_cities);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&keep);
+}
+
+/// The review, 2026-11-29: Save As named the map anew before its autosave
+/// was let go, so the new name's went and the old one's stayed; the old map
+/// opened again had the changes that were saved elsewhere.
+#[test]
+fn saved_under_another_name_the_old_names_autosave_goes() {
+    let (dir, elsewhere) = (copy("continent"), copy("continent"));
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    let keep = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("autosaves_as_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&keep);
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    let auto = e.autosave_dir().unwrap();
+    hexlords::script::run(&mut e, "press:terrain_m,cursor:20:20,enter").unwrap();
+    assert!(auto.is_dir(), "the change is kept");
+    let field = find(&e, "file_name").unwrap();
+    e.screen.ui.set_text(field, &elsewhere.display().to_string());
+    e.save();
+    assert!(e.message().starts_with("Saved "), "{}", e.message());
+    assert!(!auto.exists(), "the old name's autosave is gone");
+    // The old map, opened again: as it is on the disk.
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    assert!(!e.modified() && !e.message().starts_with("Restored"), "{}", e.message());
+    for d in [&dir, &elsewhere, &keep] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+/// The review, 2026-11-29: a city's hex painted over (which the editor lets
+/// be between steps) was kept so in the autosave, and the restore, which
+/// asked the game to read it, refused it every time: the work was lost.
+/// And Save wrote a map the game could not read over a good one.
+#[test]
+fn a_map_whose_cities_do_not_fit_is_restored_and_not_saved_over_a_good_one() {
+    let dir = copy("continent");
+    let keep = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("autosaves_unfit_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&keep);
+    let terrain = std::fs::read_to_string(dir.join(scenario::TERRAIN_FILE)).unwrap();
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    let brindlewick = Hex::new(13, 7);
+    hexlords::script::run(&mut e, "press:terrain_m,cursor:20:20,enter,press:terrain_g,cursor:13:7,enter").unwrap();
+    assert!(e.message().starts_with("The cities do not fit the terrain now"), "{}", e.message());
+    // Save: refused, the files as they were.
+    e.save();
+    assert!(e.message().starts_with("Not saved: the game could not read the map as it is"), "{}", e.message());
+    assert_eq!(std::fs::read_to_string(dir.join(scenario::TERRAIN_FILE)).unwrap(), terrain);
+    scenario::load(&dir).expect("the map on the disk is still one the game reads");
+    assert!(e.modified());
+    // Closed, and opened again: the work is back, and why it does not fit.
+    drop(e);
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    assert!(e.message().starts_with("Restored the changes not saved"), "{}", e.message());
+    assert!(e.message().contains("The cities do not fit the terrain"), "{}", e.message());
+    assert!(e.modified());
+    let kind = |e: &Editor, h: Hex| e.map().tile(h).unwrap().kind;
+    assert_eq!(kind(&e, brindlewick), hexlords::state::TileType::Grass);
+    assert_eq!(kind(&e, Hex::new(20, 20)), hexlords::state::TileType::Mountain);
+    assert!(e.cities().find("13 7").is_some(), "the records as they were");
+    // Mended: saved.
+    hexlords::script::run(&mut e, "press:terrain_c,cursor:13:7,enter").unwrap();
+    e.save();
+    assert!(e.message().starts_with("Saved "), "{}", e.message());
+    let whole = scenario::load(&dir).unwrap();
+    assert_eq!(whole.map.tile(Hex::new(20, 20)).unwrap().kind, hexlords::state::TileType::Mountain);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&keep);
+}
+
+/// The review, 2026-11-29: an autosave said nothing of the files it was
+/// made to, and restoring it wrote over what was done to them by hand
+/// since. It is not restored over files that changed; it is set aside, and
+/// the person told where.
+#[test]
+fn changes_kept_are_not_restored_over_files_changed_since() {
+    let dir = copy("continent");
+    let keep = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("autosaves_based_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&keep);
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    let auto = e.autosave_dir().unwrap();
+    push(&mut e, "mode_cities");
+    put(&mut e, 'c', "walls", 0, "6");
+    leave(&mut e);
+    assert!(auto.join(mapeditor::editor::BASED_ON).is_file());
+    drop(e);
+    // The cities, changed by hand.
+    let file = dir.join(scenario::CITIES_FILE);
+    let by_hand = std::fs::read_to_string(&file).unwrap() + "# Changed by hand.\n";
+    std::fs::write(&file, &by_hand).unwrap();
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    assert!(e.message().starts_with("Not restored: "), "{}", e.message());
+    assert!(!e.modified());
+    assert_eq!(city_named(&e, "Brindlewick").walls, 2, "the files as they are");
+    assert!(e.cities().to_text().ends_with("# Changed by hand.\n"));
+    // The changes kept, where it says.
+    let aside = auto.with_file_name(format!("{}-not-restored-1", auto.file_name().unwrap().to_string_lossy()));
+    assert!(e.message().ends_with(&aside.display().to_string()), "{}", e.message());
+    assert!(std::fs::read_to_string(aside.join(scenario::CITIES_FILE)).unwrap().contains("  walls    6"));
+    assert!(!auto.exists());
+    // A change now is kept as before, and restored over the files it was
+    // made to.
+    hexlords::script::run(&mut e, "press:terrain_m,cursor:20:20,enter").unwrap();
+    drop(e);
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    assert!(e.message().starts_with("Restored"), "{}", e.message());
+    assert_eq!(e.map().tile(Hex::new(20, 20)).unwrap().kind, hexlords::state::TileType::Mountain);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&keep);
 }

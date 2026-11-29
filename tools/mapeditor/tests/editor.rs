@@ -730,16 +730,26 @@ fn a_map_directory_is_opened_and_saved_whole() {
     );
     assert!(!dir.join("terrain.map").is_dir());
 
-    // Painting the city away leaves its entry without a city: the saving says so.
+    // Painting the city away leaves its entry without a city: the saving
+    // says so, and does not put that map, which the game cannot read, in
+    // place of the one there, which it can (the review, 2026-11-29).
     push(&mut e, "terrain_g");
     script::run(&mut e, "cursor:4:4,click:4:4").unwrap();
     push(&mut e, "save");
+    assert!(e.message().starts_with("Not saved: "), "{}", e.message());
+    assert!(e.message().contains("Wrenfold is at (4, 4), which is grass"), "{}", e.message());
+    assert_eq!(text, std::fs::read_to_string(dir.join("terrain.map")).unwrap());
+    assert!(e.modified());
+    // Under another name it is saved, and the saving says what is wrong.
+    let elsewhere = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor_mapdir_elsewhere");
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    set_file(&mut e, &elsewhere);
+    push(&mut e, "save");
     assert!(e.message().starts_with("Saved "), "{}", e.message());
-    assert!(
-        e.message().contains("but: ") && e.message().contains("Wrenfold is at (4, 4), which is grass"),
-        "{}",
-        e.message()
-    );
+    assert!(e.message().contains("but: ") && e.message().contains("Wrenfold is at (4, 4)"), "{}", e.message());
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    set_file(&mut e, &dir);
+    push(&mut e, "open");
     // So does painting it away with its letter, or with Enter, at once, as
     // a click does.
     for paint in ["key:g", "press:terrain_g,enter"] {
@@ -975,4 +985,61 @@ fn a_map_with_sets_of_pictures_is_drawn_with_its_first() {
     push(&mut e, "new");
     assert_eq!(e.picture_set(), None);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The review, 2026-11-29: the changes not saved, restored when the editor
+/// starts, lost the map's set of pictures (`Open` looked for them again; the
+/// restore at start-up did not).
+#[test]
+fn a_map_restored_from_its_autosave_keeps_its_pictures() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor-picture-sets-restored");
+    let keep = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor-picture-sets-restored-autosaves");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&keep);
+    std::fs::create_dir_all(dir.join("assets/signs")).unwrap();
+    std::fs::write(dir.join("terrain.map"), format!("20\n20\n{}\n", vec!["g".repeat(20); 20].join("\n"))).unwrap();
+    std::fs::write(dir.join("assets/units"), "set Signs\nunits signs\n").unwrap();
+    let start = || {
+        let map = Map::load(&dir.join("terrain.map")).unwrap();
+        let mut e = Editor::new(&assets(), Size::new(1280, 800), 96, map, Some(dir.clone())).unwrap();
+        e.keep_autosaves_in(keep.clone());
+        e
+    };
+    let mut e = start();
+    assert_eq!(e.picture_set().map(|s| s.name.as_str()), Some("Signs"));
+    script::run(&mut e, "cursor:5:5,key:w").unwrap();
+    assert_eq!(kind(&e, 5, 5), TileType::Water);
+    drop(e);
+    let e = start();
+    assert!(e.message().starts_with("Restored the changes not saved"), "{}", e.message());
+    assert_eq!(kind(&e, 5, 5), TileType::Water);
+    assert_eq!(e.picture_set().map(|s| s.name.as_str()), Some("Signs"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&keep);
+}
+
+/// The review, 2026-11-29: the autosave directory of a map whose file is not
+/// there yet was named for its path as typed, and once saved for its whole
+/// path: another name, so the changes kept before were not the map's.
+#[test]
+fn a_new_files_autosave_has_the_same_name_before_and_after_it_is_saved() {
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let keep = tmp.join("editor-autosave-name");
+    // (Written with a `.` in it, as a person may type it.)
+    let typed = tmp.join(".").join("editor-autosave-name.map");
+    let _ = std::fs::remove_file(&typed);
+    let _ = std::fs::remove_dir_all(&keep);
+    let map = Map::new(20, 20, TileType::Grass).unwrap();
+    let mut e = Editor::new(&assets(), Size::new(1280, 800), 96, map, Some(typed.clone())).unwrap();
+    e.keep_autosaves_in(keep.clone());
+    let before = e.autosave_dir().unwrap();
+    script::run(&mut e, "cursor:5:5,key:w").unwrap();
+    assert!(before.is_dir(), "the change is kept");
+    e.save();
+    assert!(e.message().starts_with("Saved "), "{}", e.message());
+    assert!(typed.is_file());
+    assert_eq!(e.autosave_dir().unwrap(), before);
+    assert!(!before.exists());
+    let _ = std::fs::remove_file(&typed);
+    let _ = std::fs::remove_dir_all(&keep);
 }

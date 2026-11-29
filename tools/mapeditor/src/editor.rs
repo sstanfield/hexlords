@@ -43,6 +43,10 @@ use crate::records::{Line, Record, Records};
 /// The layout, relative to the asset directory.
 pub const LAYOUT: &str = "layouts/editor.tb.txt";
 
+/// In an autosave directory: what the map's files were when the changes
+/// kept there were begun (`base_of`).
+pub const BASED_ON: &str = "based-on.txt";
+
 /// The sidebar's width, the status line's height and the space between the
 /// widgets (`spacing: 5` in the layout), in dp.
 const SIDEBAR_DP: i32 = 270;
@@ -128,6 +132,10 @@ fn help_section() -> HelpSection {
             ("Enter  or  Esc, in a field", "Give the keys back to the map"),
             ("Open, New, quitting", "Ask a second time when the map has changes not saved"),
             ("Changes not saved", "Kept as you go; the map opened again has them back (Open again: the file)"),
+            (
+                "Its files changed since",
+                "The changes kept are not put back over them: the status line says where they are",
+            ),
             ("Terrain, Cities, Units", "The modes: paint the map, or edit its cities or its kinds of unit"),
             (
                 "A city or a unit in a list",
@@ -179,6 +187,10 @@ pub struct Editor {
     units: Records,
     cities: Records,
     has_records: bool,
+    /// Why a file of the map directory's units or cities could not be read
+    /// (not text, not to be opened), if one could not: the map is edited as
+    /// its terrain alone, and that file is never written over.
+    unreadable: Option<String>,
     mode: Mode,
     panel: Option<Panel>,
     /// The city and the kind of unit chosen (their records' places), and how
@@ -197,6 +209,10 @@ pub struct Editor {
     restored: Option<PathBuf>,
     /// A change not kept in the autosave directory yet.
     unkept: bool,
+    /// What the map's files were when it was read or last saved
+    /// (`base_of`): the autosave says so, and is not restored over files
+    /// changed since.
+    base: String,
     /// The edits of the forms the game could not read, oldest first.
     drafts: Vec<Draft>,
     /// The widget that had the keyboard at the end of the last pump.
@@ -215,6 +231,8 @@ struct Draft {
     /// What the form said.
     read: Vec<(String, Vec<String>)>,
     why: String,
+    /// When it was made, among the steps of the history (`History::stamp`).
+    stamp: u64,
 }
 
 fn terrain_id(kind: TileType) -> TbId {
@@ -260,6 +278,7 @@ impl Editor {
             units: Records::empty("unit"),
             cities: Records::empty("city"),
             has_records: false,
+            unreadable: None,
             mode: Mode::Terrain,
             panel: None,
             city: None,
@@ -270,6 +289,7 @@ impl Editor {
             autosaves: None,
             restored: None,
             unkept: false,
+            base: String::new(),
             drafts: Vec::new(),
             focus_seen: None,
         };
@@ -279,6 +299,7 @@ impl Editor {
         if let Some(path) = editor.path.clone().filter(|p| p.is_dir()) {
             editor.load_records(&path);
         }
+        editor.base = editor.path.as_deref().map(base_of).unwrap_or_default();
         editor.find_pictures();
         editor.show_map_in_fields();
         editor.apply_layout_sizes();
@@ -467,11 +488,11 @@ impl Editor {
     }
 
     /// Where the changes not saved of the map being edited are kept: a
-    /// directory named for its file.
+    /// directory named for its file, the whole of its path (the same name
+    /// before the file is there as after).
     pub fn autosave_dir(&self) -> Option<PathBuf> {
         let root = self.autosaves.as_ref()?;
-        let path = self.path.as_ref()?;
-        let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let full = whole_path(self.path.as_ref()?);
         let name: String =
             full.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
         Some(root.join(name.trim_matches('_')))
@@ -489,7 +510,7 @@ impl Editor {
             let _ = std::fs::remove_dir_all(&dir);
             return;
         }
-        let mut files = vec![(scenario::TERRAIN_FILE, self.map().to_text())];
+        let mut files = vec![(BASED_ON, self.base.clone()), (scenario::TERRAIN_FILE, self.map().to_text())];
         if self.has_records {
             files.push((scenario::UNITS_FILE, self.units.to_text()));
             files.push((scenario::CITIES_FILE, self.cities.to_text()));
@@ -506,12 +527,21 @@ impl Editor {
 
     /// The changes not saved that the map's autosave directory has, if it
     /// has some that differ from its files: in place of what was read, as
-    /// changes not saved (Save keeps them; Open, the file as it was).
+    /// changes not saved (Save keeps them; Open, the file as it was). Kept
+    /// as they were even if the cities do not fit the terrain (painted
+    /// over, as the editor lets them be between steps): the status line
+    /// says why, and the work is not lost to it.
     fn restore_autosave(&mut self) {
         let Some(dir) = self.autosave_dir().filter(|d| d.join(scenario::TERRAIN_FILE).is_file()) else { return };
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
         let Some(terrain) = read(scenario::TERRAIN_FILE) else { return };
-        let (units, cities) = (read(scenario::UNITS_FILE), read(scenario::CITIES_FILE));
+        // (Of a map whose units or cities cannot be read, the terrain alone:
+        // they are not edited, nor written.)
+        let unreadable = self.unreadable.clone();
+        let (units, cities) = match unreadable {
+            None => (read(scenario::UNITS_FILE), read(scenario::CITIES_FILE)),
+            Some(_) => (None, None),
+        };
         let same = terrain == self.map().to_text()
             && units.as_deref().is_none_or(|u| u == self.units.to_text())
             && cities.as_deref().is_none_or(|c| c == self.cities.to_text());
@@ -519,15 +549,43 @@ impl Editor {
             let _ = std::fs::remove_dir_all(&dir);
             return;
         }
-        let map = match scenario::parse(&terrain, units.as_deref(), cities.as_deref()) {
-            Ok((map, _)) => map,
+        // Made to the files as they were: changed since (by hand, by
+        // another editor), they are not written over. The changes are set
+        // aside where the person can get them.
+        if read(BASED_ON).is_none_or(|based| based != self.base) {
+            let name = dir.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+            let aside = (1..)
+                .map(|n| dir.with_file_name(format!("{name}-not-restored-{n}")))
+                .find(|d| !d.exists())
+                .unwrap_or_default();
+            let path = self.path.as_ref().map_or(String::new(), |p| p.display().to_string());
+            self.message = match std::fs::rename(&dir, &aside) {
+                Ok(()) => format!(
+                    "Not restored: the changes not saved last time were made to {path} as it was before it \
+                     changed on the disk. They are kept in {}",
+                    aside.display()
+                ),
+                Err(e) => format!(
+                    "Not restored: the changes not saved last time were made to {path} as it was before it \
+                     changed on the disk. They are in {} (not moved aside: {e}), and the next change is kept \
+                     there instead",
+                    dir.display()
+                ),
+            };
+            return;
+        }
+        let map = match Map::parse(&terrain) {
+            Ok(map) => map,
             Err(e) => {
-                self.message = format!("The changes kept were not restored: {e}");
+                self.message = format!("The changes kept were not restored ({}): {e}", dir.display());
                 return;
             }
         };
         let path = self.path.clone();
         self.replace_map(map, path.clone());
+        // (The map's set of pictures, which `replace_map` let go.)
+        self.find_pictures();
+        self.unreadable = unreadable;
         if let (Some(u), Some(c)) = (units, cities) {
             (self.units, self.cities, self.has_records) =
                 (Records::parse("unit", &u), Records::parse("city", &c), true);
@@ -537,6 +595,9 @@ impl Editor {
         self.restored = path;
         self.message =
             "Restored the changes not saved last time: Save keeps them; Open reads the file as it was".into();
+        if let Err(e) = self.rebuild() {
+            self.message.push_str(&format!(". The cities do not fit the terrain: {e}"));
+        }
         self.show_panel();
     }
 
@@ -714,8 +775,10 @@ impl Editor {
     pub fn undo(&mut self) {
         self.keep_forms();
         self.stroke = None;
-        // An edit the game could not read is the newest of all: it goes first.
-        if let Some(draft) = self.drafts.pop() {
+        // An edit the game could not read, if it is newer than the last
+        // step, goes first.
+        let newest = self.history.newest();
+        if let Some(draft) = self.drafts.pop_if(|d| newest.is_none_or(|n| d.stamp > n)) {
             self.message = format!("Undid the edit that was not in the map ({})", draft.why);
             self.show_panel();
             return;
@@ -754,7 +817,8 @@ impl Editor {
             }
             Undone::Records((units, cities)) => {
                 self.units = Records::parse("unit", &units);
-                self.cities = Records::parse("city", &cities);
+                let old = std::mem::replace(&mut self.cities, Records::parse("city", &cities));
+                self.drafts_follow(&old);
                 // (The city being moved may be another record now, or none.)
                 self.moving = None;
                 let _ = self.rebuild();
@@ -804,7 +868,13 @@ impl Editor {
             );
             return;
         }
+        if let Some(why) = would_break(&path, &self.map().to_text(), None) {
+            return self.not_saved(&path, &why);
+        }
         let file = scenario::terrain_path(&path);
+        // (The autosave of the map as it was called: saved under another
+        // name, it is that one's changes that are saved.)
+        let kept = self.autosave_dir();
         match self.map().save(&file) {
             Ok(()) => {
                 self.message = format!("Saved {}", file.display());
@@ -819,17 +889,29 @@ impl Editor {
                     }
                 }
                 self.path = Some(path);
-                self.saved();
+                self.saved(kept);
             }
             Err(e) => self.message = format!("Not saved: {e}"),
         }
     }
 
-    /// The map is saved: nothing is changed, and its autosave directory goes.
+    /// Save refused to put a map the game cannot read (`why`) in place of
+    /// the one at `path`, which it reads.
+    fn not_saved(&mut self, path: &Path, why: &str) {
+        self.message = format!(
+            "Not saved: the game could not read the map as it is ({why}), and {} is a map it reads. Undo, or \
+             mend the cities, or save it under another name",
+            path.display()
+        );
+    }
+
+    /// The map is saved: nothing is changed, and its autosave directory goes
+    /// (`kept`, the one of the map as it was called before the saving, and
+    /// the one of where it is now, whose files it has replaced).
     /// (Not the drafts: the game cannot read them, and they stay to be
     /// mended. The status line says so.) Saved somewhere else, it is drawn
     /// with the pictures there (its assets do not go with it).
-    fn saved(&mut self) {
+    fn saved(&mut self, kept: Option<PathBuf>) {
         self.find_pictures();
         if let Some(draft) = self.drafts.last() {
             let what = match draft.form {
@@ -846,7 +928,8 @@ impl Editor {
         self.armed = None;
         self.unkept = false;
         self.restored = None;
-        if let Some(dir) = self.autosave_dir() {
+        self.base = self.path.as_deref().map(base_of).unwrap_or_default();
+        for dir in kept.into_iter().chain(self.autosave_dir()) {
             let _ = std::fs::remove_dir_all(dir);
         }
     }
@@ -859,6 +942,10 @@ impl Editor {
             (scenario::UNITS_FILE, self.units.to_text()),
             (scenario::CITIES_FILE, self.cities.to_text()),
         ];
+        if let Some(why) = would_break(&path, &files[0].1, Some((&files[1].1, &files[2].1))) {
+            return self.not_saved(&path, &why);
+        }
+        let kept = self.autosave_dir();
         let written = std::fs::create_dir_all(&path).map_err(|e| e.to_string()).and_then(|_| {
             files.iter().try_for_each(|(name, text)| {
                 hexlords::files::write_whole(&path.join(name), text.as_bytes())
@@ -878,7 +965,7 @@ impl Editor {
                 }
                 self.has_records = true;
                 self.path = Some(path);
-                self.saved();
+                self.saved(kept);
             }
             Err(e) => self.message = format!("Not saved: {e}"),
         }
@@ -948,11 +1035,13 @@ impl Editor {
         self.screen.set_game(Game::new(map));
         self.screen.pictures = None;
         (self.units, self.cities, self.has_records) = (Records::empty("unit"), Records::empty("city"), false);
+        self.unreadable = None;
         (self.city, self.unit, self.moving) = (None, None, None);
         self.drafts.clear();
         self.history.clear();
         self.stroke = None;
         self.path = path;
+        self.base = self.path.as_deref().map(base_of).unwrap_or_default();
         self.modified = false;
         self.armed = None;
         self.show_map_in_fields();
@@ -1085,6 +1174,74 @@ fn pictures(assets: &Path, map: Option<&Path>, set: Option<&PictureSet>) -> Vec<
     out
 }
 
+/// What the files of the map at `path` are now: a line for each, its name
+/// and a fingerprint of what is in it (`none`, if it is not there or cannot
+/// be read). Two maps' files that say the same are the same files.
+fn base_of(path: &Path) -> String {
+    let files = match path.is_dir() {
+        true => {
+            [scenario::TERRAIN_FILE, scenario::UNITS_FILE, scenario::CITIES_FILE].map(|f| (f, path.join(f))).to_vec()
+        }
+        false => vec![(scenario::TERRAIN_FILE, path.to_path_buf())],
+    };
+    let mut out = String::new();
+    for (name, file) in files {
+        // FNV-1a, 64 bits: the same from one build to the next.
+        let print = hexlords::files::read(&file).ok().map(|bytes| {
+            bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3))
+        });
+        match print {
+            Some(print) => out.push_str(&format!("{name} {print:016x}\n")),
+            None => out.push_str(&format!("{name} none\n")),
+        }
+    }
+    out
+}
+
+/// Why the game could not read the map directory `path` if it were saved
+/// there with the terrain `terrain` and the records `records` (the texts
+/// of `units.txt` and `cities.txt`; none, the directory's own), when it
+/// reads the map there now: Save is not to put a map it cannot read in
+/// place of one it can. (Of a new place, or one it cannot read already,
+/// nothing: what is saved is no worse, and the status line says why after.)
+fn would_break(path: &Path, terrain: &str, records: Option<(&str, &str)>) -> Option<String> {
+    if !path.is_dir() || scenario::load(path).is_err() {
+        return None;
+    }
+    let read = |name: &str| hexlords::files::read_to_string(&path.join(name)).ok();
+    let (units, cities) = match records {
+        Some((units, cities)) => (Some(units.to_string()), Some(cities.to_string())),
+        None => (read(scenario::UNITS_FILE), read(scenario::CITIES_FILE)),
+    };
+    scenario::parse(terrain, units.as_deref(), cities.as_deref()).err().map(|e| e.to_string())
+}
+
+/// `path` from the root, as the system knows it: what of it is there
+/// resolved (`canonicalize`: links followed, `.` and `..` taken away), and
+/// the rest, which is not there yet, after it as written. So a file not
+/// there yet has the path it will have once it is.
+fn whole_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let parts: Vec<Component> = path.components().collect();
+    for there in (0..=parts.len()).rev() {
+        let head: PathBuf = parts[..there].iter().collect();
+        let head = if head.as_os_str().is_empty() { PathBuf::from(".") } else { head };
+        if let Ok(mut whole) = std::fs::canonicalize(&head) {
+            for part in &parts[there..] {
+                match part {
+                    Component::ParentDir => {
+                        whole.pop();
+                    }
+                    Component::Normal(name) => whole.push(name),
+                    _ => {}
+                }
+            }
+            return whole;
+        }
+    }
+    path.to_path_buf()
+}
+
 /// A city record's place in the list, by its head (`row column`).
 fn head_of(hex: Hex) -> String {
     format!("{} {}", hex.row, hex.col)
@@ -1114,11 +1271,31 @@ impl Editor {
     }
 
     /// Read a map directory's units and cities, and make the map again from
-    /// them (its cities, in their sides' colors).
+    /// them (its cities, in their sides' colors). One that is not there is
+    /// none yet. One that is there but cannot be read (not text, not to be
+    /// opened) is not taken for empty, which Save would write over it: the
+    /// map is edited as its terrain alone, and Save writes its terrain.
     fn load_records(&mut self, dir: &Path) {
-        let read = |name: &str| hexlords::files::read_to_string(&dir.join(name)).unwrap_or_default();
-        self.units = Records::parse("unit", &read(scenario::UNITS_FILE));
-        self.cities = Records::parse("city", &read(scenario::CITIES_FILE));
+        let read = |name: &str| match hexlords::files::read_to_string(&dir.join(name)) {
+            Ok(text) => Ok(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            Err(e) => Err(format!("{}: {e}", dir.join(name).display())),
+        };
+        let (units, cities) = match (read(scenario::UNITS_FILE), read(scenario::CITIES_FILE)) {
+            (Ok(units), Ok(cities)) => (units, cities),
+            (Err(e), _) | (_, Err(e)) => {
+                let why = format!(
+                    "{e}. The map is edited as its terrain alone: its units and cities are not, and Save writes \
+                     only its terrain ({}), not their files",
+                    scenario::TERRAIN_FILE
+                );
+                self.message = why.clone();
+                self.unreadable = Some(why);
+                return;
+            }
+        };
+        self.units = Records::parse("unit", &units);
+        self.cities = Records::parse("city", &cities);
         self.has_records = true;
         if let Err(e) = self.rebuild() {
             self.message = format!("The map's files: {e}");
@@ -1163,6 +1340,11 @@ impl Editor {
         &mut self,
         change: impl FnOnce(&mut Records, &mut Records) -> Result<(), String>,
     ) -> Result<bool, String> {
+        if let Some(why) = &self.unreadable {
+            let why = format!("the units and cities are not edited: {why}");
+            self.message = format!("Not changed: {why}");
+            return Err(why);
+        }
         let before = self.texts();
         let (mut units, mut cities) = (self.units.clone(), self.cities.clone());
         if let Err(e) = change(&mut units, &mut cities) {
@@ -1188,6 +1370,22 @@ impl Editor {
         self.armed = None;
         self.message = "Changed".to_string();
         Ok(true)
+    }
+
+    /// A city moved (from `old`, the cities as they were, to the cities as
+    /// they are: one record's head gone and one new, all else the same):
+    /// its drafts go with it. (A draft is its record's by the head, and was
+    /// left on the old hex, shown for the next city put there.)
+    fn drafts_follow(&mut self, old: &Records) {
+        let heads = |r: &Records| r.records.iter().map(|r| r.head.clone()).collect::<Vec<_>>();
+        let (was, now) = (heads(old), heads(&self.cities));
+        let gone: Vec<&String> = was.iter().filter(|h| !now.contains(h)).collect();
+        let new: Vec<&String> = now.iter().filter(|h| !was.contains(h)).collect();
+        if let ([from], [to]) = (&gone[..], &new[..]) {
+            for draft in self.drafts.iter_mut().filter(|d| d.form == 'c' && d.head == **from) {
+                draft.head = to.to_string();
+            }
+        }
     }
 
     /// The choices stay on what there is, and the drafts too.
@@ -1276,6 +1474,7 @@ impl Editor {
             pictures: &self.pictures,
             note: &self.message,
             terrain_only: !self.has_records,
+            unreadable: self.unreadable.as_deref(),
             city_draft: city_draft.as_ref().map(|(r, why)| (r, why.as_str())),
             unit_draft: unit_draft.as_ref().map(|(r, why)| (r, why.as_str())),
         };
@@ -1503,7 +1702,8 @@ impl Editor {
         let kept = if form == 'c' { self.keep_city(i, &read) } else { self.keep_unit(i, &read) };
         if let Err(why) = kept {
             self.message = format!("Not in the map: {why}");
-            self.drafts.push(Draft { form, head, read, why });
+            let stamp = self.history.stamp();
+            self.drafts.push(Draft { form, head, read, why, stamp });
         }
         true
     }
@@ -1691,7 +1891,8 @@ impl Editor {
             self.history.discard(&mut self.screen.game.map);
             return refuse(self, &e.to_string());
         }
-        self.cities = cities;
+        let old = std::mem::replace(&mut self.cities, cities);
+        self.drafts_follow(&old);
         self.history.records_with_tiles(before, after);
         let _ = self.rebuild();
         self.modified = true;
@@ -1707,7 +1908,7 @@ impl Editor {
         self.keep_forms();
         let Some(i) = self.city else { return };
         if self.edit_records(|_, cities| {
-            cities.records.remove(i);
+            cities.remove(i);
             Ok(())
         }) == Ok(true)
         {
@@ -1747,7 +1948,7 @@ impl Editor {
             return;
         }
         if self.edit_records(|units, _| {
-            units.records.remove(u);
+            units.remove(u);
             Ok(())
         }) == Ok(true)
         {

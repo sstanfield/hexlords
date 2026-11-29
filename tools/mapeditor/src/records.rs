@@ -186,6 +186,18 @@ impl Records {
         out
     }
 
+    /// Take record `i` away, and the comments that are its own. Those
+    /// before the first record with no empty line between them and the top
+    /// of the file may be the file's as well as the record's (`parse` cannot
+    /// tell): they stay, at the top.
+    pub fn remove(&mut self, i: usize) -> Record {
+        let record = self.records.remove(i);
+        if i == 0 && self.preamble.is_empty() && record.before.iter().any(|l| !l.trim().is_empty()) {
+            self.preamble = record.before.clone();
+        }
+        record
+    }
+
     /// The record whose head is `head`.
     pub fn find(&self, head: &str) -> Option<usize> {
         self.records.iter().position(|r| r.head == head)
@@ -249,6 +261,33 @@ unit riders
         r.records[2].set("moves", "16");
         assert!(r.to_text().ends_with("\nunit ships\n  moves    16\n"));
         assert_eq!(r.find("riders"), Some(1));
+    }
+
+    /// The review, 2026-11-29: with no empty line between a file's comments
+    /// and its first record, the comments went with the record when it was
+    /// removed.
+    #[test]
+    fn removing_the_first_record_keeps_the_comments_at_the_top() {
+        let text = "# The kinds of unit of this map.\n# Keep them few.\nunit militia\n  name     Militia\n\
+                    \n# Fast.\nunit riders\n  moves    20\n";
+        let mut r = Records::parse("unit", text);
+        assert_eq!(r.remove(0).head, "militia");
+        assert_eq!(
+            r.to_text(),
+            "# The kinds of unit of this map.\n# Keep them few.\n\n# Fast.\nunit riders\n  moves    20\n"
+        );
+        // With an empty line after them they are the file's: the first
+        // record's own comments go with it, the file's stay.
+        let mut r = Records::parse("unit", UNITS);
+        r.remove(0);
+        assert_eq!(
+            r.to_text(),
+            "# The kinds of unit.\n# Two of them.\n\n# The fast ones.\nunit riders\n  name     Riders\n  moves    20\n"
+        );
+        // Another record's comments go with it.
+        let mut r = Records::parse("unit", UNITS);
+        r.remove(1);
+        assert!(!r.to_text().contains("fast"), "{}", r.to_text());
     }
 
     #[test]

@@ -149,6 +149,9 @@ pub struct View<'a> {
     pub note: &'a str,
     /// The map is a single terrain file: it has no units or cities to edit.
     pub terrain_only: bool,
+    /// Why a file of the map's units or cities could not be read, if one
+    /// could not: they are not edited, and not written.
+    pub unreadable: Option<&'a str>,
     /// An edit of the chosen city, of the chosen unit, that the game cannot
     /// read: the record as the person typed it, shown in place of the
     /// record, and why it is not in the map.
@@ -320,7 +323,10 @@ pub fn build(ui: &mut Ui, root: WidgetId, area: Rect, old: Option<Panel>, view: 
         let note = build::text(ui, content, view.note);
         ui.set_skin(note, TbId::new("Warning"));
     }
-    if view.terrain_only {
+    if let Some(why) = view.unreadable {
+        let note = build::text(ui, content, why);
+        ui.set_skin(note, TbId::new("Warning"));
+    } else if view.terrain_only {
         build::text(
             ui,
             content,

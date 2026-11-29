@@ -42,12 +42,15 @@ pub enum Undone {
 
 #[derive(Default)]
 pub struct History {
-    /// The steps that can be undone, oldest first.
-    done: Vec<Step>,
+    /// The steps that can be undone, oldest first, each with when it was
+    /// done (`stamp`).
+    done: Vec<(u64, Step)>,
     /// The steps that were undone and can be done again, oldest undo first.
     undone: Vec<Step>,
     /// The step in the making.
     open: Vec<Change>,
+    /// The next stamp: what was done later has a greater one.
+    next: u64,
 }
 
 impl History {
@@ -117,8 +120,26 @@ impl History {
         }
     }
 
+    /// A stamp for something done now, which is newer than every step done
+    /// before (the editor's drafts, which are not steps, are ordered among
+    /// them by it).
+    pub fn stamp(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
+    /// The stamp of the newest step that Undo would take back: the one in
+    /// the making is newer than anything.
+    pub fn newest(&self) -> Option<u64> {
+        if !self.open.is_empty() {
+            return Some(u64::MAX);
+        }
+        self.done.last().map(|(stamp, _)| *stamp)
+    }
+
     fn push(&mut self, step: Step) {
-        self.done.push(step);
+        let stamp = self.stamp();
+        self.done.push((stamp, step));
         if self.done.len() > MAX_STEPS {
             self.done.remove(0);
         }
@@ -130,7 +151,7 @@ impl History {
     /// Says what it did, or `None` if there is nothing to undo.
     pub fn undo(&mut self, map: &mut Map) -> Option<Undone> {
         self.commit();
-        let step = self.done.pop()?;
+        let (_, step) = self.done.pop()?;
         let undone = match &step {
             Step::Tiles(changes) => {
                 // Backwards: a gesture may have changed a tile more than once.
@@ -170,7 +191,9 @@ impl History {
                 Undone::Records(after.clone())
             }
         };
-        self.done.push(step);
+        // (Done again now: newer than what was done since it was undone.)
+        let stamp = self.stamp();
+        self.done.push((stamp, step));
         Some(redone)
     }
 
@@ -283,6 +306,22 @@ mod tests {
         assert_eq!(undone, MAX_STEPS);
         h.clear();
         assert!(!h.can_undo() && !h.can_redo());
+    }
+
+    #[test]
+    fn stamps_order_what_was_done() {
+        let (mut m, mut h) = (map(), History::new());
+        assert_eq!(h.newest(), None);
+        h.set(&mut m, Hex::new(1, 1), TileType::Water);
+        assert_eq!(h.newest(), Some(u64::MAX), "the step in the making is the newest");
+        h.commit();
+        let first = h.newest().unwrap();
+        let other = h.stamp();
+        assert!(other > first);
+        h.undo(&mut m);
+        assert_eq!(h.newest(), None);
+        h.redo(&mut m);
+        assert!(h.newest().unwrap() > other, "done again: newer than what came between");
     }
 
     #[test]

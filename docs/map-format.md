@@ -252,9 +252,11 @@ set's own pictures and the other sides' with its `opunits` (on the map the
 others' stacks are banners, so that is their units in the stack's boxes,
 the battles and the windows); a game that nobody at the screen plays draws
 every unit as its own. The editor draws them with the first set. A file
-that cannot be read draws the units as if it were not there; `--check`
-says what is wrong with it, with its line, and that a set's directory is
-not there, and warns of each unit a set has no picture of.
+that cannot be read draws the units as if it were not there, and a set
+whose directory is not there draws as without it; `--check` warns of each
+(what is wrong with the file, with its line; the directory that is not
+there) and of each unit a set has no picture of, and reports on the rest
+of the map as it would without them.
 
 ## How the grid lies on the screen
 
@@ -314,7 +316,7 @@ prints the size, how many hexes of each terrain and how many roads, bridges
 and passes there are, every kind of unit and every city, and a warning for
 every short or missing row, for lines after the last row, and, in a map
 directory, for every city tile without a record, every city that builds a
-ship away from the water, every unit's picture that is nowhere and every picture a set of them lacks. A mistake is an error with its file and line. To look
+ship away from the water, every unit's picture that is nowhere, every picture a set of them lacks, and a file of sets the game cannot read or a set's directory that is not there (the game draws on without them). A mistake the game refuses is an error with its file and line. To look
 at the map and touch it up:
 
 ```sh
