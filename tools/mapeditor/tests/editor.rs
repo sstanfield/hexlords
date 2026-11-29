@@ -1007,3 +1007,29 @@ fn a_map_restored_from_its_autosave_keeps_its_pictures() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&keep);
 }
+
+/// The review, 2026-11-29: the autosave directory of a map whose file is not
+/// there yet was named for its path as typed, and once saved for its whole
+/// path: another name, so the changes kept before were not the map's.
+#[test]
+fn a_new_files_autosave_has_the_same_name_before_and_after_it_is_saved() {
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let keep = tmp.join("editor-autosave-name");
+    // (Written with a `.` in it, as a person may type it.)
+    let typed = tmp.join(".").join("editor-autosave-name.map");
+    let _ = std::fs::remove_file(&typed);
+    let _ = std::fs::remove_dir_all(&keep);
+    let map = Map::new(20, 20, TileType::Grass).unwrap();
+    let mut e = Editor::new(&assets(), Size::new(1280, 800), 96, map, Some(typed.clone())).unwrap();
+    e.keep_autosaves_in(keep.clone());
+    let before = e.autosave_dir().unwrap();
+    script::run(&mut e, "cursor:5:5,key:w").unwrap();
+    assert!(before.is_dir(), "the change is kept");
+    e.save();
+    assert!(e.message().starts_with("Saved "), "{}", e.message());
+    assert!(typed.is_file());
+    assert_eq!(e.autosave_dir().unwrap(), before);
+    assert!(!before.exists());
+    let _ = std::fs::remove_file(&typed);
+    let _ = std::fs::remove_dir_all(&keep);
+}

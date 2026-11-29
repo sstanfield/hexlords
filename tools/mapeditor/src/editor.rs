@@ -469,11 +469,11 @@ impl Editor {
     }
 
     /// Where the changes not saved of the map being edited are kept: a
-    /// directory named for its file.
+    /// directory named for its file, the whole of its path (the same name
+    /// before the file is there as after).
     pub fn autosave_dir(&self) -> Option<PathBuf> {
         let root = self.autosaves.as_ref()?;
-        let path = self.path.as_ref()?;
-        let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let full = whole_path(self.path.as_ref()?);
         let name: String =
             full.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
         Some(root.join(name.trim_matches('_')))
@@ -1096,6 +1096,32 @@ fn pictures(assets: &Path, map: Option<&Path>, set: Option<&PictureSet>) -> Vec<
     out.sort();
     out.dedup();
     out
+}
+
+/// `path` from the root, as the system knows it: what of it is there
+/// resolved (`canonicalize`: links followed, `.` and `..` taken away), and
+/// the rest, which is not there yet, after it as written. So a file not
+/// there yet has the path it will have once it is.
+fn whole_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let parts: Vec<Component> = path.components().collect();
+    for there in (0..=parts.len()).rev() {
+        let head: PathBuf = parts[..there].iter().collect();
+        let head = if head.as_os_str().is_empty() { PathBuf::from(".") } else { head };
+        if let Ok(mut whole) = std::fs::canonicalize(&head) {
+            for part in &parts[there..] {
+                match part {
+                    Component::ParentDir => {
+                        whole.pop();
+                    }
+                    Component::Normal(name) => whole.push(name),
+                    _ => {}
+                }
+            }
+            return whole;
+        }
+    }
+    path.to_path_buf()
 }
 
 /// A city record's place in the list, by its head (`row column`).
