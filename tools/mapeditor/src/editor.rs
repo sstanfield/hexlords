@@ -1707,7 +1707,7 @@ impl Editor {
         self.keep_forms();
         let Some(i) = self.city else { return };
         if self.edit_records(|_, cities| {
-            cities.records.remove(i);
+            cities.remove(i);
             Ok(())
         }) == Ok(true)
         {
@@ -1747,7 +1747,7 @@ impl Editor {
             return;
         }
         if self.edit_records(|units, _| {
-            units.records.remove(u);
+            units.remove(u);
             Ok(())
         }) == Ok(true)
         {

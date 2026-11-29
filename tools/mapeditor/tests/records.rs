@@ -323,6 +323,28 @@ fn cities_and_units_are_added_and_removed() {
     assert_eq!(e.cities().records.len(), cities);
 }
 
+/// The review, 2026-11-29: the comments at the top of a file with no empty
+/// line before its first record went with that record when it was removed.
+#[test]
+fn removing_the_first_city_keeps_the_files_comments() {
+    let dir = copy("continent");
+    let file = dir.join(scenario::CITIES_FILE);
+    let text = std::fs::read_to_string(&file).unwrap().replacen("\n\ncity 13 7\n", "\ncity 13 7\n", 1);
+    std::fs::write(&file, &text).unwrap();
+    let mut e = open(&dir);
+    assert!(e.cities().preamble.is_empty(), "the comments are the first record's, as read");
+    push(&mut e, "mode_cities");
+    push(&mut e, &forms::city_row_id(0));
+    push(&mut e, forms::REMOVE_CITY_ID);
+    assert_eq!(e.message(), "Changed");
+    assert!(e.cities().find("13 7").is_none());
+    e.save();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.starts_with("# The cities of this map"), "{saved}");
+    assert!(saved.contains("# Gorsehaven trains its units"), "{saved}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_records_are_saved_with_their_comments_and_read_back() {
     let dir = copy("continent");
