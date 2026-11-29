@@ -116,7 +116,14 @@ pub struct Setup {
 ///   everyone else, and takes with it those it was the room for (before,
 ///   the first to go if it made up the gold alone, and its riders were left
 ///   on the water).
-pub const RULES: u32 = 1;
+/// - 2 (0.8.0): defenders who lose a ship in a battle at sea that they win
+///   lose who it carried (before, they rode on in room for fewer); of units
+///   sent from several hexes, only those whose own way meets a stack in the
+///   fog go to it (before, all of the hexes it was met from, and a walker
+///   beside a flyer went onto the water with it); and those who see them
+///   go into the fog remember a stack for each hex they set off from, as
+///   many as went from it (before, the first hex's way, with all of them).
+pub const RULES: u32 = 2;
 
 /// The gold each side starts with unless the game is set up otherwise.
 pub const START_GOLD: u32 = 50;

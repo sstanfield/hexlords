@@ -29,7 +29,7 @@ order fixed
 seed 1795379000123456789
 gold 50
 fog on
-rules 1
+rules 2
 battles strength chance 3 wounds 1 back 1 cap none
 seat red person
 seat green steady

@@ -446,11 +446,13 @@ and the rules use integers, not floats.
     a city costs it, and its move ends there; the ship takes those aboard
     where it goes and they pay nothing; they land on their own points
     (`Game::group` says who goes with whom). A stack at sea is selected
-    whole. No move leaves anyone in the water without a ship (or a commander
-    without a ship or flyers), and none takes more aboard than the ships
-    carry. At sea the ships and the flyers fight; who rides does not, and
-    goes down with the ships that sink (beyond what the ships left carry,
-    the last aboard first: `Event::Drowned`); a commander still leads. In a
+    whole, and a ship at sea is selected with those it carries. No move
+    leaves anyone in the water without a ship (or a commander without a
+    ship or flyers), and none takes more aboard than the ships carry. At
+    sea the ships and the flyers fight; who rides does not, and goes down
+    with the ships that sink, the attackers' and the defenders' (beyond
+    what the ships left carry, the last aboard first: `Event::Drowned`); a
+    commander still leads. In a
     port ships do not fight, and are lost if it falls. A **flyer** goes
     wherever its prices let it (the continent's cross water and mountains
     at a flat price); a commander that goes with flyers and no one else

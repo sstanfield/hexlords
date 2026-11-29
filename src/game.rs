@@ -693,6 +693,9 @@ fn see_around(seen: &mut [bool], (rows, cols): (u16, u16), at: Hex, reach: u32) 
 /// load.
 #[derive(Clone)]
 struct SightMemo {
+    /// The map's revision it was last found good for: while the map is
+    /// as it was, `from` need not be worked out again to know.
+    revision: u64,
     from: Vec<(Hex, u32)>,
     trail: Vec<bool>,
     explored: Vec<bool>,
@@ -1930,17 +1933,35 @@ impl Game {
                         way.truncate(stop + 1);
                     }
                 }
-                // Of units sent from several hexes, those of the hexes
-                // whose way goes there meet them; the others stay where
-                // they are, as if they had not been sent.
-                let origins: Vec<Hex> =
-                    ways.iter().filter(|w| w.contains(&at)).filter_map(|w| w.first()).copied().collect();
-                if before.iter().any(|(_, from, _)| !origins.contains(from)) {
-                    ways.retain(|w| w.first().is_some_and(|from| origins.contains(from)));
-                    going.retain(|(_, from, _)| origins.contains(from));
-                    before.retain(|(_, from, _)| origins.contains(from));
+                // Of units sent from several hexes, those whose way goes
+                // there meet them (and who rides their ships); the others
+                // stay where they are, as if they had not been sent. (Each
+                // its own way: a walker beside a flyer whose way crossed
+                // the water there was taken onto it with the flyer, and
+                // drowned, the review, 2026-11-29. Under the rules of
+                // editions before 2, by the hexes they set off from.)
+                let movers = group.movers.len();
+                let keep: Vec<bool> = if self.setup.rules >= 2 {
+                    let met = |i: usize| ways.get(i).is_some_and(|w| w.last() == Some(&at));
+                    // (Who rides goes with its hex's ships, if they met them:
+                    // not with a flyer of its hex, without them, the final
+                    // review, 2026-11-29.)
+                    let ship = |i: usize| self.map.travel(going[i].0) == Travel::Sea;
+                    let from: Vec<Hex> = (0..movers).filter(|i| met(*i) && ship(*i)).map(|i| before[i].1).collect();
+                    (0..going.len()).map(|i| if i < movers { met(i) } else { from.contains(&before[i].1) }).collect()
+                } else {
+                    let origins: Vec<Hex> =
+                        ways.iter().filter(|w| w.contains(&at)).filter_map(|w| w.first()).copied().collect();
+                    before.iter().map(|(_, from, _)| origins.contains(from)).collect()
+                };
+                if keep.iter().any(|k| !k) {
+                    let kept = |i: &usize| keep.get(*i).copied().unwrap_or(false);
+                    let pick = |n: usize| (0..n).filter(kept).collect::<Vec<usize>>();
+                    ways = pick(ways.len().min(movers)).into_iter().map(|i| ways[i].clone()).collect();
+                    going = pick(going.len()).into_iter().map(|i| going[i]).collect();
+                    before = pick(before.len()).into_iter().map(|i| before[i]).collect();
+                    goals = pick(goals.len()).into_iter().map(|i| goals[i].clone()).collect();
                     ids = going.iter().map(|(id, _, _)| *id).collect();
-                    goals.retain(|(id, _)| ids.contains(id));
                 }
                 events.push(Event::Surprise { side, at });
                 at
@@ -1993,9 +2014,15 @@ impl Game {
                 for (id, _, _) in &going {
                     self.pay(*id, u32::MAX);
                 }
-                // Who rode the ships that sank goes down with them.
+                // Who rode the ships that sank goes down with them; the
+                // defenders' too (four rode on in room for two, the review,
+                // 2026-11-29; not under the rules of editions before 2).
                 let origins: Vec<Hex> = before.iter().map(|(_, from, _)| *from).collect();
                 events.extend(self.drown(side, &origins));
+                let holder = self.map.units_at(to).first().map(|id| id.side).filter(|_| self.setup.rules >= 2);
+                if let Some(holder) = holder {
+                    events.extend(self.drown(holder, &[to]));
+                }
                 if let Some((side, at)) = self.emerging.take() {
                     events.extend(self.emerge(side, at));
                 }
@@ -2024,8 +2051,31 @@ impl Game {
             let hexes: Vec<Hex> = before.iter().map(|(_, from, _)| *from).chain([to]).collect();
             events.extend(self.drown(side, &hexes));
         }
-        // Those that watched them go out of their sight remember where.
-        if let Some(way) = ways.first() {
+        // Those that watched them go out of their sight remember where: a
+        // stack for each hex they set off from, as many as went from it.
+        // (Under the rules of editions before 2, the first hex's way only,
+        // with all of them, the review, 2026-11-29.)
+        if self.setup.rules >= 2 {
+            let mut origins: Vec<&Vec<Hex>> = Vec::new();
+            for way in &ways {
+                if !origins.iter().any(|w| w.first() == way.first()) {
+                    origins.push(way);
+                }
+            }
+            let each: Vec<(&[Hex], usize)> = origins
+                .into_iter()
+                .map(|way| {
+                    let from = way.first().copied();
+                    let went = arrived
+                        .iter()
+                        .filter(|id| before.iter().any(|(b, at, _)| b == *id && Some(*at) == from))
+                        .count();
+                    (way.as_slice(), went)
+                })
+                .filter(|(_, went)| *went > 0)
+                .collect();
+            self.seen_leaving_all(side, &each);
+        } else if let Some(way) = ways.first() {
             self.seen_leaving(side, way, arrived.len());
         }
         for id in &ids {
@@ -3126,6 +3176,19 @@ impl Game {
             return None;
         }
         let (rows, cols) = (self.map.rows(), self.map.cols());
+        let empty = Vec::new();
+        let trail = self.trail.get(side.index()).unwrap_or(&empty);
+        let total = self.setup.fog == Fog::Total;
+        let explored = self.explored.get(side.index()).filter(|_| total).unwrap_or(&empty);
+        let revision = self.map.revision();
+        let mut memo = self.sight_memo.borrow_mut();
+        let same = |m: &SightMemo| m.fog == self.setup.fog && m.trail == *trail && m.explored == *explored;
+        // (Nothing on the map changed since it was worked out.)
+        if let Some(kept) = memo.get(side.index()).and_then(Option::as_ref) {
+            if kept.revision == revision && same(kept) {
+                return Some(kept.made.clone());
+            }
+        }
         // (A stack's units all see the same: it is seen around once, for
         // the first of them on its hex.)
         let first = |u: &&Unit| {
@@ -3134,28 +3197,24 @@ impl Game {
         };
         // (As far as the one of the stack that sees farthest: a flyer,
         // `AIR_SIGHT`.)
+        // (`sight_of` the side's units on its hex, or of itself: without
+        // a list made for each, as this is worked out for every side after
+        // every move.)
+        let flies = |id: UnitId| self.map.travel(id) == Travel::Air;
         let units = self.map.units().of_side(side).filter(first).map(|u| {
-            let mut here: Vec<UnitId> =
-                self.map.units_at(u.pos()).iter().copied().filter(|id| id.side == side).collect();
-            if here.is_empty() {
-                here.push(u.id());
-            }
-            (u.pos(), self.sight_of(&here))
+            let mut here = self.map.units_at(u.pos()).iter().copied().filter(|id| id.side == side).peekable();
+            let air = if here.peek().is_none() { flies(u.id()) } else { here.any(flies) };
+            (u.pos(), if air { AIR_SIGHT } else { UNIT_SIGHT })
         });
         let cities = self.map.cities().iter().filter(|c| c.side == side).map(|c| (c.pos, CITY_SIGHT));
         let from: Vec<(Hex, u32)> = units.chain(cities).filter(|(at, _)| self.map.contains(*at)).collect();
-        let empty = Vec::new();
-        let trail = self.trail.get(side.index()).unwrap_or(&empty);
-        let total = self.setup.fog == Fog::Total;
-        let explored = self.explored.get(side.index()).filter(|_| total).unwrap_or(&empty);
-        // (As it was last worked out, if nothing it comes from changed.)
-        let mut memo = self.sight_memo.borrow_mut();
-        let kept = memo
-            .get(side.index())
-            .and_then(Option::as_ref)
-            .filter(|m| m.fog == self.setup.fog && m.from == from && m.trail == *trail && m.explored == *explored);
-        if let Some(kept) = kept {
-            return Some(kept.made.clone());
+        // (As it was last worked out, if nothing it comes from changed:
+        // another side's moves change nothing of it.)
+        if let Some(kept) = memo.get_mut(side.index()).and_then(Option::as_mut) {
+            if kept.from == from && same(kept) {
+                kept.revision = revision;
+                return Some(kept.made.clone());
+            }
         }
         let mut seen = vec![false; usize::from(rows) * usize::from(cols)];
         for (at, reach) in &from {
@@ -3182,7 +3241,7 @@ impl Game {
         let made = (seen, known);
         if let Some(slot) = memo.get_mut(side.index()) {
             let (trail, explored) = (trail.clone(), explored.clone());
-            *slot = Some(SightMemo { from, trail, explored, fog: self.setup.fog, made: made.clone() });
+            *slot = Some(SightMemo { revision, from, trail, explored, fog: self.setup.fog, made: made.clone() });
         }
         Some(made)
     }
@@ -3726,6 +3785,23 @@ impl Game {
         let mut settled = true;
         let round = self.round;
         let sides: Vec<Side> = self.setup.seats.iter().map(|s| s.side).collect();
+        // Every stack on the map: its hex, and how many of each side are on
+        // it, in the order the units come (each side's ghosts were found by
+        // going down every unit for every side, a fifth of the time a long
+        // game took to load).
+        let mut everyone: Vec<(Hex, Vec<(Side, usize)>)> = Vec::new();
+        let mut index: crate::state::hash::FastMap<Hex, usize> = Default::default();
+        for unit in self.map.units().iter().filter(|u| self.map.contains(u.pos())) {
+            let i = *index.entry(unit.pos()).or_insert_with(|| {
+                everyone.push((unit.pos(), Vec::new()));
+                everyone.len() - 1
+            });
+            let sides = &mut everyone[i].1;
+            match sides.iter_mut().find(|(s, _)| *s == unit.side()) {
+                Some((_, n)) => *n += 1,
+                None => sides.push((unit.side(), 1)),
+            }
+        }
         for side in sides {
             // (Of `sight`, what is seen and known: who it last saw hold each
             // city, `Sight::held`, the first it keeps for the hex, is looked
@@ -3742,16 +3818,21 @@ impl Game {
             held_by.sort_unstable_by_key(|(at, i, _)| (*at, *i));
             held_by.dedup_by_key(|(at, ..)| *at);
             let held_by = |hex: Hex| held_by.binary_search_by_key(&hex, |(at, ..)| *at).ok().map(|i| held_by[i].2);
-            let mut stacks: Vec<Ghost> = Vec::new();
-            for unit in self.map.units().iter().filter(|u| u.side() != side && self.map.contains(u.pos())) {
-                if !sight.sees(unit.pos()) {
-                    continue;
-                }
-                match stacks.iter_mut().find(|g| g.at == unit.pos()) {
-                    Some(g) => g.count += 1,
-                    None => stacks.push(Ghost { at: unit.pos(), side: unit.side(), count: 1, round }),
-                }
-            }
+            // (In the order they are first met, as they were when each was
+            // looked for in the list: by hex now, the list of every side's
+            // stacks gone down for every unit seen.)
+            // (The others' stacks it sees, in the order their first units
+            // come: gathered once for all the sides, `everyone`.)
+            let stacks: Vec<Ghost> = everyone
+                .iter()
+                .filter(|(at, _)| sight.sees(*at))
+                .filter_map(|(at, sides)| {
+                    let mut others = sides.iter().filter(|(s, _)| *s != side);
+                    let (first, n) = others.next()?;
+                    let count = n + others.map(|(_, n)| n).sum::<usize>();
+                    Some(Ghost { at: *at, side: *first, count, round })
+                })
+                .collect();
             // A side is told when it loses a city: it knows who took it.
             let holders: Vec<(Hex, Side, u32)> = self
                 .map
@@ -3802,20 +3883,36 @@ impl Game {
     /// hex first) and out of their sight remember it where it went into the
     /// fog.
     fn seen_leaving(&mut self, side: Side, way: &[Hex], count: usize) {
-        if !self.setup.fog.on() || way.len() < 2 {
+        self.seen_leaving_all(side, &[(way, count)]);
+    }
+
+    /// [`seen_leaving`](Self::seen_leaving) of stacks of `side` that went
+    /// each its way at once (from several hexes, one order): those that go
+    /// into the fog on the same hex are one stack there, of them all.
+    fn seen_leaving_all(&mut self, side: Side, ways: &[(&[Hex], usize)]) {
+        if !self.setup.fog.on() {
             return;
         }
         let round = self.round;
         let others: Vec<Side> = self.setup.seats.iter().map(|s| s.side).filter(|s| *s != side).collect();
         for other in others {
             let sight = self.sight(other);
-            let Some(last) = way.iter().rposition(|h| sight.sees(*h)) else { continue };
-            let Some(&into) = way.get(last + 1) else { continue };
-            if let Some(memory) = self.memory.get_mut(other.index()) {
+            let mut into: Vec<(Hex, usize)> = Vec::new();
+            for (way, count) in ways.iter().filter(|(way, _)| way.len() >= 2) {
+                let Some(last) = way.iter().rposition(|h| sight.sees(*h)) else { continue };
+                let Some(&at) = way.get(last + 1) else { continue };
+                match into.iter_mut().find(|(h, _)| *h == at) {
+                    Some((_, n)) => *n += count,
+                    None => into.push((at, *count)),
+                }
+            }
+            if let (false, Some(memory)) = (into.is_empty(), self.memory.get_mut(other.index())) {
                 // (Remembered otherwise than by noting what is seen.)
                 self.noted = None;
-                memory.retain(|g| g.at != into);
-                memory.push(Ghost { at: into, side, count, round });
+                for (at, count) in into {
+                    memory.retain(|g| g.at != at);
+                    memory.push(Ghost { at, side, count, round });
+                }
             }
         }
     }

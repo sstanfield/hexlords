@@ -15,15 +15,64 @@ use super::terrain::{MoveCost, TileType};
 use super::units::{Side, Unit};
 
 /// The cheapest movement cost from an origin to each hex within a limit.
-#[derive(Clone, Debug, Eq, PartialEq)]
+///
+/// Kept as the box of rows and columns around the hexes in reach, not the
+/// whole map's: a range is a few dozen hexes, and kept by the thousand
+/// (the planners' `memo`), each of them the map's size was much of the time
+/// a game took, made and let go.
+#[derive(Clone, Debug)]
 pub struct MoveRange {
     origin: Hex,
-    cols: u16,
-    /// Row-major, like the map's tiles. `None`: out of reach (or the origin).
+    /// The box's first row and column, and its width.
+    row0: u16,
+    col0: u16,
+    width: u16,
+    /// Row-major within the box. `None`: out of reach (or the origin).
     cost: Vec<Option<u32>>,
 }
 
+impl PartialEq for MoveRange {
+    /// The same origin and the same hexes in reach at the same costs (in
+    /// boxes of whatever size).
+    fn eq(&self, other: &MoveRange) -> bool {
+        self.origin == other.origin && self.reachable().eq(other.reachable())
+    }
+}
+
+impl Eq for MoveRange {}
+
 impl MoveRange {
+    /// A range from what costs what on a whole map of `cols` columns
+    /// (row-major: `None`, out of reach), kept as its box.
+    fn of_map(origin: Hex, cols: u16, full: &[Option<u32>]) -> MoveRange {
+        let cols_n = usize::from(cols).max(1);
+        let reached = || full.iter().enumerate().filter(|(_, c)| c.is_some()).map(|(i, _)| (i / cols_n, i % cols_n));
+        let (mut rows, mut cols_in) = ((usize::MAX, 0), (usize::MAX, 0));
+        for (row, col) in reached() {
+            (rows.0, rows.1) = (rows.0.min(row), rows.1.max(row));
+            (cols_in.0, cols_in.1) = (cols_in.0.min(col), cols_in.1.max(col));
+        }
+        MoveRange::boxed(origin, (rows, cols_in), |row, col| full[row * cols_n + col])
+    }
+
+    /// The range of the hexes in the box `(rows, cols)` (first and last of
+    /// each; an empty one if the first is `usize::MAX`), each at `cost`.
+    fn boxed(
+        origin: Hex,
+        (rows, cols): ((usize, usize), (usize, usize)),
+        cost: impl Fn(usize, usize) -> Option<u32>,
+    ) -> MoveRange {
+        if rows.0 == usize::MAX || cols.0 == usize::MAX || rows.0 > rows.1 || cols.0 > cols.1 {
+            return MoveRange { origin, row0: 0, col0: 0, width: 0, cost: Vec::new() };
+        }
+        let width = cols.1 - cols.0 + 1;
+        let cells: Vec<Option<u32>> = (rows.0..=rows.1)
+            .flat_map(|row| (cols.0..=cols.1).map(move |col| (row, col)))
+            .map(|(r, c)| cost(r, c))
+            .collect();
+        MoveRange { origin, row0: rows.0 as u16, col0: cols.0 as u16, width: width as u16, cost: cells }
+    }
+
     /// Where the unit stood when the range was computed.
     pub fn origin(&self) -> Hex {
         self.origin
@@ -32,26 +81,52 @@ impl MoveRange {
     /// The movement points it takes to get to `hex`, if it can be reached. The
     /// origin itself has no cost: it is `None`, like every hex out of reach.
     pub fn cost(&self, hex: Hex) -> Option<u32> {
-        if hex.col >= self.cols {
+        if hex.row < self.row0 || hex.col < self.col0 || hex.col - self.col0 >= self.width {
             return None;
         }
-        *self.cost.get(usize::from(hex.row) * usize::from(self.cols) + usize::from(hex.col))?
+        let (row, col) = (usize::from(hex.row - self.row0), usize::from(hex.col - self.col0));
+        *self.cost.get(row * usize::from(self.width) + col)?
+    }
+
+    /// The box's last row (one past it), for going over it.
+    fn rows_end(&self) -> usize {
+        let width = usize::from(self.width);
+        if width == 0 { usize::from(self.row0) } else { usize::from(self.row0) + self.cost.len() / width }
     }
 
     /// Where two units can both go (a stack): the hexes in both ranges, at the
     /// dearer of the two costs.
     pub fn both(&self, other: &MoveRange) -> MoveRange {
-        let cost = self.cost.iter().zip(&other.cost).map(|(a, b)| Some((*a)?.max((*b)?))).collect();
-        MoveRange { origin: self.origin, cols: self.cols, cost }
+        let rows = (usize::from(self.row0.max(other.row0)), self.rows_end().min(other.rows_end()));
+        let cols = (
+            usize::from(self.col0.max(other.col0)),
+            (usize::from(self.col0) + usize::from(self.width)).min(usize::from(other.col0) + usize::from(other.width)),
+        );
+        if rows.0 >= rows.1 || cols.0 >= cols.1 {
+            return MoveRange::boxed(self.origin, ((usize::MAX, 0), (usize::MAX, 0)), |_, _| None);
+        }
+        MoveRange::boxed(self.origin, ((rows.0, rows.1 - 1), (cols.0, cols.1 - 1)), |row, col| {
+            let hex = Hex::new(row as u16, col as u16);
+            Some(self.cost(hex)?.max(other.cost(hex)?))
+        })
+    }
+
+    /// The cost of every hex of `map`, row-major (a test's, against a
+    /// search of its own).
+    #[cfg(test)]
+    fn whole(&self, map: &Map) -> Vec<Option<u32>> {
+        let hexes = (0..map.rows()).flat_map(|row| (0..map.cols()).map(move |col| Hex::new(row, col)));
+        hexes.map(|hex| self.cost(hex)).collect()
     }
 
     /// Every hex in reach, with its cost, in row-major order.
     pub fn reachable(&self) -> impl Iterator<Item = (Hex, u32)> + '_ {
-        let cols = usize::from(self.cols);
+        let width = usize::from(self.width).max(1);
+        let (row0, col0) = (usize::from(self.row0), usize::from(self.col0));
         self.cost
             .iter()
             .enumerate()
-            .filter_map(move |(i, c)| c.map(|c| (Hex::new((i / cols) as u16, (i % cols) as u16), c)))
+            .filter_map(move |(i, c)| c.map(|c| (Hex::new((row0 + i / width) as u16, (col0 + i % width) as u16), c)))
     }
 }
 
@@ -68,11 +143,7 @@ pub fn compute_range(map: &Map, unit: &Unit) -> MoveRange {
             let steps = |from: Hex, to: Hex| attack_or_step(map, side, costs, from, to);
             reach_with(map, unit.pos(), &steps, unit.movement, &|hex| passage(map, side, hex))
         }
-        None => MoveRange {
-            origin: unit.pos(),
-            cols: map.cols(),
-            cost: vec![None; usize::from(map.rows()) * usize::from(map.cols())],
-        },
+        None => MoveRange::of_map(unit.pos(), map.cols(), &[]),
     }
 }
 
@@ -428,18 +499,69 @@ pub fn path_with(
 
 /// The same, with what each hex is to the one who moves (see [`passage`]).
 pub fn reach_with(map: &Map, origin: Hex, steps: Steps, limit: u32, passage: &dyn Fn(Hex) -> Passage) -> MoveRange {
+    if !map.contains(origin) {
+        return MoveRange::of_map(origin, map.cols(), &[]);
+    }
+    // (In a scratch grid kept from search to search, as long as no search
+    // is under way in this one's steps: the map's size made and cleared
+    // for every range was much of a game's time.)
+    SCRATCH.with(|scratch| match scratch.try_borrow_mut() {
+        Ok(mut grid) => search_range(map, origin, (steps, limit, passage), &mut grid),
+        Err(_) => search_range(map, origin, (steps, limit, passage), &mut Scratch::default()),
+    })
+}
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default());
+}
+
+/// A grid of costs as large as the map, kept between searches: a cell is
+/// of this search if its mark is this search's, so nothing is cleared.
+#[derive(Default)]
+struct Scratch {
+    search: u32,
+    mark: Vec<u32>,
+    best: Vec<u32>,
+}
+
+impl Scratch {
+    /// Begin a search on a map of `size` hexes.
+    fn begin(&mut self, size: usize) {
+        if self.mark.len() < size {
+            self.mark.resize(size, 0);
+            self.best.resize(size, 0);
+        }
+        self.search = self.search.wrapping_add(1);
+        if self.search == 0 {
+            self.mark.fill(0);
+            self.search = 1;
+        }
+    }
+
+    fn get(&self, i: usize) -> Option<u32> {
+        (self.mark[i] == self.search).then(|| self.best[i])
+    }
+
+    fn set(&mut self, i: usize, cost: u32) {
+        (self.mark[i], self.best[i]) = (self.search, cost);
+    }
+}
+
+/// `reach_with`'s search, in `grid`.
+fn search_range(
+    map: &Map,
+    origin: Hex,
+    (steps, limit, passage): (Steps, u32, &dyn Fn(Hex) -> Passage),
+    grid: &mut Scratch,
+) -> MoveRange {
     let cols = usize::from(map.cols());
     let index = |h: Hex| usize::from(h.row) * cols + usize::from(h.col);
-    let mut best: Vec<Option<u32>> = vec![None; usize::from(map.rows()) * cols];
-    let mut range = MoveRange { origin, cols: map.cols(), cost: Vec::new() };
-    if !map.contains(origin) {
-        range.cost = best;
-        return range;
-    }
-    best[index(origin)] = Some(0);
+    grid.begin(usize::from(map.rows()) * cols);
+    grid.set(index(origin), 0);
+    let (mut rows, mut cols_in) = ((usize::MAX, 0), (usize::MAX, 0));
     let mut queue = BinaryHeap::from([Reverse((0u32, origin))]);
     while let Some(Reverse((spent, hex))) = queue.pop() {
-        if best[index(hex)] != Some(spent) {
+        if grid.get(index(hex)) != Some(spent) {
             continue; // a cheaper way here was found after this entry was queued
         }
         if hex != origin && passage(hex) == Passage::Stop {
@@ -451,15 +573,20 @@ pub fn reach_with(map: &Map, origin: Hex, steps: Steps, limit: u32, passage: &dy
             }
             let Some(step) = steps(hex, next) else { continue };
             let total = spent + u32::from(step);
-            if total <= limit && best[index(next)].is_none_or(|old| total < old) {
-                best[index(next)] = Some(total);
+            if total <= limit && grid.get(index(next)).is_none_or(|old| total < old) {
+                grid.set(index(next), total);
+                let (row, col) = (usize::from(next.row), usize::from(next.col));
+                (rows.0, rows.1) = (rows.0.min(row), rows.1.max(row));
+                (cols_in.0, cols_in.1) = (cols_in.0.min(col), cols_in.1.max(col));
                 queue.push(Reverse((total, next)));
             }
         }
     }
-    best[index(origin)] = None;
-    range.cost = best;
-    range
+    let at = index(origin);
+    MoveRange::boxed(origin, (rows, cols_in), |row, col| {
+        let i = row * cols + col;
+        if i == at { None } else { grid.get(i) }
+    })
 }
 
 /// One of the units that go together (`reach_together`): what each hex is
@@ -503,11 +630,8 @@ impl Together {
     /// dearest for.
     pub fn range(&self) -> MoveRange {
         let cost = |leg: &usize| (self.legs[*leg].share * u64::from(self.least)).div_ceil(WHOLE).max(1) as u32;
-        MoveRange {
-            origin: self.origin,
-            cols: self.cols,
-            cost: self.best.iter().map(|b| b.as_ref().map(cost)).collect(),
-        }
+        let full: Vec<Option<u32>> = self.best.iter().map(|b| b.as_ref().map(cost)).collect();
+        MoveRange::of_map(self.origin, self.cols, &full)
     }
 
     /// The way to `to` that leaves them most: each hex after the origin,
@@ -970,7 +1094,7 @@ mod tests {
         assert_eq!(range.cost(Hex::new(10, 16)), Some(9));
         assert_eq!(range.cost(Hex::new(9, 10)), None, "the river beside the bridge");
         assert_eq!(range.cost(Hex::new(9, 14)), None, "the mountains beside the pass");
-        assert_eq!(range.cost, brute_force(&map, Hex::new(10, 8), &foot(), 12));
+        assert_eq!(range.whole(&map), brute_force(&map, Hex::new(10, 8), &foot(), 12));
         // Take the bridge away and the far bank is out of reach.
         map.tile_mut(bridge).unwrap().road = false;
         assert_eq!(reach(&map, Hex::new(10, 8), &foot(), 12).cost(Hex::new(10, 11)), None);
