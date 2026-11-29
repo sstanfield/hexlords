@@ -179,6 +179,10 @@ pub struct Editor {
     units: Records,
     cities: Records,
     has_records: bool,
+    /// Why a file of the map directory's units or cities could not be read
+    /// (not text, not to be opened), if one could not: the map is edited as
+    /// its terrain alone, and that file is never written over.
+    unreadable: Option<String>,
     mode: Mode,
     panel: Option<Panel>,
     /// The city and the kind of unit chosen (their records' places), and how
@@ -262,6 +266,7 @@ impl Editor {
             units: Records::empty("unit"),
             cities: Records::empty("city"),
             has_records: false,
+            unreadable: None,
             mode: Mode::Terrain,
             panel: None,
             city: None,
@@ -513,7 +518,13 @@ impl Editor {
         let Some(dir) = self.autosave_dir().filter(|d| d.join(scenario::TERRAIN_FILE).is_file()) else { return };
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
         let Some(terrain) = read(scenario::TERRAIN_FILE) else { return };
-        let (units, cities) = (read(scenario::UNITS_FILE), read(scenario::CITIES_FILE));
+        // (Of a map whose units or cities cannot be read, the terrain alone:
+        // they are not edited, nor written.)
+        let unreadable = self.unreadable.clone();
+        let (units, cities) = match unreadable {
+            None => (read(scenario::UNITS_FILE), read(scenario::CITIES_FILE)),
+            Some(_) => (None, None),
+        };
         let same = terrain == self.map().to_text()
             && units.as_deref().is_none_or(|u| u == self.units.to_text())
             && cities.as_deref().is_none_or(|c| c == self.cities.to_text());
@@ -532,6 +543,7 @@ impl Editor {
         self.replace_map(map, path.clone());
         // (The map's set of pictures, which `replace_map` let go.)
         self.find_pictures();
+        self.unreadable = unreadable;
         if let (Some(u), Some(c)) = (units, cities) {
             (self.units, self.cities, self.has_records) =
                 (Records::parse("unit", &u), Records::parse("city", &c), true);
@@ -961,6 +973,7 @@ impl Editor {
         self.screen.set_game(Game::new(map));
         self.screen.pictures = None;
         (self.units, self.cities, self.has_records) = (Records::empty("unit"), Records::empty("city"), false);
+        self.unreadable = None;
         (self.city, self.unit, self.moving) = (None, None, None);
         self.drafts.clear();
         self.history.clear();
@@ -1153,11 +1166,31 @@ impl Editor {
     }
 
     /// Read a map directory's units and cities, and make the map again from
-    /// them (its cities, in their sides' colors).
+    /// them (its cities, in their sides' colors). One that is not there is
+    /// none yet. One that is there but cannot be read (not text, not to be
+    /// opened) is not taken for empty, which Save would write over it: the
+    /// map is edited as its terrain alone, and Save writes its terrain.
     fn load_records(&mut self, dir: &Path) {
-        let read = |name: &str| hexlords::files::read_to_string(&dir.join(name)).unwrap_or_default();
-        self.units = Records::parse("unit", &read(scenario::UNITS_FILE));
-        self.cities = Records::parse("city", &read(scenario::CITIES_FILE));
+        let read = |name: &str| match hexlords::files::read_to_string(&dir.join(name)) {
+            Ok(text) => Ok(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            Err(e) => Err(format!("{}: {e}", dir.join(name).display())),
+        };
+        let (units, cities) = match (read(scenario::UNITS_FILE), read(scenario::CITIES_FILE)) {
+            (Ok(units), Ok(cities)) => (units, cities),
+            (Err(e), _) | (_, Err(e)) => {
+                let why = format!(
+                    "{e}. The map is edited as its terrain alone: its units and cities are not, and Save writes \
+                     only its terrain ({}), not their files",
+                    scenario::TERRAIN_FILE
+                );
+                self.message = why.clone();
+                self.unreadable = Some(why);
+                return;
+            }
+        };
+        self.units = Records::parse("unit", &units);
+        self.cities = Records::parse("city", &cities);
         self.has_records = true;
         if let Err(e) = self.rebuild() {
             self.message = format!("The map's files: {e}");
@@ -1202,6 +1235,11 @@ impl Editor {
         &mut self,
         change: impl FnOnce(&mut Records, &mut Records) -> Result<(), String>,
     ) -> Result<bool, String> {
+        if let Some(why) = &self.unreadable {
+            let why = format!("the units and cities are not edited: {why}");
+            self.message = format!("Not changed: {why}");
+            return Err(why);
+        }
         let before = self.texts();
         let (mut units, mut cities) = (self.units.clone(), self.cities.clone());
         if let Err(e) = change(&mut units, &mut cities) {
@@ -1331,6 +1369,7 @@ impl Editor {
             pictures: &self.pictures,
             note: &self.message,
             terrain_only: !self.has_records,
+            unreadable: self.unreadable.as_deref(),
             city_draft: city_draft.as_ref().map(|(r, why)| (r, why.as_str())),
             unit_draft: unit_draft.as_ref().map(|(r, why)| (r, why.as_str())),
         };

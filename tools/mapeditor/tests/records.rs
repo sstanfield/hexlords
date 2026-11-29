@@ -242,6 +242,53 @@ fn undo_takes_back_the_newest_first_a_draft_or_a_step() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The review, 2026-11-29: a units.txt that could not be read (not UTF-8)
+/// was taken for an empty one, and the next Save wrote it empty. It is not
+/// edited now, and never written.
+#[test]
+fn a_records_file_that_cannot_be_read_is_never_written() {
+    let dir = copy("continent");
+    let file = dir.join(scenario::UNITS_FILE);
+    let mut bytes = std::fs::read(&file).unwrap();
+    bytes.extend_from_slice(b"# \xff\xfe not UTF-8\n");
+    std::fs::write(&file, &bytes).unwrap();
+    let cities = std::fs::read(dir.join(scenario::CITIES_FILE)).unwrap();
+    let mut e = open(&dir);
+    assert!(e.message().contains("units.txt") && e.message().contains("terrain alone"), "{}", e.message());
+    assert!(e.units().records.is_empty() && e.cities().records.is_empty());
+    // The cities' panel says why; adding a city (on a city's tile) is refused.
+    hexlords::script::run(&mut e, "cursor:13:7").unwrap();
+    push(&mut e, "mode_cities");
+    assert!(find(&e, forms::PANEL_ID).is_some());
+    push(&mut e, forms::ADD_CITY_ID);
+    assert!(e.message().starts_with("Not changed: the units and cities are not edited"), "{}", e.message());
+    assert!(e.cities().records.is_empty());
+    // The terrain is painted; the change kept, and restored when the map
+    // is opened again, as its terrain alone still.
+    let keep = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("autosaves_unread_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&keep);
+    e.keep_autosaves_in(keep.clone());
+    push(&mut e, "mode_terrain");
+    hexlords::script::run(&mut e, "press:terrain_m,cursor:20:20,enter").unwrap();
+    drop(e);
+    let mut e = open(&dir);
+    e.keep_autosaves_in(keep.clone());
+    assert!(e.message().starts_with("Restored"), "{}", e.message());
+    hexlords::script::run(&mut e, "cursor:13:7").unwrap();
+    push(&mut e, "mode_cities");
+    push(&mut e, forms::ADD_CITY_ID);
+    assert!(e.message().starts_with("Not changed: the units and cities are not edited"), "{}", e.message());
+    // Saved: the terrain; the units and cities are as they were.
+    e.save();
+    assert!(e.message().starts_with("Saved "), "{}", e.message());
+    assert_eq!(std::fs::read(&file).unwrap(), bytes, "units.txt is not written");
+    assert_eq!(std::fs::read(dir.join(scenario::CITIES_FILE)).unwrap(), cities);
+    let terrain = hexlords::state::Map::load(&dir.join(scenario::TERRAIN_FILE)).unwrap();
+    assert_eq!(terrain.tile(Hex::new(20, 20)).unwrap().kind, hexlords::state::TileType::Mountain);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&keep);
+}
+
 #[test]
 fn enter_in_a_field_keeps_it() {
     let dir = copy("continent");
