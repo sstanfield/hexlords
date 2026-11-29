@@ -215,6 +215,8 @@ struct Draft {
     /// What the form said.
     read: Vec<(String, Vec<String>)>,
     why: String,
+    /// When it was made, among the steps of the history (`History::stamp`).
+    stamp: u64,
 }
 
 fn terrain_id(kind: TileType) -> TbId {
@@ -714,8 +716,10 @@ impl Editor {
     pub fn undo(&mut self) {
         self.keep_forms();
         self.stroke = None;
-        // An edit the game could not read is the newest of all: it goes first.
-        if let Some(draft) = self.drafts.pop() {
+        // An edit the game could not read, if it is newer than the last
+        // step, goes first.
+        let newest = self.history.newest();
+        if let Some(draft) = self.drafts.pop_if(|d| newest.is_none_or(|n| d.stamp > n)) {
             self.message = format!("Undid the edit that was not in the map ({})", draft.why);
             self.show_panel();
             return;
@@ -1503,7 +1507,8 @@ impl Editor {
         let kept = if form == 'c' { self.keep_city(i, &read) } else { self.keep_unit(i, &read) };
         if let Err(why) = kept {
             self.message = format!("Not in the map: {why}");
-            self.drafts.push(Draft { form, head, read, why });
+            let stamp = self.history.stamp();
+            self.drafts.push(Draft { form, head, read, why, stamp });
         }
         true
     }

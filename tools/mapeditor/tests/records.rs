@@ -208,6 +208,40 @@ fn what_the_game_cannot_read_stays_in_its_field_with_why() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The review, 2026-11-29: Undo took a draft back first however old it
+/// was, before the strokes of the brush made since.
+#[test]
+fn undo_takes_back_the_newest_first_a_draft_or_a_step() {
+    let dir = copy("continent");
+    let mut e = open(&dir);
+    push(&mut e, "mode_cities");
+    put(&mut e, 'c', "side", 0, "mauve");
+    leave(&mut e);
+    assert_eq!(e.drafts().len(), 1);
+    // Strokes of the brush, after it.
+    push(&mut e, "mode_terrain");
+    let hex = Hex::new(20, 20);
+    let was = e.map().tile(hex).unwrap().kind;
+    hexlords::script::run(&mut e, "press:terrain_m,cursor:20:20,enter,cursor:21:20,enter").unwrap();
+    assert_eq!(e.map().tile(hex).unwrap().kind, hexlords::state::TileType::Mountain);
+    e.undo();
+    e.undo();
+    assert_eq!(e.drafts().len(), 1, "the strokes went first: {}", e.message());
+    assert_eq!(e.map().tile(hex).unwrap().kind, was);
+    e.undo();
+    assert!(e.drafts().is_empty(), "then the draft");
+    assert!(e.message().starts_with("Undid the edit that was not in the map"), "{}", e.message());
+    // A draft made after a step goes before it.
+    hexlords::script::run(&mut e, "cursor:20:20,enter").unwrap();
+    push(&mut e, "mode_cities");
+    put(&mut e, 'c', "side", 0, "mauve");
+    leave(&mut e);
+    e.undo();
+    assert!(e.drafts().is_empty());
+    assert_eq!(e.map().tile(hex).unwrap().kind, hexlords::state::TileType::Mountain);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn enter_in_a_field_keeps_it() {
     let dir = copy("continent");
