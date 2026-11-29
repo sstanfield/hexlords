@@ -36,7 +36,7 @@ const FASTEST_MS: u64 = 150;
 const BATTLE_MS: u64 = 6000;
 /// A card's width, its icon's size, and the space between things, in dp.
 const CARD_DP: i32 = 76;
-const ICON_DP: i32 = 36;
+const ICON_DP: i32 = 48;
 const SPACING_DP: i32 = 6;
 /// How many lines the outcome has room for.
 const OUTCOME_LINES: usize = 6;
@@ -222,7 +222,11 @@ impl BattleWindow {
             // In the row as they stand in a line, however the battle is
             // fought (`line_order`); the cards are kept in the fight's
             // order, which is what its exchanges name.
+            // On a stripe of its side's color, showing between the cards and
+            // at the row's ends.
             let row = build::row(ui, c, dp(ui, 4));
+            let side = if which == ATTACKERS { fight.attacker } else { fight.defender };
+            ui.set_skin(row, TbId::new(stripe_skin(side)));
             let mut made: Vec<(usize, Card)> = Vec::new();
             for i in line_order(units) {
                 let icon = icons[which].get(i).cloned().unwrap_or_default();
@@ -476,6 +480,23 @@ impl BattleWindow {
     }
 }
 
+/// The skin element of `side`'s stripe under its row of cards
+/// (`assets/skin/hexlords.tb.txt`: a background of its `side_color`).
+pub fn stripe_skin(side: crate::state::Side) -> &'static str {
+    use crate::state::Side;
+    match side {
+        Side::Black => "SideStripeBlack",
+        Side::White => "SideStripeWhite",
+        Side::Red => "SideStripeRed",
+        Side::Green => "SideStripeGreen",
+        Side::Blue => "SideStripeBlue",
+        Side::Orange => "SideStripeOrange",
+        Side::Yellow => "SideStripeYellow",
+        Side::Purple => "SideStripePurple",
+        Side::Grey => "SideStripeGrey",
+    }
+}
+
 /// A unit's card, made in `row`: its icon, name, strength and hits.
 fn card(ui: &mut Ui, row: WidgetId, id: &str, unit: &Combatant, icon: ImageHandle) -> Option<Card> {
     let resource = format!(
@@ -517,4 +538,29 @@ fn card(ui: &mut Ui, row: WidgetId, id: &str, unit: &Combatant, icon: ImageHandl
     // Room for the marks, none yet.
     ui.set_text(hits, " ");
     Some(Card { root, hits })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stripe_skin;
+    use crate::render::side_color;
+    use crate::state::Side;
+
+    /// Each side's stripe is in its color, as its units' discs on the map
+    /// (`side_color`): the skin file says it, and this test holds the two
+    /// together.
+    #[test]
+    fn each_sides_stripe_is_its_color() {
+        let skin =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/skin/hexlords.tb.txt")).unwrap();
+        let lines: Vec<&str> = skin.lines().map(str::trim).collect();
+        for side in Side::PLAYERS.into_iter().chain([Side::Grey]) {
+            let at = lines.iter().position(|l| *l == stripe_skin(side)).unwrap_or_else(|| panic!("{side:?}"));
+            let color = lines[at + 1].strip_prefix("background-color #").unwrap_or_else(|| panic!("{side:?}"));
+            let byte = |i: usize| u8::from_str_radix(&color[i..i + 2], 16).unwrap();
+            let want = side_color(side).map(|c| (c * 255.0).round() as u8);
+            assert_eq!([byte(0), byte(2), byte(4)], want, "{side:?}");
+            assert_eq!(&color[6..8], "ff", "{side:?}: solid");
+        }
+    }
 }

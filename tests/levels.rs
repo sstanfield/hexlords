@@ -327,10 +327,11 @@ fn the_ring_says_the_level() {
     use hexlords::render::map_renderer::{ELITE_RING, RING_COLOR, VETERAN_RING, level_ring};
     use hexlords::render::unit_icon::unit_icon;
     assert_eq!([1, 2, 3].map(|l| level_ring(l).0), [RING_COLOR, VETERAN_RING, ELITE_RING]);
-    // The icon's edge, halfway down its left: the ring's color.
+    // On the map the ring; on the icon, the ribbon across its top left
+    // corner, in the same color (the owner's word, 2026-11-29).
     let edge = |level: u8| {
         let icon = unit_icon(None, Side::Red, level, 40);
-        let i = (20 * 40 + 1) * 4;
+        let i = (5 * 40 + 5) * 4;
         [icon.rgba[i], icon.rgba[i + 1], icon.rgba[i + 2]]
     };
     let byte = |c: [f32; 4]| [c[0], c[1], c[2]].map(|v| (v * 255.0).round() as u8);

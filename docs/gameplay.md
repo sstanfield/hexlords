@@ -365,7 +365,11 @@ and the rules use integers, not floats.
      hex, if they are more than its own: a captain with riders rides
      (`Map::reset_move_points`).
    - What shows: a unit's ring is silver for a veteran (or a captain of
-     level 2) and gold for elite (level 3), on the map and on its icons; the
+     level 2) and gold for elite (level 3) on the map, and its icon in the
+     panels has a ribbon of that color across its corner (the icons are
+     the kind's picture alone, as large as the box lets it be; the owner's
+     word, 2026-11-29: "ditch the circle and give all the space possible to
+     the unit icon"); the
      panels say its rank, its experience and what it needs for the next
      level, and its blessing; the log tells of each level, blessing and
      captain. A captain's card in a battle shows its name.
@@ -707,9 +711,12 @@ changed.
   outlined as before; V (the View menu, Options) switches between every
   stack's orders and the selected stack's only. A stack with a commander
   shows the commander's sign, whoever of it is selected, and a commander
-  in one of its side's cities has its pip ringed light. A battle shown as
+  in one of its side's cities is a pennant among its garrison's pips
+  (which stand on a plate, grey for white and yellow; so do a stack's in
+  the field). A battle shown as
   it happens rings its hex in orange, which flashes red while the battle
-  is played out; in its window each stack stands the same way whatever
+  is played out; in its window each side's row of cards is on a stripe of
+  its color, and each stack stands the same way whatever
   order it was in and however the battle is fought, from its weakest to
   its strongest with its commander on the right (the owner, 2026-11-22;
   `battle_window::line_order`); the battle's window goes clear of the hex: to the first

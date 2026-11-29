@@ -6,7 +6,7 @@
 
 mod common;
 
-use hexlords::battle_window::line_order;
+use hexlords::battle_window::{line_order, stripe_skin};
 use hexlords::game::Game;
 use hexlords::options_window::Options;
 use hexlords::session::Session;
@@ -68,6 +68,33 @@ fn each_stack_stands_from_its_weakest_to_its_strongest_with_its_commander_on_the
         assert_eq!(blue[..2], ["Levy", "Soldiers"], "{system:?}: {blue:?}");
         assert!(!kinds.contains(&blue[2].as_str()), "{system:?}: {blue:?}");
     }
+}
+
+/// The owner's word, 2026-11-29: "draw each row of icons on a stripe of
+/// the sides color with enough showing (at least at the ends) to make the
+/// sides clear": each row of cards on its side's stripe.
+#[test]
+fn each_row_of_cards_is_on_a_stripe_of_its_sides_color() {
+    let mut s =
+        Session::with_options(&common::assets(), Size::new(1024, 768), 96, game(System::Lines), Options::manual())
+            .unwrap();
+    for hex in [FROM, HOLD] {
+        s.screen.view.center_on(hex);
+        let p = common::pixel_of(&s, hex);
+        common::click(&mut s, p);
+    }
+    assert!(s.battle().is_some());
+    let ui = &s.screen.ui;
+    let row_skin = |card: &str| {
+        let card = common::widget(&s, card);
+        ui.parent(card).and_then(|row| ui.node(row)).map(|n| n.skin())
+    };
+    assert_eq!(row_skin("card_a_0"), Some(turbo_ferret::TbId::new(stripe_skin(Side::Red))));
+    assert_eq!(row_skin("card_d_0"), Some(turbo_ferret::TbId::new(stripe_skin(Side::Blue))));
+    // The stripe shows past the cards at the row's ends.
+    let card = s.screen.area(common::widget(&s, "card_a_0"));
+    let row = s.screen.area(ui.parent(common::widget(&s, "card_a_0")).unwrap());
+    assert!(card.x - row.x >= 6, "{card:?} in {row:?}");
 }
 
 #[test]

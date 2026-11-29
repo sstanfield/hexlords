@@ -139,6 +139,37 @@ elements
 		padding 4 4
 	HitMark
 		text-color #ff4a3d
+	# A side's stripe under its row of cards in a battle, in its color (the owner's
+	# word, 2026-11-29: "draw each row of icons on a stripe of the sides color with
+	# enough showing (at least at the ends) to make the sides clear"). The colors are
+	# `side_color`'s: a test holds them together (`battle_window::stripe_skin`).
+	SideStripeBlack
+		background-color #242429ff
+		padding 6 12
+	SideStripeWhite
+		background-color #edede6ff
+		padding 6 12
+	SideStripeRed
+		background-color #c72b21ff
+		padding 6 12
+	SideStripeGreen
+		background-color #2b8c40ff
+		padding 6 12
+	SideStripeBlue
+		background-color #2e59c7ff
+		padding 6 12
+	SideStripeOrange
+		background-color #e8801fff
+		padding 6 12
+	SideStripeYellow
+		background-color #edcc33ff
+		padding 6 12
+	SideStripePurple
+		background-color #8540a3ff
+		padding 6 12
+	SideStripeGrey
+		background-color #8c8c8cff
+		padding 6 12
 	# A field's caret (the owner's word, 2026-11-26: "the cursor on edit
 	# fields is very hard to see"), and what is selected in it: Turbo Ferret
 	# draws both with this element. Bright amber.

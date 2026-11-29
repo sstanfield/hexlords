@@ -1,8 +1,11 @@
 //! The panels' small pictures: a coin for the treasury ([`coin_icon`]), a
 //! city by the count of the side's cities ([`city_icon`]), and
-//! a unit's icon: the disc of its side's color with the dark
-//! ring around it and its kind's picture on it, as the map draws a unit, but
-//! round (the map squeezes it with the hex) and filled to the edge. Drawn on
+//! a unit's icon: its kind's picture as large as the icon is, a ribbon
+//! across its corner for a veteran or an elite (the owner's word,
+//! 2026-11-29: "ditch the circle and give all the space possible to the unit
+//! icon ... For veteran and elite use a small silver ribbon in corner for vet
+//! and/or a gold for elite"); a stack is of one side, which the panels say
+//! once, not on each icon. Drawn on
 //! the CPU into the pixels of the size the panel shows, so the UI only copies
 //! it (Turbo Ferret's images are not scaled smoothly).
 //!
@@ -10,12 +13,12 @@
 
 use turbo_ferret::{Image, Size};
 
-use super::map_renderer::{DISC_RADIUS, level_ring, side_color};
+use super::map_renderer::{DISC_RADIUS, ELITE_RING, RING_COLOR, VETERAN_RING, level_ring, side_color};
 use crate::state::Side;
 
-/// How far the drawn part of the picture reaches from the disc's middle
-/// toward its ring, at most.
-const PICTURE_REACH: f32 = 0.9;
+/// How much of the icon the drawn part of the picture spans, across its
+/// longer side (a sliver of room, so that it does not touch the box).
+const PICTURE_FILL: f32 = 0.96;
 /// A pixel of the picture with less alpha than this is not part of what is drawn.
 const DRAWN: u8 = 8;
 /// Samples taken across and down each pixel of the icon.
@@ -25,10 +28,10 @@ const SAMPLES: usize = 4;
 type Premul = [f32; 4];
 
 /// The part of a picture that is drawn (its pixels that are not nearly
-/// transparent): the middle of the box around them, and how far from that
-/// middle the farthest of them reaches, in pixels. `None` for a picture that
-/// is all transparent, or has fewer bytes than its size.
-fn drawn_part(picture: &Image) -> Option<([f32; 2], f32)> {
+/// transparent): the middle of the box around them, and that box's half
+/// width and half height, in pixels. `None` for a picture that is all
+/// transparent, or has fewer bytes than its size.
+fn drawn_part(picture: &Image) -> Option<([f32; 2], [f32; 2])> {
     let (w, h) = (picture.size.w.max(0) as usize, picture.size.h.max(0) as usize);
     if picture.rgba.len() < w * h * 4 {
         return None;
@@ -39,13 +42,7 @@ fn drawn_part(picture: &Image) -> Option<([f32; 2], f32)> {
         Some(b.map_or([x, y, x, y], |[l, t, r, b]| [l.min(x), t.min(y), r.max(x), b.max(y)]))
     })?;
     let middle = [(left + right + 1) as f32 / 2.0, (top + bottom + 1) as f32 / 2.0];
-    // To the pixel's far corner.
-    let reach = |(x, y): (usize, usize)| {
-        let dx = (x as f32 + 0.5 - middle[0]).abs() + 0.5;
-        let dy = (y as f32 + 0.5 - middle[1]).abs() + 0.5;
-        (dx * dx + dy * dy).sqrt()
-    };
-    Some((middle, pixels().map(reach).fold(0.0, f32::max)))
+    Some((middle, [(right + 1 - left) as f32 / 2.0, (bottom + 1 - top) as f32 / 2.0]))
 }
 
 /// The picture at a point (in pixels, from its top left corner), mixed from
@@ -78,24 +75,79 @@ fn sample(picture: &Image, x: f32, y: f32) -> Premul {
     out
 }
 
-/// `top` laid over `bottom`, both premultiplied.
-fn over(top: Premul, bottom: Premul) -> Premul {
-    let keep = 1.0 - top[3];
-    std::array::from_fn(|i| top[i] + bottom[i] * keep)
+/// The icon of a unit of `level` whose kind is drawn with `picture`, `size`
+/// pixels across: the drawn part of the picture in the middle, as large as
+/// fits, nothing around it; with no picture (or one with nothing drawn on
+/// it), a disc of `side`'s color in the dark ring. Straight-alpha RGBA, top
+/// row first.
+pub fn unit_icon(picture: Option<&Image>, side: Side, level: u8, size: i32) -> Image {
+    let size = size.max(0);
+    let outer = size as f32 / 2.0;
+    let placed = picture.and_then(|p| {
+        drawn_part(p).map(|(middle, [w, h])| (p, middle, outer * PICTURE_FILL / w.max(h).max(f32::MIN_POSITIVE)))
+    });
+    let icon = match placed {
+        Some(placed) => picture_only(placed, size),
+        None => disc(side, size),
+    };
+    ribbon(icon, level)
 }
 
-/// The icon of a unit of `side` whose kind is drawn with `picture` (`None`:
-/// the disc alone), `size` pixels across: straight-alpha RGBA, top row first.
-pub fn unit_icon(picture: Option<&Image>, side: Side, level: u8, size: i32) -> Image {
+/// `picture` alone, `size` pixels across: its point `middle` on the icon's
+/// middle, `scale` icon pixels to one of its own.
+fn picture_only((picture, middle, scale): (&Image, [f32; 2], f32), size: i32) -> Image {
+    let n = size.max(0) as usize;
+    let outer = size as f32 / 2.0;
+    let mut rgba = Vec::with_capacity(n * n * 4);
+    for y in 0..n {
+        for x in 0..n {
+            let mut sum = [0.0f32; 4];
+            for sy in 0..SAMPLES {
+                for sx in 0..SAMPLES {
+                    let px = x as f32 + (sx as f32 + 0.5) / SAMPLES as f32;
+                    let py = y as f32 + (sy as f32 + 0.5) / SAMPLES as f32;
+                    let color = sample(picture, middle[0] + (px - outer) / scale, middle[1] + (py - outer) / scale);
+                    for (s, c) in sum.iter_mut().zip(color) {
+                        *s += c;
+                    }
+                }
+            }
+            let count = (SAMPLES * SAMPLES) as f32;
+            let alpha = sum[3] / count;
+            let straight = |c: f32| if alpha > 0.0 { (c / count / alpha).clamp(0.0, 1.0) } else { 0.0 };
+            let byte = |v: f32| (v * 255.0).round() as u8;
+            rgba.extend([byte(straight(sum[0])), byte(straight(sum[1])), byte(straight(sum[2])), byte(alpha)]);
+        }
+    }
+    Image { size: Size::new(size.max(0), size.max(0)), rgba }
+}
+
+/// `icon` with a ribbon across its top left corner, outlined dark: silver
+/// for a veteran (level 2), gold for an elite (3 and up); as it was below.
+pub fn ribbon(mut icon: Image, level: u8) -> Image {
+    let color = match level {
+        0 | 1 => return icon,
+        2 => VETERAN_RING,
+        _ => ELITE_RING,
+    };
+    let (fill, line) = ([color[0], color[1], color[2]], [RING_COLOR[0], RING_COLOR[1], RING_COLOR[2]]);
+    let s = icon.size.w.max(1) as f32;
+    // Across the corner, between two lines at right angles to its diagonal.
+    lay_over(&mut icon, |x, y| {
+        let along = (x + y) / s;
+        (0.14..=0.42).contains(&along).then(|| if (0.18..=0.38).contains(&along) { fill } else { line })
+    });
+    icon
+}
+
+/// A disc of `side`'s color in the dark ring, `size` pixels across.
+fn disc(side: Side, size: i32) -> Image {
     let size = size.max(0);
     let n = size as usize;
     let outer = size as f32 / 2.0;
-    let (ring, width) = level_ring(level);
+    let (ring, width) = level_ring(1);
     let inner = outer * DISC_RADIUS / (DISC_RADIUS + width);
     let [r, g, b] = side_color(side);
-    // Where the picture goes: the middle of its drawn part on the middle of
-    // the disc, as large as fits inside the ring.
-    let placed = picture.and_then(|p| drawn_part(p).map(|(middle, reach)| (p, middle, inner * PICTURE_REACH / reach)));
 
     let mut rgba = Vec::with_capacity(n * n * 4);
     for y in 0..n {
@@ -109,12 +161,7 @@ pub fn unit_icon(picture: Option<&Image>, side: Side, level: u8, size: i32) -> I
                     if d > outer {
                         continue;
                     }
-                    let mut color = if d > inner { [ring[0], ring[1], ring[2], 1.0] } else { [r, g, b, 1.0] };
-                    if let Some((picture, middle, scale)) = placed {
-                        let at_x = middle[0] + (px - outer) / scale;
-                        let at_y = middle[1] + (py - outer) / scale;
-                        color = over(sample(picture, at_x, at_y), color);
-                    }
+                    let color = if d > inner { [ring[0], ring[1], ring[2], 1.0] } else { [r, g, b, 1.0] };
                     for (s, c) in sum.iter_mut().zip(color) {
                         *s += c;
                     }
@@ -156,7 +203,7 @@ pub fn defender_badge(mut icon: Image) -> Image {
 pub fn side_disc(side: Side, out: bool, size: i32) -> Image {
     const CROSS: [f32; 3] = [0.92, 0.12, 0.10];
     const LINE: [f32; 3] = [0.08, 0.06, 0.06];
-    let mut disc = unit_icon(None, side, 1, size);
+    let mut disc = disc(side, size);
     if !out {
         return disc;
     }
@@ -348,7 +395,6 @@ pub fn city_icon(size: i32) -> Image {
 
 #[cfg(test)]
 mod tests {
-    use super::super::map_renderer::{DISC_RING, RING_COLOR};
     use super::*;
     use crate::render::AssetDirs;
     use std::path::Path;
@@ -367,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn a_disc_of_the_sides_color_in_a_dark_ring() {
+    fn with_no_picture_a_disc_of_the_sides_color_in_a_dark_ring() {
         let icon = unit_icon(None, Side::Blue, 1, 40);
         assert_eq!(icon.size, Size::new(40, 40));
         assert_eq!(icon.rgba.len(), 40 * 40 * 4);
@@ -395,16 +441,29 @@ mod tests {
         assert_ne!(marked.rgba, plain.rgba);
     }
 
+    /// The owner's word, 2026-11-29: "ditch the circle and give all the
+    /// space possible to the unit icon".
     #[test]
-    fn the_kinds_picture_is_in_the_middle_of_the_disc() {
+    fn the_kinds_picture_fills_the_icon_with_no_disc() {
         let sign = assets().image("units/lightcavalry.png").unwrap();
         let icon = unit_icon(Some(&sign), Side::Red, 1, 48);
-        // The sign's light body shows on the disc, and the disc around it.
+        // The sign's light body shows, and nothing of the side's color.
         let light = |p: &[u8]| p[0] > 200 && p[1] > 200 && p[2] > 180 && p[3] == 255;
         let lights = icon.rgba.chunks(4).filter(|p| light(p)).count();
-        assert!(lights > 48 * 48 / 20, "{lights} light pixels");
+        assert!(lights > 48 * 48 / 12, "{lights} light pixels");
         let [r, g, b] = side_color(Side::Red);
-        assert!(icon.rgba.chunks(4).any(|p| p == [byte(r), byte(g), byte(b), 255]));
+        assert!(!icon.rgba.chunks(4).any(|p| p == [byte(r), byte(g), byte(b), 255]));
+        // Its drawn part is as wide (or as tall) as the icon, near enough,
+        // and centered.
+        let drawn: Vec<(i32, i32)> =
+            (0..48).flat_map(|y| (0..48).map(move |x| (x, y))).filter(|&(x, y)| pixel(&icon, x, y)[3] > 128).collect();
+        let (left, right) = (drawn.iter().map(|p| p.0).min().unwrap(), drawn.iter().map(|p| p.0).max().unwrap());
+        let (top, bottom) = (drawn.iter().map(|p| p.1).min().unwrap(), drawn.iter().map(|p| p.1).max().unwrap());
+        assert!(right - left >= 43 || bottom - top >= 43, "{left}..{right}, {top}..{bottom}");
+        assert!(
+            (left - (47 - right)).abs() <= 2 && (top - (47 - bottom)).abs() <= 2,
+            "{left}..{right}, {top}..{bottom}"
+        );
         // At any size.
         for size in [1, 2, 17, 80] {
             let icon = unit_icon(Some(&sign), Side::Red, 1, size);
@@ -414,26 +473,14 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_that_fills_its_frame_is_kept_inside_the_disc() {
-        // The default unit's picture is a frame to its edges: none of it is
-        // drawn over the ring.
+    fn a_picture_that_fills_its_frame_is_drawn_to_the_icons_edges() {
+        // The default unit's picture is a frame to its edges: it reaches
+        // the icon's, all but its sliver of room.
         let picture = assets().image(crate::state::DEFAULT_UNIT_IMAGE).unwrap();
         let icon = unit_icon(Some(&picture), Side::Black, 1, 40);
-        let inner = 20.0 * DISC_RADIUS / (DISC_RADIUS + DISC_RING);
-        let [rr, rg, rb, _] = RING_COLOR;
-        let mut ring = 0;
-        for y in 0..40 {
-            for x in 0..40 {
-                let d = ((x as f32 + 0.5 - 20.0).powi(2) + (y as f32 + 0.5 - 20.0).powi(2)).sqrt();
-                if d > inner + 0.75 && d < 20.0 - 0.75 {
-                    assert_eq!(pixel(&icon, x, y), [byte(rr), byte(rg), byte(rb), 255], "{x}, {y}");
-                    ring += 1;
-                }
-            }
-        }
-        assert!(ring > 0);
-        // And it is drawn: black lines on the disc.
-        assert!(icon.rgba.chunks(4).any(|p| p[0] < 10 && p[3] == 255));
+        assert!(icon.rgba.chunks(4).any(|p| p[0] < 10 && p[3] == 255), "its black lines");
+        assert!(pixel(&icon, 2, 20)[3] > 0 && pixel(&icon, 37, 20)[3] > 0, "{:?}", pixel(&icon, 2, 20));
+        assert_eq!(pixel(&icon, 0, 0)[3], 0, "the sliver of room");
         // A picture with nothing drawn on it is the disc alone.
         let empty = Image { size: Size::new(8, 8), rgba: vec![0; 8 * 8 * 4] };
         assert_eq!(unit_icon(Some(&empty), Side::Black, 1, 30).rgba, unit_icon(None, Side::Black, 1, 30).rgba);
@@ -442,13 +489,34 @@ mod tests {
         assert_eq!(unit_icon(Some(&short), Side::Black, 1, 30).rgba, unit_icon(None, Side::Black, 1, 30).rgba);
     }
 
+    /// "For veteran and elite use a small silver ribbon in corner for vet
+    /// and/or a gold for elite": across the top left corner, outlined
+    /// dark; the rest of the icon as it was.
+    #[test]
+    fn a_veteran_has_a_silver_ribbon_and_an_elite_a_gold_one() {
+        let sign = assets().image("units/lightcavalry.png").unwrap();
+        let plain = unit_icon(Some(&sign), Side::Red, 1, 40);
+        assert_eq!(unit_icon(Some(&sign), Side::Red, 0, 40).rgba, plain.rgba, "a recruit as a regular");
+        let (veteran, elite) = (unit_icon(Some(&sign), Side::Red, 2, 40), unit_icon(Some(&sign), Side::Red, 3, 40));
+        let rgb = |c: [f32; 4]| [byte(c[0]), byte(c[1]), byte(c[2]), 255];
+        // On the ribbon (along the diagonal, 0.28 of the way).
+        assert_eq!(pixel(&veteran, 5, 5), rgb(VETERAN_RING));
+        assert_eq!(pixel(&elite, 5, 5), rgb(ELITE_RING));
+        assert_eq!(pixel(&unit_icon(Some(&sign), Side::Red, 4, 40), 5, 5), rgb(ELITE_RING));
+        // Its dark edge; the far corners and the middle, as they were.
+        assert_eq!(pixel(&veteran, 7, 8), rgb(RING_COLOR));
+        for (x, y) in [(20, 20), (39, 39), (39, 0), (0, 39)] {
+            assert_eq!(pixel(&veteran, x, y), pixel(&plain, x, y), "{x}, {y}");
+        }
+    }
+
     /// The sidebar's side in its color, crossed out in red once it is out
     /// (the owner's word, 2026-11-28: "Add a red X or similar to sides
     /// when they are out").
     #[test]
     fn a_side_out_is_crossed_out_in_red() {
         let disc = side_disc(Side::Green, false, 20);
-        assert_eq!(disc.rgba, unit_icon(None, Side::Green, 1, 20).rgba, "in play: the disc of its units");
+        assert_eq!(disc.rgba, unit_icon(None, Side::Green, 1, 20).rgba, "in play: the disc of a unit with no picture");
         let [r, g, b] = side_color(Side::Green);
         assert_eq!(pixel(&disc, 10, 3), [byte(r), byte(g), byte(b), 255]);
         let out = side_disc(Side::Green, true, 20);

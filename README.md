@@ -215,7 +215,7 @@ Your own stack is a disc in your side's color with the sign of its kind (its
 commander's, if it has one); another side's is a banner in its color with
 its size. A city shows itself, not the units in it: its roofs and walls in
 its holder's color (grey for nobody's), and a pip for each unit of its
-garrison. On the minimap a city is a square in its holder's color. The map
+garrison on a plate below them (a pennant for your commander). On the minimap a city is a square in its holder's color. The map
 stops at its edges: the view never shows what is past them.
 
 **Under the map** the first line says the turn and what is under the cursor
@@ -223,8 +223,9 @@ stops at its edges: the view never shows what is past them.
 side's units, how likely an attack on them is to be won). Below it is the
 selected hex, the one last clicked: its terrain and road, and its units in
 the stack's order, nine places in a row (a commander and eight units), each
-the unit's icon with its strength and the movement points it has left
-(`4 · 6/10`). Pointing at one opens a box with all about it; clicking it
+the unit's picture with its strength and the movement points it has left
+(`4 · 6/10`), a silver ribbon across its corner for a veteran and a gold one
+for an elite. Pointing at one opens a box with all about it; clicking it
 takes it into the selection or out of it (the selected are outlined), and
 the last line is about the selected units. The map takes all the room the
 panel leaves. **Under the minimap** is the selected hex's city: its name,
