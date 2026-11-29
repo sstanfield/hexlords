@@ -41,6 +41,8 @@ pub(super) type Spotted = ((u32, Side, u64), Rc<Vec<Foe>>);
 /// Another side's stack it sees, and where it could be this round.
 pub(super) struct Foe {
     pub(super) at: Hex,
+    /// Its units (all of one side).
+    pub(super) units: Vec<UnitId>,
     /// What its units are worth in battle (`worth`), together.
     worth: f64,
     /// Where the slowest of it gets with a turn's movement (and what it may
@@ -80,9 +82,12 @@ pub(super) fn foes(game: &Game, side: Side, memo: &mut super::memo::Memo) -> Vec
         let worth = units.iter().map(|u| worth(u.fighting_power(), game)).sum();
         let mut ids: Vec<UnitId> = units.iter().map(|u| u.id()).collect();
         ids.sort_by_key(|id| (id.side.index(), id.index, id.generation));
-        let (range, _) =
-            memo.foes.entry((at, ids)).or_insert_with(|| (Rc::new(compute_range(map, &fresh)), fresh.movement)).clone();
-        Some(Foe { at, worth, range, speed: fresh.speed() })
+        let (range, _) = memo
+            .foes
+            .entry((at, ids.clone()))
+            .or_insert_with(|| (Rc::new(compute_range(map, &fresh)), fresh.movement))
+            .clone();
+        Some(Foe { at, units: ids, worth, range, speed: fresh.speed() })
     };
     stacks.into_iter().filter_map(&mut foe).collect()
 }
@@ -92,6 +97,23 @@ pub(super) fn foes(game: &Game, side: Side, memo: &mut super::memo::Memo) -> Vec
 pub(super) fn menace(foes: &[Foe], hex: Hex, by: Option<u64>) -> f64 {
     let there = |foe: &&Foe| foe.there_by(hex).is_some_and(|when| by.is_none_or(|by| when <= by));
     foes.iter().filter(there).map(|foe| foe.worth).fold(0.0, f64::max)
+}
+
+/// The units of `holder`'s stacks among `foes` (not those on `hex`) that
+/// could be on `hex` by the moment `by`, the strongest first, as many as
+/// there is room for beside those there: who could be in a city of its
+/// before an attack on it gets there.
+pub(super) fn coming_in(game: &Game, foes: &[Foe], holder: Side, hex: Hex, by: u64) -> Vec<UnitId> {
+    let map = &game.map;
+    let there = map.units_at(hex).len();
+    let mut units: Vec<&Unit> = foes
+        .iter()
+        .filter(|f| f.at != hex && f.units.first().is_some_and(|id| id.side == holder))
+        .filter(|f| f.there_by(hex).is_some_and(|when| when <= by))
+        .flat_map(|f| f.units.iter().filter_map(|id| map.units().get(*id)))
+        .collect();
+    units.sort_by_key(|u| (std::cmp::Reverse(u.fighting_power()), u.id().index));
+    units.into_iter().take((MAX_STACK + 1).saturating_sub(there)).map(|u| u.id()).collect()
 }
 
 /// What `ids` are worth in battle, together.

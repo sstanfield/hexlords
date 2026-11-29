@@ -113,6 +113,13 @@ pub struct Style {
     /// cities than it), to come in or strike what comes (`reserve`; blue's
     /// army was thirty hexes off when green's eights came). 0: none.
     pub reserve: usize,
+    /// How much more, in percent, a city of a side that took one of its
+    /// cities in the last `GRUDGE_ROUNDS` rounds is worth to it to go for;
+    /// twice as much more for the city it lost itself (the owner, 2026-11-28:
+    /// black took twenty cities a game from purple and yellow, who took one
+    /// back and went on for their old targets; held to it, they turn on who
+    /// takes from them, as a person would). 0: none.
+    pub grudge: u32,
 }
 
 /// Balanced: armies around a commander, cities defended as they are
@@ -136,6 +143,7 @@ pub const STEADY: Style = Style {
     recall: true,
     pickets: 3,
     reserve: 6,
+    grudge: 100,
 };
 /// Fast and many: grabs the empty and weak cities first, few defenders,
 /// attacks at lower odds.
@@ -158,6 +166,7 @@ pub const BOLD: Style = Style {
     recall: true,
     pickets: 2,
     reserve: 4,
+    grudge: 100,
 };
 /// Slow and sure: strong defenders, big armies, high odds.
 pub const CAREFUL: Style = Style {
@@ -179,6 +188,7 @@ pub const CAREFUL: Style = Style {
     recall: true,
     pickets: 4,
     reserve: 8,
+    grudge: 100,
 };
 
 /// For a beginner (the owner, 2026-11-27: "eventually we will need 'dumber'
@@ -207,6 +217,7 @@ pub const NOVICE: Style = Style {
     recall: false,
     pickets: 0,
     reserve: 0,
+    grudge: 0,
 };
 
 pub const STYLES: [Style; 4] = [STEADY, BOLD, CAREFUL, NOVICE];
@@ -279,6 +290,14 @@ pub struct Planner {
     blocked: Vec<(Hex, u32)>,
     /// The orders refused this turn.
     refusals: usize,
+    /// Its cities when it last gave an order, and those it lost since, each
+    /// with who took it and in what round (`Style::grudge`). (The game it
+    /// plays on has no history, `Game::bare`: it keeps its own.)
+    mine: Vec<CityId>,
+    lost: Vec<(CityId, Side, u32)>,
+    /// The cities its stacks stand by without an order to go on, each with
+    /// the round they began to and the last round they did (`stalled`).
+    stalls: Vec<(Hex, u32, u32)>,
     /// Units it sent to a temple this turn: they seek its blessing there.
     pilgrims: Vec<UnitId>,
     /// Where its stacks went to see more of the map this turn (total fog);
@@ -343,6 +362,9 @@ impl Planner {
             hub: None,
             blocked: Vec::new(),
             refusals: 0,
+            mine: Vec::new(),
+            lost: Vec::new(),
+            stalls: Vec::new(),
             pilgrims: Vec::new(),
             scouted: Vec::new(),
             scout: None,
@@ -388,9 +410,64 @@ impl Planner {
         self.reserve.contains(&id) || self.pickets.iter().any(|(p, _)| *p == id)
     }
 
-    /// True while it leaves `hex` be (the game refused to send it there).
+    /// True while it leaves `hex` be (the game refused to send it there, or
+    /// its stacks stood by it too long, `stalled`).
     fn is_blocked(&self, hex: Hex, game: &Game) -> bool {
         self.blocked.iter().any(|(h, until)| *h == hex && game.turn() <= *until)
+    }
+
+    /// Its cities that another side holds now, each with that side and the
+    /// round: what it has lost since its last order (`Style::grudge`); the
+    /// older than `GRUDGE_ROUNDS` forgotten.
+    fn note_losses(&mut self, game: &Game, side: Side) {
+        let map = &game.map;
+        let round = game.turn();
+        for id in &self.mine {
+            let Some(city) = map.cities().get(*id) else { continue };
+            if city.side != side && city.side != Side::Grey {
+                self.lost.retain(|(c, ..)| c != id);
+                self.lost.push((*id, city.side, round));
+            }
+        }
+        self.lost.retain(|(_, _, when)| when + GRUDGE_ROUNDS >= round);
+        self.mine.clear();
+        self.mine.extend(map.cities().iter().filter(|c| c.side == side).map(|c| c.id));
+    }
+
+    /// What `city` is worth to go for, in percent of its worth to anyone:
+    /// more if it took it from it lately, or its holder took one of its own
+    /// (`Style::grudge`).
+    fn spite(&self, city: &crate::state::City) -> i64 {
+        let grudge = i64::from(self.style.grudge);
+        if self.lost.iter().any(|(id, ..)| *id == city.id) {
+            100 + 2 * grudge
+        } else if city.side != Side::Grey && self.lost.iter().any(|(_, taker, _)| *taker == city.side) {
+            100 + grudge
+        } else {
+            100
+        }
+    }
+
+    /// Its stack goes for `target` and stands by it this round without
+    /// going on: the `STALL_ROUNDS`th round running, it leaves the city be
+    /// for `STALL_BLOCK` rounds, and its stacks go for another.
+    fn stalled(&mut self, game: &Game, target: Hex) {
+        let round = game.turn();
+        self.stalls.retain(|(_, _, last)| last + 1 >= round);
+        let since = match self.stalls.iter_mut().find(|(h, ..)| *h == target) {
+            Some((_, since, last)) => {
+                *last = round;
+                *since
+            }
+            None => {
+                self.stalls.push((target, round, round));
+                round
+            }
+        };
+        if round + 1 >= since + STALL_ROUNDS {
+            self.stalls.retain(|(h, ..)| *h != target);
+            self.blocked.push((target, round + STALL_BLOCK));
+        }
     }
 }
 
@@ -407,6 +484,16 @@ pub(super) type Short = (Hex, f64, f64);
 /// How many rounds it leaves a hex be after the game refused to send it
 /// there.
 const BLOCKED_ROUNDS: u32 = 3;
+/// For how many rounds a city it lost, and the side that took it, weigh
+/// more (`Style::grudge`).
+const GRUDGE_ROUNDS: u32 = 30;
+/// How many rounds running its stacks may stand by a city they go for
+/// without going on (too weak to attack it, kept from it by what they fear),
+/// before it leaves the city be for `STALL_BLOCK` rounds and goes for
+/// another: purple's army stood by orange's ironguard for forty rounds
+/// while black took its cities.
+const STALL_ROUNDS: u32 = 4;
+const STALL_BLOCK: u32 = 8;
 /// How many refused orders a turn it tries again with other orders for the
 /// same units.
 const MAX_REFUSALS: usize = 4;
@@ -967,6 +1054,7 @@ impl Agent for Planner {
     }
 
     fn next_order(&mut self, game: &Game, side: Side) -> Order {
+        self.note_losses(game, side);
         // (Each try marks those it gave up on done: a few at most.)
         for _ in 0..MAX_REFUSALS * 4 {
             let order = self.decide(game, side);
@@ -1445,8 +1533,9 @@ impl Planner {
                 }
             }
             // Near enough to strike, but not strong enough: it waits there for
-            // more, out of the way.
+            // more, out of the way. (Not for ever: `stalled`.)
             if all_reach(target) {
+                self.stalled(game, target);
                 continue;
             }
             if let Some(order) = advance(game, (side, &sight), (&ids, lead), target, &|h| self.is_blocked(h, game))
@@ -1454,6 +1543,8 @@ impl Planner {
             {
                 return order;
             }
+            // (Kept from it by what it fears on the way.)
+            self.stalled(game, target);
         }
         Order::EndTurn
     }
@@ -2918,6 +3009,7 @@ impl Planner {
                 sight.ghost_at(city.pos).map_or(2, |g| g.count as i64)
             };
             let value = 20 + i64::from(city.income) * 3 + if city.side == Side::Grey { 0 } else { 10 };
+            let value = value * self.spite(city) / 100;
             let walls = i64::from(2 * walls_bonus(city.walls));
             // (The way there counts whatever the stack: a full stack once
             // went past a city beside it to one as good far off.)

@@ -233,7 +233,18 @@ Each turn, order by order, it:
    roads and hills and the long way round a mountain range, and what
    defends it: by the crow, a barrier between it and a city made it no
    further, and armies went the long way round for it), a step at a time as far as it knows the way (never into a stack it
-   has not chosen to attack); and **masses** (the owner, 2026-11-27:
+   has not chosen to attack). It **holds a grudge** (`Style::grudge`;
+   the owner, 2026-11-28): for thirty rounds a city it lost is worth three
+   times as much to go for, and the cities of the side that took it twice
+   as much (none for the novice). On ondaril black took about twenty
+   cities a game from purple and yellow, who took one back and went on
+   for their old targets. (The game it plays on has no history,
+   `Game::bare`: it remembers its own cities from order to order.) A
+   stack that **stands by the city it goes for** four rounds running,
+   too weak to attack it or kept from it by what it fears on the way,
+   leaves that city be for eight rounds and goes for another: purple's
+   army stood by orange's ironguard for forty rounds while black took its
+   cities. And it **masses** (the owner, 2026-11-27:
    "powerful stacks is a key part of the game"): a stack that is not full
    joins a bigger one of its side it can get to this turn, all of it or
    its strongest that fit, where it could stand, and the one joined waits
@@ -481,6 +492,12 @@ they keep clear of are as in turns):
   attacked only at odds 15 in 100 above those a city is attacked at, and
   not where what else is near could beat the stack that goes, standing
   where it was.
+- **Who could get in first counts**: an attack on another side's city
+  is weighed against those in it and the holder's units that could be in
+  it before the attack gets there (`Game::battle_forecast_with`), as many
+  as there is room for: they came in while the round played out, and on
+  ondaril the planners made fifteen attacks a game outnumbered, and won
+  one in twenty-five (in turns there were hardly any).
 - **One attack a target a round**: nothing has moved while it gives its
   orders, so a target it has sent a stack at (or gathered for) still looks
   untouched, and stack after stack went for it, to come in one after the
@@ -512,7 +529,8 @@ in 100 of its attacks (the planner playing rounds as turns, 47), and 20 in
 100 of them were one unit's (36).
 
 Tried and left out, for winning nothing over 480 games: holding an attack
-on a city back for the stacks of its holder that could be in it first;
+on a city back for the stacks of its holder that could be in it first (in
+since 0.6.3, for the balance of a map rather than games won: see above);
 sending a threatened city only the units that get in before the others
 could; more defenders at home (a second unit kept in every city lost two
 games in three).

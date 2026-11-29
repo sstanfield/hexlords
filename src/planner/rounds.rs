@@ -23,6 +23,11 @@
 //! - **It gathers for an assault.** Stacks around a city that could take
 //!   it together, but not as one stack this round, join on the one of
 //!   their hexes nearest to it, and attack as one the next round.
+//! - **Who could get in first counts.** An attack on another side's city
+//!   is weighed against the holder's units that could be in it before the
+//!   attack gets there too (`wary::coming_in`): they came in while the
+//!   round played out, and attacks worked out against the one in it won
+//!   one time in twenty-five (ondaril, 2026-11-28).
 //! - **A stack in the field is not where it was.** By the time anyone gets
 //!   to it, it has gone where it was going: it is attacked only at odds
 //!   well above those a city is attacked at, and one near its cities is
@@ -34,13 +39,14 @@
 //! and the wariness itself.)
 //!
 //! Tried and left out, for winning nothing: holding an attack back for
-//! the units of a city's holder that could be in it first; sending a
+//! the units of a city's holder that could be in it first (in since, for
+//! a map's balance, above); sending a
 //! threatened city only those that get in before the others could; more
 //! defenders at home.
 //!
 //! Not a port: the C++ had no players.
 
-use super::wary::{Foe, room};
+use super::wary::{Foe, coming_in, room};
 use super::{Planner, Short, advance, daring, spare_leader, strongest_stack};
 use crate::game::{Game, ROUND, Sight};
 use crate::orders::Order;
@@ -124,7 +130,8 @@ impl Planner {
             }
         }
         for city in map.cities().iter().filter(|c| c.side != side && sight.knows(c.pos)) {
-            targets.push((city.pos, 100 + city.income * 4));
+            let value = (100 + i64::from(city.income) * 4) * self.spite(city) / 100;
+            targets.push((city.pos, u32::try_from(value).unwrap_or(u32::MAX)));
         }
         targets.sort_by_key(|(h, value)| (std::cmp::Reverse(*value), h.row, h.col));
         targets.dedup_by_key(|(h, _)| *h);
@@ -163,9 +170,22 @@ impl Planner {
                 }
             }
             let need = if city.is_some() { dare } else { (dare + FIELD_ODDS).min(95) };
-            let odds_of = |stack: &[UnitId]| game.battle_forecast(stack, *target).map_or(100, |f| f.odds);
+            // (A city another side holds: against those of its holder that
+            // could get in before the attack does, too. Its stacks beside
+            // the city came in during the round, and attacks worked out for
+            // the one there lost: fifteen a game on ondaril, one in twenty-
+            // five won, where in turns there were hardly any.)
+            let holder = city.map(|c| c.side).filter(|s| *s != Side::Grey);
+            let forecast = |stack: &[UnitId], by: u64| match holder {
+                Some(holder) => {
+                    let more = coming_in(game, foes, holder, *target, by);
+                    game.battle_forecast_with(stack, *target, &more)
+                }
+                None => game.battle_forecast(stack, *target),
+            };
+            let odds_of = |stack: &[UnitId], by: u64| forecast(stack, by).map_or(100, |f| f.odds);
             // One stack that is enough, the first there.
-            let enough = options.iter().find(|(stack, _)| !stack.is_empty() && odds_of(stack) >= need);
+            let enough = options.iter().find(|(stack, at)| !stack.is_empty() && odds_of(stack, *at) >= need);
             // (A stack in the field may have gone: they stand where it was,
             // and not where what else is near would beat them.)
             let enough = enough.filter(|(stack, _)| city.is_some() || self.safe_at(game, foes, stack, *target));
@@ -180,7 +200,8 @@ impl Planner {
             // owner's word: "order one stack to another then combine them").
             if city.is_some() && origins.len() > 1 {
                 let all = strongest_stack(game, able.iter().map(|u| u.id()).collect(), *target);
-                let odds = game.battle_forecast(&all, *target).map_or(100, |f| f.odds);
+                // (They attack the round after: whoever could come in by then.)
+                let odds = odds_of(&all, u64::MAX);
                 let mut hexes = origins.clone();
                 hexes.sort_by_key(|h| (h.distance(*target), h.row, h.col));
                 let gather = hexes.into_iter().find_map(|at| {
@@ -205,12 +226,12 @@ impl Planner {
             }
             // Else, at a city's walls: a wave when more can follow, or a
             // siege (as in turns), by the first there.
-            if let Some((stack, _)) = options.first().filter(|(stack, _)| city.is_some() && !stack.is_empty()) {
-                let forecast = game.battle_forecast(stack, *target);
+            if let Some((stack, at)) = options.first().filter(|(stack, _)| city.is_some() && !stack.is_empty()) {
+                let wave = forecast(stack, *at);
                 // (With half a stack or more still to follow.)
                 let more = 2 * able.len().saturating_sub(stack.len()) >= stack.len();
-                let odds = forecast.map_or(100, |f| f.odds);
-                let siege = crate::agents::siege(game, side, *target, forecast);
+                let odds = wave.map_or(100, |f| f.odds);
+                let siege = crate::agents::siege(game, side, *target, game.battle_forecast(stack, *target));
                 if (more && odds >= wear) || siege {
                     // (A siege, to finish a side it outnumbers, goes as it is.)
                     let stack = if siege {
@@ -414,7 +435,8 @@ impl Planner {
                 }
             } else if all_reach(target) {
                 // Near enough to attack, but not strong enough: it waits
-                // there for more, out of the way.
+                // there for more, out of the way. (Not for ever: `stalled`.)
+                self.stalled(game, target);
                 continue;
             }
             let blocked = |h: Hex| self.is_blocked(h, game);
@@ -422,6 +444,8 @@ impl Planner {
             if let Some(order) = order.and_then(|order| wary(self, order)) {
                 return order;
             }
+            // (Kept from it by what it fears on the way.)
+            self.stalled(game, target);
         }
         Order::EndTurn
     }
@@ -430,7 +454,7 @@ impl Planner {
 #[cfg(test)]
 mod tests {
     use super::super::wary::{foes, menace};
-    use super::super::{STEADY, STYLES};
+    use super::super::{GRUDGE_ROUNDS, STALL_ROUNDS, STEADY, STYLES};
     use super::*;
     use crate::agents::Agent;
     use crate::setup::{Mode, Setup};
@@ -673,5 +697,113 @@ mod tests {
         let near = Hex::new(25, 17);
         assert!(menace(&foes, near, None) > 0.0 && menace(&foes, near, Some(ROUND / 4)) == 0.0);
         assert_eq!(menace(&foes, Hex::new(15, 5), None), 0.0);
+    }
+
+    const BLUEMOOR: Hex = Hex::new(15, 27);
+
+    /// Black took twenty cities a game from purple and yellow, who went on
+    /// for their old targets. A city it lost lately is worth more to go for
+    /// (and the taker's), and it is forgotten after `GRUDGE_ROUNDS`: red
+    /// goes for nearer Midway, until Bluemoor was its own. (Not the
+    /// novice's way.)
+    #[test]
+    fn a_city_it_lost_lately_is_worth_more_to_it() {
+        let target = |planner: &Planner, game: &Game| {
+            let army = game.map.units_at(Hex::new(15, 8)).to_vec();
+            let lead = game.map.units().get(army[0]).unwrap().clone();
+            let sight = game.sight(Side::Red);
+            planner.objective(game, (Side::Red, &sight), lead.pos(), &lead, army.len())
+        };
+        // (Red's planner saw Bluemoor its own, then blue's.)
+        let lose = |planner: &mut Planner, game: &mut Game| {
+            let bluemoor = game.map.city_at(BLUEMOOR).unwrap().id;
+            game.map.city_mut(bluemoor).unwrap().side = Side::Red;
+            planner.note_losses(game, Side::Red);
+            game.map.city_mut(bluemoor).unwrap().side = Side::Blue;
+            planner.note_losses(game, Side::Red);
+        };
+        let mut game = world(Mode::Turns);
+        put(&mut game, Side::Red, "soldiers", Hex::new(15, 8), 3);
+        let mut planner = Planner::new(LATER);
+        planner.note_losses(&game, Side::Red);
+        assert_eq!(target(&planner, &game), Some(MIDWAY), "the nearer");
+        lose(&mut planner, &mut game);
+        assert_eq!(planner.lost.len(), 1);
+        assert_eq!(target(&planner, &game), Some(BLUEMOOR), "the city it lost");
+        // Forgotten in time.
+        for _ in 0..=GRUDGE_ROUNDS {
+            game.apply(Order::EndTurn).unwrap();
+            game.apply(Order::EndTurn).unwrap();
+        }
+        planner.note_losses(&game, Side::Red);
+        assert!(planner.lost.is_empty());
+        assert_eq!(target(&planner, &game), Some(MIDWAY));
+        // A novice holds no grudge.
+        let mut novice = Planner::new(super::super::Style { opening: 0, ..super::super::NOVICE });
+        novice.note_losses(&game, Side::Red);
+        lose(&mut novice, &mut game);
+        assert_eq!(target(&novice, &game), Some(MIDWAY));
+    }
+
+    /// Purple's army stood by orange's ironguard, too weak to attack and
+    /// with nowhere it would rather go, for forty rounds while black took
+    /// its cities. A stack that stands by its target `STALL_ROUNDS` rounds
+    /// running leaves it be for a while, and goes for another: red's three
+    /// beside a rich Midway that six hold go for Bluemoor in time.
+    #[test]
+    fn a_stack_that_stands_by_its_target_goes_for_another_in_time() {
+        for mode in [Mode::Rounds, Mode::Turns] {
+            let mut game = world(mode);
+            let midway = game.map.city_at(MIDWAY).unwrap().id;
+            game.map.city_mut(midway).unwrap().income = 40;
+            put(&mut game, Side::Grey, "soldiers", MIDWAY, 6);
+            let army = put(&mut game, Side::Red, "soldiers", Hex::new(15, 13), 3);
+            let mut planner = Planner::new(LATER);
+            // How far east the army is, or is bound: past Midway, it goes
+            // for Bluemoor.
+            let east = |game: &Game| {
+                army.iter()
+                    .filter_map(|id| game.map.units().get(*id))
+                    .map(|u| u.route.last().map_or(u.pos().col, |h| h.col).max(u.pos().col))
+                    .max()
+                    .unwrap()
+            };
+            let mut gone = None;
+            for round in 1..=STALL_ROUNDS + 2 {
+                orders(&mut game, &mut planner);
+                if east(&game) > MIDWAY.col {
+                    gone = Some(round);
+                    break;
+                }
+                game.apply(Order::EndTurn).unwrap();
+                game.apply(Order::EndTurn).unwrap();
+            }
+            let gone = gone.unwrap_or_else(|| panic!("{mode:?}: it stood by Midway for good"));
+            assert!(gone >= STALL_ROUNDS, "{mode:?}: it waited a while first ({gone})");
+            assert!(planner.is_blocked(MIDWAY, &game), "{mode:?}");
+        }
+    }
+
+    /// In rounds a stack beside another side's city came in while the
+    /// round played out, and an attack worked out against the one in it
+    /// fought five: on ondaril fifteen such attacks a game, one in
+    /// twenty-five won (in turns, hardly any). It weighs those of the
+    /// holder's that could be in first; not those that could not.
+    #[test]
+    fn an_attack_in_rounds_weighs_who_could_get_into_the_city_first() {
+        let attacks = |blue_at: Hex| {
+            let mut game = world(Mode::Rounds);
+            put(&mut game, Side::Blue, "soldiers", BLUEMOOR, 1);
+            put(&mut game, Side::Blue, "soldiers", blue_at, 4);
+            let army = put(&mut game, Side::Red, "soldiers", Hex::new(15, 24), 3);
+            let odds = game.battle_odds(&army, BLUEMOOR).unwrap();
+            assert!(odds >= 90, "{odds}: against the one there");
+            let given = orders(&mut game, &mut Planner::new(LATER));
+            given.iter().any(|o| matches!(o, Order::Move { to, .. } if *to == BLUEMOOR))
+        };
+        // Beside it, in before red's three: red waits.
+        assert!(!attacks(Hex::new(14, 27)));
+        // Too far to get in this round: red attacks.
+        assert!(attacks(Hex::new(5, 27)));
     }
 }

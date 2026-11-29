@@ -2636,7 +2636,12 @@ impl Game {
     /// The two sides of a battle of `attackers` against whoever is on `at`:
     /// those of them that fight there (`fights_at`).
     fn fighters(&self, attackers: &[UnitId], at: Hex) -> (Vec<Fighter>, Vec<Fighter>) {
-        let defenders: Vec<UnitId> = self.map.units_at(at).to_vec();
+        self.fighters_against(attackers, at, self.map.units_at(at))
+    }
+
+    /// [`Game::fighters`], against `defenders` on `at` (who need not be
+    /// there yet).
+    fn fighters_against(&self, attackers: &[UnitId], at: Hex, defenders: &[UnitId]) -> (Vec<Fighter>, Vec<Fighter>) {
         let siege = self.siege_of(attackers);
         let side = |ids: &[UnitId], defending: bool| -> Vec<Fighter> {
             ids.iter()
@@ -2662,7 +2667,7 @@ impl Game {
                 })
                 .collect()
         };
-        (side(attackers, false), side(&defenders, true))
+        (side(attackers, false), side(defenders, true))
     }
 
     /// How likely `attackers` are to win against whoever is on `at`, in
@@ -2676,7 +2681,18 @@ impl Game {
     /// What an attack by `attackers` on `at` is likely to come to: the odds
     /// (as `battle_odds`), and how many die on each side on the whole.
     pub fn battle_forecast(&self, attackers: &[UnitId], at: Hex) -> Option<combat::Forecast> {
-        let (a, d) = self.fighters(attackers, at);
+        self.battle_forecast_with(attackers, at, &[])
+    }
+
+    /// [`Game::battle_forecast`] if `more` of the defenders' side were on
+    /// `at` too by then, fighting as those there do (behind its walls, on its
+    /// ground): what a computer's player weighs in a game of rounds, where
+    /// the holder's units may get into a city before an attack on it does.
+    pub fn battle_forecast_with(&self, attackers: &[UnitId], at: Hex, more: &[UnitId]) -> Option<combat::Forecast> {
+        let there = self.map.units_at(at);
+        let defenders: Vec<UnitId> =
+            there.iter().chain(more.iter().filter(|id| !there.contains(id))).copied().collect();
+        let (a, d) = self.fighters_against(attackers, at, &defenders);
         if d.is_empty() || a.is_empty() {
             return None;
         }
