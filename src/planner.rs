@@ -1082,28 +1082,9 @@ pub(crate) fn advance(
     (!coming.is_empty()).then_some(Order::Move { units: coming, to: step })
 }
 
-/// The side's capital: the city the map says is (`capital`), while it holds
-/// it; else where it builds its commanders; else its richest city.
+/// The side's capital (`Game::capital_city`).
 fn capital(game: &Game, side: Side) -> Option<CityId> {
-    let map = &game.map;
-    let units = map.units();
-    let own = || map.cities().iter().filter(|c| c.side == side);
-    let leads = |c: &&crate::state::City| {
-        c.units
-            .iter()
-            .any(|p| units.kind_named(&p.basename).and_then(|k| units.kind(k)).is_some_and(|k| k.commander > 0))
-    };
-    // (Else its richest, the first of those as rich: the first of its
-    // cities in the file was its capital, and once it took a city listed
-    // before its own (black's Gwathmund, before Dolmagor, which built no
-    // commander), that one was.)
-    let richest = || {
-        own().fold(None, |best: Option<&crate::state::City>, c| match best {
-            Some(b) if b.income >= c.income => Some(b),
-            _ => Some(c),
-        })
-    };
-    own().find(|c| c.capital == Some(side)).or_else(|| own().find(leads)).or_else(richest).map(|c| c.id)
+    game.capital_city(side)
 }
 
 impl Agent for Planner {

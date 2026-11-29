@@ -556,7 +556,8 @@ fn a_city_never_seen_has_the_walls_it_began_with() {
     setup.fog = hexlords::setup::Fog::On;
     let mut game = game.with_setup(setup);
     let red = game.sight(Side::Red);
-    assert!(!red.sees(BLUEMOOR) && red.held(BLUEMOOR).is_none(), "red has never seen it");
+    // (Blue's capital: red knows who held it at the start, not seen.)
+    assert!(!red.sees(BLUEMOOR) && red.held(BLUEMOOR) == Some((Side::Blue, 0)), "red has never seen it");
     let bluemoor = game.map.city_at(BLUEMOOR).unwrap().id;
     game.map.city_mut(bluemoor).unwrap().walls = 5;
     assert_eq!(game.view_for(Side::Red).map.city_at(BLUEMOOR).unwrap().walls, 3, "what an agent is given");

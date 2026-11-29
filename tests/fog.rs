@@ -79,11 +79,12 @@ fn in_the_fog_the_panels_tell_no_more_than_is_seen() {
     let mut s = session(game(Fog::On, Controller::Person));
     assert_eq!(Scene::viewer(&s), Some(Side::Red));
     assert!(s.sight().sees(SCOUT) && !s.sight().sees(BLUEMOOR));
-    // Blue's city, in the fog: where it is, its walls and taxes; not who
-    // holds it, who is in it, what it builds.
+    // Blue's city, in the fog: where it is, its walls and taxes, and who
+    // held it at the start (blue's capital); not who is in it, what it
+    // builds.
     look(&mut s, BLUEMOOR);
     assert_eq!(s.hex_title(), "Row 5, column 25: city (Bluemoor), not seen");
-    assert_eq!(s.city(), ["Bluemoor", "Not seen", "Walls 0, taxes 9"]);
+    assert_eq!(s.city(), ["Bluemoor", "Not seen", "Held by blue at the start", "Walls 0, taxes 9"]);
     assert!(s.stack().is_empty());
     // Red's own: all of it, in the sidebar (briefly: its production is O's).
     look(&mut s, REDHOLD);
@@ -266,12 +267,13 @@ fn the_computer_knows_what_a_person_in_its_place_would() {
     game.apply(hexlords::orders::Order::Build { city: bluemoor, what: Some(0) }).unwrap();
     game.apply(hexlords::orders::Order::EndTurn).unwrap();
     // Red's view: its own all there; blue's soldiers in their city out of
-    // sight, and so is who holds it; what blue builds, blue's gold: not told.
+    // sight; who holds it, as at the start (its capital, known to all); what
+    // blue builds, blue's gold: not told.
     let view = game.view_for(Side::Red);
     assert_eq!(view.map.units().of_side(Side::Red).count(), game.map.units().of_side(Side::Red).count());
     assert_eq!(view.map.units().of_side(Side::Blue).count(), 0);
     let city = view.map.city_at(BLUEMOOR).unwrap();
-    assert_eq!((city.side, city.building), (Side::Grey, None));
+    assert_eq!((city.side, city.building), (Side::Blue, None));
     assert_eq!(view.gold(Side::Blue), 0);
     assert_eq!(view.gold(Side::Red), game.gold(Side::Red));
     assert!(view.history().is_empty());
@@ -328,6 +330,33 @@ fn a_city_is_remembered_as_it_was_seen_last() {
     let sight = game.sight(Side::Red);
     assert!(!sight.sees(REDHOLD));
     assert_eq!(sight.holder(game.map.cities().get(redhold).unwrap()), Side::Green);
+}
+
+/// With fog of war, each side knows the others' capitals, and who holds
+/// them, as they were at the start: a map of the land tells it (the
+/// owner's word, 2026-11-29). Who takes one later out of its sight, it is
+/// not told. With total fog, it knows nothing of land it has not seen.
+#[test]
+fn the_others_capitals_are_known_as_they_were_at_the_start() {
+    let mut game = game(Fog::On, Controller::Person);
+    let redhold = game.map.city_at(REDHOLD).unwrap().id;
+    let bluemoor = game.map.city_at(BLUEMOOR).unwrap().id;
+    assert_eq!(game.capital_city(Side::Blue), Some(bluemoor));
+    let sight = game.sight(Side::Red);
+    assert!(!sight.sees(BLUEMOOR));
+    assert_eq!(sight.held(BLUEMOOR), Some((Side::Blue, 0)), "known, not seen");
+    assert_eq!(sight.holder(game.map.cities().get(bluemoor).unwrap()), Side::Blue);
+    assert_eq!(game.view_for(Side::Red).map.city_at(BLUEMOOR).map(|c| c.side), Some(Side::Blue));
+    // Blue knows red's.
+    assert_eq!(game.sight(Side::Blue).held(REDHOLD), Some((Side::Red, 0)));
+    // Green takes Bluemoor out of red's sight: still blue's, to red.
+    game.map.city_mut(bluemoor).unwrap().side = Side::Green;
+    game.apply(Order::Build { city: redhold, what: None }).unwrap();
+    assert_eq!(game.sight(Side::Red).holder(game.map.cities().get(bluemoor).unwrap()), Side::Blue);
+    // Total fog: nothing of it.
+    let total = self::game(Fog::Total, Controller::Person);
+    let city = total.map.cities().get(bluemoor).unwrap();
+    assert_eq!((total.sight(Side::Red).held(BLUEMOOR), total.sight(Side::Red).holder(city)), (None, Side::Grey));
 }
 
 // Total fog of war: land never seen is black.

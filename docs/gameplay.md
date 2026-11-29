@@ -388,7 +388,10 @@ and the rules use integers, not floats.
    rest of the map is dimmed: its terrain and where its cities are show,
    but no units, and a city in the colors of who held it when the side saw
    it last (`Sight::holder`; nobody's, if it never did; a side is told who
-   took a city of its own), behind the walls it had then
+   took a city of its own; the other sides' capitals, `Game::capital_city`,
+   it knows from the start, as they were then, the owner's word
+   2026-11-29: "reasonable (we have map tech) data all sides would know",
+   but not under total fog), behind the walls it had then
    (`Sight::walls_seen`; one never seen: those it began the game with,
    never those it has now, for a person and the computer's players alike);
    on the map, the minimap and the lists of

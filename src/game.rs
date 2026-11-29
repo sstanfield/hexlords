@@ -514,7 +514,8 @@ impl Sight {
     }
 
     /// Who held the city on `hex` when the side saw it last, and in which
-    /// round.
+    /// round: round 0 for another side's capital it has never seen, which it
+    /// knows from the start (`Game::capital_city`).
     pub fn held(&self, hex: Hex) -> Option<(Side, u32)> {
         self.held.iter().find(|(at, ..)| *at == hex).map(|(_, side, round, _)| (*side, *round))
     }
@@ -907,7 +908,39 @@ impl Game {
         game.name_commanders();
         // What each side sees at the start, it knows.
         game.note_sightings();
+        game.know_capitals();
         game
+    }
+
+    /// With fog of war (not total), each side knows where the others'
+    /// capitals are and who holds them at the start, as a map of the land
+    /// would tell it (the owner's word, 2026-11-29: "reasonable (we have
+    /// map tech) data all sides would know"). Only as they were then: who
+    /// holds one later is known by seeing it. (Of round 0: known, not
+    /// seen, `Sight::held`.)
+    fn know_capitals(&mut self) {
+        if self.setup.fog != Fog::On {
+            return;
+        }
+        let sides: Vec<Side> = self.setup.seats.iter().map(|seat| seat.side).collect();
+        let capitals: Vec<(Hex, Side, u32)> = sides
+            .iter()
+            .filter_map(|side| self.capital_city(*side))
+            .filter_map(|id| self.map.cities().get(id))
+            .map(|c| (c.pos, c.side, c.walls))
+            .collect();
+        for side in sides {
+            let Some(held) = self.held.get_mut(side.index()) else { continue };
+            // (Before what it has noted, as noting again leaves them: what
+            // is seen is noted again only if that would change something,
+            // `Noted`.)
+            let known: Vec<(Hex, Side, u32, u32)> = capitals
+                .iter()
+                .filter(|(at, ..)| !held.iter().any(|(hex, ..)| hex == at))
+                .map(|(at, holder, walls)| (*at, *holder, 0, *walls))
+                .collect();
+            held.splice(0..0, known);
+        }
     }
 
     /// The side whose turn it is (on a map without sides, nobody's): in
@@ -4530,6 +4563,30 @@ impl Game {
         self.stack_task(&units).1
     }
 
+    /// The side's capital: the city the map says is (`capital`), while it holds
+    /// it; else where it builds its commanders; else its richest city.
+    pub fn capital_city(&self, side: Side) -> Option<CityId> {
+        let map = &self.map;
+        let units = map.units();
+        let own = || map.cities().iter().filter(|c| c.side == side);
+        let leads = |c: &&City| {
+            c.units
+                .iter()
+                .any(|p| units.kind_named(&p.basename).and_then(|k| units.kind(k)).is_some_and(|k| k.commander > 0))
+        };
+        // (Else its richest, the first of those as rich: the first of its
+        // cities in the file was its capital, and once it took a city listed
+        // before its own (black's Gwathmund, before Dolmagor, which built no
+        // commander), that one was.)
+        let richest = || {
+            own().fold(None, |best: Option<&City>, c| match best {
+                Some(b) if b.income >= c.income => Some(b),
+                _ => Some(c),
+            })
+        };
+        own().find(|c| c.capital == Some(side)).or_else(|| own().find(leads)).or_else(richest).map(|c| c.id)
+    }
+
     /// A side's capital: its first city in the map's order (on the maps here,
     /// the one it starts with), or, with no city, where its first unit
     /// stands. In hotseat a person's turn starts there.
@@ -4717,8 +4774,11 @@ mod tests {
             assert_eq!(game.held, always.held);
             assert_eq!(game.digest(), always.digest());
         }
-        // (The second time, red's record of the city it lost came first.)
-        assert_eq!(game.held[Side::Red.index()].first().map(|h| h.0), Some(Hex::new(5, 29)));
+        // (The second time, red's record of the city it lost came before
+        // that of the one it holds; blue's capital, known from the start,
+        // before both.)
+        let order: Vec<Hex> = game.held[Side::Red.index()].iter().map(|h| h.0).collect();
+        assert_eq!(order, [Hex::new(5, 14), Hex::new(5, 29), Hex::new(5, 0)]);
     }
 
     /// What a side sees around a hex is every hex within reach, asked of

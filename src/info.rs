@@ -340,10 +340,12 @@ pub fn hex_title_for(map: &Map, hex: Hex, sight: &Sight) -> String {
 pub const NEVER_SEEN: &str = "never seen";
 
 /// Who held a city in the fog when it was seen last, as more words for its
-/// name: "; held by blue in round 3", "; nobody's in round 1" (nothing if
-/// it was never seen).
+/// name: "; held by blue in round 3", "; nobody's in round 1", "; held by
+/// blue at the start" (a capital known from the start, never seen; nothing
+/// if it was never seen and is not one).
 pub fn last_held(sight: &Sight, city: &City) -> String {
     match sight.held(city.pos) {
+        Some((side, 0)) => format!("; {} at the start", holder(side).to_lowercase()),
         Some((side, round)) => format!("; {} in round {round}", holder(side).to_lowercase()),
         None => String::new(),
     }
@@ -1023,6 +1025,10 @@ pub fn city_lines_for(map: &Map, city: &City, room: usize, known: Known) -> Vec<
         Known::Fog(held, seen) => {
             let walls = format!("Walls {}, taxes {}", seen.unwrap_or(city.walls), city.income);
             match held {
+                // (A capital known from the start, never seen.)
+                Some((side, 0)) => {
+                    vec![city.name.clone(), "Not seen".to_string(), format!("{} at the start", holder(side)), walls]
+                }
                 Some((side, round)) => {
                     vec![
                         city.name.clone(),
