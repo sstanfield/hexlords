@@ -90,13 +90,23 @@ const PIP_ROW_STEP: f32 = 0.24;
 /// towers and roofs, which are in its holder's color too (the owner's word,
 /// 2026-11-29: "hard to see and hard to distinguish from city details").
 pub const PLATE_COLOR: [f32; 4] = [0.95, 0.92, 0.82, 1.0];
+/// The plate of the sides whose color is too light for the light one
+/// (white's, yellow's; the owner's word, 2026-11-29: "should have a darker
+/// plate color for contrast (maybe a grey?)").
+pub const PLATE_GREY: [f32; 4] = [0.42, 0.43, 0.46, 1.0];
+
+/// The plate under `side`'s pips (`PLATE_COLOR`, or `PLATE_GREY` for a
+/// light side), `alpha` as solid.
+pub fn plate_color(side: Side, alpha: f32) -> [f32; 4] {
+    let [r, g, b] = side_color(side);
+    let [pr, pg, pb, pa] = if 0.299 * r + 0.587 * g + 0.114 * b > 0.65 { PLATE_GREY } else { PLATE_COLOR };
+    [pr, pg, pb, pa * alpha]
+}
 /// How far the plate reaches past its pips' rings, and its dark edge.
 const PLATE_PAD: f32 = 0.03;
 const PLATE_EDGE: f32 = 0.035;
 /// The ring of the selected unit's pip (the color of a pressed button's text).
 pub const SELECTED_RING: [f32; 4] = [1.0, 0.82, 0.29, 1.0];
-/// The ring of the pip of a commander in one of its side's cities.
-pub const LEADER_RING: [f32; 4] = [0.96, 0.96, 0.92, 1.0];
 /// The corners a disc is drawn with.
 const DISC_CORNERS: usize = 24;
 
@@ -236,6 +246,11 @@ pub struct MapGeometry {
     plates: MeshList<FlatVertex>,
     /// The discs under the units and the cities' pips.
     discs: MeshList<FlatVertex>,
+    /// Over the cities' pips: the pennants of the viewer's commanders in
+    /// them (`pennant`).
+    leaders: MeshList<FlatVertex>,
+    /// Over the units, under their signs: the plates of the stacks' pips.
+    stack_plates: MeshList<FlatVertex>,
     /// Over the units: the other sides' stacks as banners, and how many
     /// stand in each stack.
     signs: MeshList<FlatVertex>,
@@ -259,6 +274,16 @@ pub fn pip_at(i: usize, count: usize) -> Option<[f32; 2]> {
     let in_row = (count - row * PIPS_PER_ROW).min(PIPS_PER_ROW);
     let x = ((i % PIPS_PER_ROW) as f32 - (in_row - 1) as f32 / 2.0) * PIP_STEP;
     Some([x, PIP_BOTTOM + row as f32 * PIP_ROW_STEP])
+}
+
+/// A commander's pip in one of its side's cities: a pennant, its point to
+/// the right, around the pip's middle `at`, `grow` wider all round (its
+/// edge), in the hex model (the owner's word, 2026-11-29: a ringed pip "is
+/// still difficult to see ... use a triangle (reminiscent of a banner)").
+fn pennant(at: [f32; 2], grow: f32) -> [[f32; 2]; 3] {
+    let [x, y] = at;
+    let (left, right, half) = (x - PIP_RADIUS - grow, x + 1.2 * PIP_RADIUS + 2.2 * grow, PIP_RADIUS * 1.1 + 2.0 * grow);
+    [[left, y + half / HEX_HEIGHT_ADJUST], [left, y - half / HEX_HEIGHT_ADJUST], [right, y]]
 }
 
 /// The corners of the plate under a garrison of `count` pips (`pip_at`),
@@ -447,9 +472,12 @@ fn push_flag(
 }
 
 /// A stack's size: a pip for each unit, in its side's color, along the
-/// bottom of its hex as a city's garrison is (`pip_at`).
+/// bottom of its hex as a city's garrison is (`pip_at`), on a plate as
+/// theirs is (`plate_corners`; the owner's word, 2026-11-29: "The
+/// garrison pips are nice, go ahead and do that to units as well"). The
+/// pips go into `list`, the plate into `plates`, drawn before it.
 fn push_size(
-    list: &mut MeshList<FlatVertex>,
+    (list, plates): (&mut MeshList<FlatVertex>, &mut MeshList<FlatVertex>),
     view: &MapView,
     center: [f32; 2],
     variant: HexVariant,
@@ -459,6 +487,11 @@ fn push_size(
 ) {
     let [r, g, b] = side_color(side);
     let dark = [RING_COLOR[0], RING_COLOR[1], RING_COLOR[2], RING_COLOR[3] * alpha];
+    if count > 0 {
+        let plate = plate_color(side, alpha);
+        push_shape(plates, view, center, variant, &plate_corners(count, PLATE_EDGE), dark);
+        push_shape(plates, view, center, variant, &plate_corners(count, 0.0), plate);
+    }
     for at in (0..count).map_while(|i| pip_at(i, count)) {
         push_disc(list, view, center, variant, at, PIP_RADIUS + PIP_RING, dark);
         push_disc(list, view, center, variant, at, PIP_RADIUS, [r, g, b, alpha]);
@@ -483,6 +516,8 @@ impl MapGeometry {
         }
         self.plates.clear();
         self.discs.clear();
+        self.leaders.clear();
+        self.stack_plates.clear();
         self.signs.clear();
         for (_, list) in &mut self.units {
             list.clear();
@@ -552,27 +587,30 @@ impl MapGeometry {
                 if !garrison.is_empty() {
                     let count = garrison.len();
                     let center = visible.center;
+                    let plate = plate_color(garrison[0].1, 1.0);
                     push_shape(&mut self.plates, view, center, variant, &plate_corners(count, PLATE_EDGE), RING_COLOR);
-                    push_shape(&mut self.plates, view, center, variant, &plate_corners(count, 0.0), PLATE_COLOR);
+                    push_shape(&mut self.plates, view, center, variant, &plate_corners(count, 0.0), plate);
                 }
                 for (i, (id, side)) in garrison.iter().enumerate() {
                     let Some(at) = pip_at(i, garrison.len()) else { break };
-                    // (The viewer's commander in it: its pip ringed light
-                    // inside the dark, to find the cities their leaders
-                    // are in; the selected unit's, gold. On the light
-                    // plate, a ring of their own alone would not show.)
+                    // (The viewer's commander in it: a pennant, to find
+                    // the cities their leaders are in. The selected
+                    // unit's pip is ringed gold inside the dark: on the
+                    // light plate a ring of its own alone would not show.)
                     let leads = map.is_commander(*id) && marks.viewer.is_none_or(|viewer| viewer == *side);
-                    let inner = match (marks.front == Some(*id), leads) {
-                        (true, _) => Some(SELECTED_RING),
-                        (false, true) => Some(LEADER_RING),
-                        _ => None,
-                    };
+                    let selected = marks.front == Some(*id);
                     let [r, g, b] = side_color(*side);
                     let center = visible.center;
-                    let dark = PIP_RADIUS + if inner.is_some() { 2.0 * PIP_RING } else { PIP_RING };
+                    if leads {
+                        let edge = if selected { SELECTED_RING } else { RING_COLOR };
+                        push_shape(&mut self.leaders, view, center, variant, &pennant(at, PIP_RING), edge);
+                        push_shape(&mut self.leaders, view, center, variant, &pennant(at, 0.0), [r, g, b, 1.0]);
+                        continue;
+                    }
+                    let dark = PIP_RADIUS + if selected { 2.0 * PIP_RING } else { PIP_RING };
                     push_disc(&mut self.discs, view, center, variant, at, dark, RING_COLOR);
-                    if let Some(ring) = inner {
-                        push_disc(&mut self.discs, view, center, variant, at, PIP_RADIUS + PIP_RING, ring);
+                    if selected {
+                        push_disc(&mut self.discs, view, center, variant, at, PIP_RADIUS + PIP_RING, SELECTED_RING);
                     }
                     push_disc(&mut self.discs, view, center, variant, at, PIP_RADIUS, [r, g, b, 1.0]);
                 }
@@ -606,7 +644,15 @@ impl MapGeometry {
                     if tile.kind != TileType::City {
                         push_banner(&mut self.signs, view, visible.center, variant, side_color(side), GHOST_ALPHA);
                     }
-                    push_size(&mut self.signs, view, visible.center, variant, count, side, GHOST_ALPHA);
+                    push_size(
+                        (&mut self.signs, &mut self.stack_plates),
+                        view,
+                        visible.center,
+                        variant,
+                        count,
+                        side,
+                        GHOST_ALPHA,
+                    );
                 }
                 let flat: [FlatVertex; HEX_VERTICES] =
                     std::array::from_fn(|i| FlatVertex { pos: corner(i), color: FOG });
@@ -649,7 +695,7 @@ impl MapGeometry {
         if marks.viewer.is_some_and(|v| v != unit.side()) {
             // Another side's stack: a banner, and how many there are.
             push_banner(&mut self.signs, view, center, variant, side_color(unit.side()), 1.0);
-            push_size(&mut self.signs, view, center, variant, units.len(), unit.side(), 1.0);
+            push_size((&mut self.signs, &mut self.stack_plates), view, center, variant, units.len(), unit.side(), 1.0);
             return;
         }
         let [r, g, b] = side_color(unit.side());
@@ -657,7 +703,7 @@ impl MapGeometry {
         let (ring, width) = level_ring(unit.level);
         push_disc(&mut self.discs, view, center, variant, middle, DISC_RADIUS + width, ring);
         push_disc(&mut self.discs, view, center, variant, middle, DISC_RADIUS, [r, g, b, 1.0]);
-        push_size(&mut self.signs, view, center, variant, units.len(), unit.side(), 1.0);
+        push_size((&mut self.signs, &mut self.stack_plates), view, center, variant, units.len(), unit.side(), 1.0);
         let image = map.units().kind_of(unit).map_or(UNIT_IMAGE, |kind| kind.image.as_str());
         let (positions, uvs) = (variant.positions(), variant.uvs());
         let sign: [HexVertex; HEX_VERTICES] = std::array::from_fn(|i| HexVertex {
@@ -705,6 +751,18 @@ impl MapGeometry {
     /// first.
     pub fn discs(&self) -> &MeshList<FlatVertex> {
         &self.discs
+    }
+
+    /// Over the cities' pips: the pennants of the viewer's commanders in
+    /// them, each with its edge first.
+    pub fn leaders(&self) -> &MeshList<FlatVertex> {
+        &self.leaders
+    }
+
+    /// Over the units, under the signs: the plates of the stacks' pips,
+    /// each with its dark edge first.
+    pub fn stack_plates(&self) -> &MeshList<FlatVertex> {
+        &self.stack_plates
     }
 
     /// Over the units: the banners of the stacks whose units are not shown,
@@ -900,10 +958,12 @@ impl MapRenderer {
         for (picture, texture) in self.roads.iter().enumerate() {
             draw_textured(ctx, buffers, geometry.roads(picture), *texture);
         }
-        if !geometry.discs().is_empty() {
+        // (A city's garrison of a commander alone is a plate and a pennant.)
+        if !geometry.discs().is_empty() || !geometry.leaders().is_empty() {
             ctx.apply_pipeline(&pipelines.flat);
             draw_flat(ctx, buffers, geometry.plates());
             draw_flat(ctx, buffers, geometry.discs());
+            draw_flat(ctx, buffers, geometry.leaders());
             ctx.apply_pipeline(&pipelines.hex);
             for (image, texture) in images.iter().zip(unit_textures) {
                 draw_textured(ctx, buffers, geometry.units_with(image), texture);
@@ -911,6 +971,7 @@ impl MapRenderer {
         }
         if !geometry.signs().is_empty() {
             ctx.apply_pipeline(&pipelines.flat);
+            draw_flat(ctx, buffers, geometry.stack_plates());
             draw_flat(ctx, buffers, geometry.signs());
         }
         if !geometry.overlay().is_empty() {
@@ -1271,6 +1332,23 @@ mod tests {
         assert_eq!((pips(Side::Red).len(), pips(Side::Blue).len(), pips(Side::Grey).len()), (2, 2, 1));
         assert!(pips(Side::Blue).iter().all(|at| at[1] < center_of(&view, Hex::new(10, 10))[1]));
         assert_eq!(signs.len(), 10);
+        // On a plate each, its dark edge first, as wide as its pips.
+        let plates: Vec<([f32; 2], [f32; 4])> = g
+            .stack_plates()
+            .meshes()
+            .iter()
+            .flat_map(|m| m.vertices.chunks(8))
+            .map(|p| (p[0].pos, p[0].color))
+            .collect();
+        assert_eq!(plates.iter().filter(|(_, c)| *c == PLATE_COLOR).count(), 3);
+        assert_eq!(plates.iter().filter(|(_, c)| *c == RING_COLOR).count(), 3);
+        let first = |hex: Hex, n: usize| {
+            let [x, y] = plate_corners(n, 0.0)[0];
+            let middle = view.hex_center(hex);
+            view.to_ndc([middle[0] + x, middle[1] + y])
+        };
+        let plate_at = |hex: Hex, n: usize| plates.iter().any(|(at, c)| *c == PLATE_COLOR && *at == first(hex, n));
+        assert!(plate_at(Hex::new(10, 5), 2) && plate_at(Hex::new(10, 10), 2) && plate_at(Hex::new(10, 14), 1));
         // The sides can be told apart.
         let sides: Vec<[f32; 3]> = Side::PLAYERS.into_iter().chain([Side::Grey]).map(side_color).collect();
         for (i, a) in sides.iter().enumerate() {
@@ -1389,6 +1467,13 @@ mod tests {
         let plates: Vec<[f32; 4]> =
             g.plates().meshes().iter().flat_map(|m| m.vertices.chunks(8)).map(|p| p[0].color).collect();
         assert_eq!(plates, [RING_COLOR, PLATE_COLOR, RING_COLOR, PLATE_COLOR], "two cities, the empty one none");
+        // The light sides' plate is grey (the owner's word, 2026-11-29),
+        // the others' light.
+        assert_eq!((plate_color(Side::White, 1.0), plate_color(Side::Yellow, 1.0)), (PLATE_GREY, PLATE_GREY));
+        for side in [Side::Black, Side::Red, Side::Green, Side::Blue, Side::Orange, Side::Purple, Side::Grey] {
+            assert_eq!(plate_color(side, 1.0), PLATE_COLOR, "{side:?}");
+        }
+        assert_eq!(plate_color(Side::White, 0.5)[3], 0.5);
         let bounds = |corners: &[[f32; 2]]| {
             let xs = corners.iter().map(|c| c[0].abs()).fold(0.0, f32::max);
             let ys = corners.iter().map(|c| c[1]);
@@ -1465,9 +1550,9 @@ mod tests {
     /// "If one of your stacks has a captain then display it with the
     /// captain's banner to make it easier to find your stacks with
     /// leaders": a stack shows its commander, whoever of it is selected,
-    /// and a commander's pip in a city of its side is ringed light.
+    /// and a commander in a city of its side is a pennant, not a pip.
     #[test]
-    fn a_stack_with_a_commander_shows_it_and_a_city_rings_its_pip() {
+    fn a_stack_with_a_commander_shows_it_and_a_city_flies_its_pennant() {
         let mut rows = vec!["g".repeat(20); 20];
         rows[10] = "gggggcgggggggggggggg".to_string();
         let terrain = format!(
@@ -1497,15 +1582,35 @@ mod tests {
         // The soldier is first in the stack, and selected: the captain shows.
         g.build(&map, &view, &Marks::plain(RANGE_OVERLAY, &|_| false, Some(soldier)));
         assert_eq!((at_all(&g, "units/captain.png"), at_all(&g, "units/militia.png")), (1, 0));
-        // In the city: two pips, the captain's ringed light inside the dark.
-        let rings: Vec<[f32; 4]> = discs(&g).into_iter().map(|(_, color)| color).collect();
-        assert_eq!(rings.iter().filter(|c| **c == LEADER_RING).count(), 1);
+        // In the city: the soldier's pip, and the captain's pennant (a
+        // triangle, its edge dark, then red) where the second pip goes.
+        let pennants = |g: &MapGeometry| -> Vec<([f32; 2], [f32; 4])> {
+            g.leaders().meshes().iter().flat_map(|m| m.vertices.chunks(3)).map(|t| (t[0].pos, t[0].color)).collect()
+        };
+        let place = |at: [f32; 2]| {
+            let middle = view.hex_center(Hex::new(10, 5));
+            view.to_ndc([middle[0] + at[0], middle[1] + at[1]])
+        };
+        let red_pips = |g: &MapGeometry| {
+            let pips = [place(pip_at(0, 2).unwrap()), place(pip_at(1, 2).unwrap())];
+            discs(g).into_iter().filter(|(at, c)| *c == solid(Side::Red) && pips.contains(at)).count()
+        };
+        let tip = place(pennant(pip_at(1, 2).unwrap(), 0.0)[0]);
+        assert_eq!(red_pips(&g), 1, "the soldier's");
+        assert_eq!(
+            pennants(&g),
+            [(place(pennant(pip_at(1, 2).unwrap(), PIP_RING)[0]), RING_COLOR), (tip, solid(Side::Red))]
+        );
+        // Selected, its edge is gold.
+        let leader = map.units_at(Hex::new(10, 5))[1];
+        g.build(&map, &view, &Marks::plain(RANGE_OVERLAY, &|_| false, Some(leader)));
+        assert_eq!(pennants(&g).iter().map(|(_, c)| *c).collect::<Vec<_>>(), [SELECTED_RING, solid(Side::Red)]);
         // Another side's viewer is shown a banner and plain pips: nothing
         // of who leads.
         let marks = Marks { viewer: Some(Side::Blue), ..Marks::plain(RANGE_OVERLAY, &|_| false, None) };
         g.build(&map, &view, &marks);
-        let rings: Vec<[f32; 4]> = discs(&g).into_iter().map(|(_, color)| color).collect();
-        assert_eq!((rings.iter().filter(|c| **c == LEADER_RING).count(), at_all(&g, "units/captain.png")), (0, 0));
+        assert_eq!((pennants(&g).len(), at_all(&g, "units/captain.png")), (0, 0));
+        assert_eq!(red_pips(&g), 2);
     }
 
     #[test]
