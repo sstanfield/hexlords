@@ -139,6 +139,17 @@ pub fn report_panics() {
     }
 }
 
+/// Write `text` to a program's input while its output is read (a program
+/// that plays, `agents`): from a thread of its own, so that a program that
+/// answers as it reads is not left waiting on a full pipe while all of a
+/// big map is written to it (the review, 2026-11-29: both waited for ever).
+/// Join the handle once the output is read. (A browser runs no programs:
+/// there the spawn fails before this.)
+pub fn feed(mut input: std::process::ChildStdin, text: String) -> std::thread::JoinHandle<std::io::Result<()>> {
+    use std::io::Write;
+    std::thread::spawn(move || input.write_all(text.as_bytes()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

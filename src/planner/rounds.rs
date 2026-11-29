@@ -47,7 +47,7 @@
 //! Not a port: the C++ had no players.
 
 use super::wary::{Foe, coming_in, room};
-use super::{Planner, Short, advance, daring, spare_leader, strongest_stack};
+use super::{Planner, Short, advance, daring, spare_leader_by, strongest_stack};
 use crate::game::{Game, ROUND, Sight};
 use crate::orders::Order;
 use crate::state::{Hex, MAX_STACK, MoveRange, Side, TileType, Travel, Unit, UnitId};
@@ -189,7 +189,10 @@ impl Planner {
             // (A stack in the field may have gone: they stand where it was,
             // and not where what else is near would beat them.)
             let enough = enough.filter(|(stack, _)| city.is_some() || self.safe_at(game, foes, stack, *target));
-            if let Some(stack) = enough.and_then(|(stack, _)| spare_leader(game, stack.clone(), *target, need)) {
+            let spare = |stack: &[UnitId], at: u64, need: u32| {
+                spare_leader_by(game, stack.to_vec(), need, &|ids: &[UnitId]| odds_of(ids, at))
+            };
+            if let Some(stack) = enough.and_then(|(stack, at)| spare(stack, *at, need)) {
                 self.done.extend(stack.iter().copied());
                 self.aimed.push(*target);
                 return Order::Move { units: stack, to: *target };
@@ -234,11 +237,7 @@ impl Planner {
                 let siege = crate::agents::siege(game, side, *target, game.battle_forecast(stack, *target));
                 if (more && odds >= wear) || siege {
                     // (A siege, to finish a side it outnumbers, goes as it is.)
-                    let stack = if siege {
-                        Some(stack.clone())
-                    } else {
-                        spare_leader(game, stack.clone(), *target, wear.min(odds))
-                    };
+                    let stack = if siege { Some(stack.clone()) } else { spare(stack, *at, wear.min(odds)) };
                     let Some(stack) = stack else { continue };
                     self.done.extend(stack.iter().copied());
                     self.aimed.push(*target);
@@ -267,7 +266,9 @@ impl Planner {
         // of any city to go for (if not, every stack goes to see more).
         let frontier = sight.frontier(map);
         let lost = !frontier.is_empty()
-            && !map.cities().iter().any(|c| c.side != side && sight.knows(c.pos) && !self.is_blocked(c.pos, game));
+            && !map.cities().iter().any(|c| {
+                c.side != side && sight.knows(c.pos) && !self.is_blocked(c.pos, game) && !self.is_left(c.pos, game)
+            });
         // While there is land it has not seen, one unit goes on looking: its
         // fastest that is free and no commander (another when it is lost).
         // It goes where it goes: it is there to see.
@@ -444,8 +445,11 @@ impl Planner {
             if let Some(order) = order.and_then(|order| wary(self, order)) {
                 return order;
             }
-            // (Kept from it by what it fears on the way.)
-            self.stalled(game, target);
+            // (Kept from it by what it fears on the way; not a city it
+            // cannot see, which it has not weighed, as in turns.)
+            if sight.sees(target) {
+                self.stalled(game, target);
+            }
         }
         Order::EndTurn
     }
@@ -479,7 +483,8 @@ mod tests {
         let terrain = format!("30\n30\n{}\n", rows.join("\n"));
         let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nenter grass 2, city 1\n\
                      unit levy\nname Levy\nstrength 1\nmoves 12\nenter grass 2, city 1\n\
-                     unit riders\nname Riders\nstrength 3\nmoves 20\nenter grass 2, city 1\n";
+                     unit riders\nname Riders\nstrength 3\nmoves 20\nenter grass 2, city 1\n\
+                     unit captain\nname Captain\nstrength 3\nmoves 12\ncommander 2\nenter grass 2, city 1\n";
         let cities =
             "city 15 5\nname Redhold\nside red\ncity 15 15\nname Midway\ncity 15 27\nname Bluemoor\nside blue\n";
         let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
@@ -811,7 +816,7 @@ mod tests {
             }
             let gone = gone.unwrap_or_else(|| panic!("{mode:?}: it stood by Midway for good"));
             assert!(gone >= STALL_ROUNDS, "{mode:?}: it waited a while first ({gone})");
-            assert!(planner.is_blocked(MIDWAY, &game), "{mode:?}");
+            assert!(planner.is_left(MIDWAY, &game) && !planner.is_blocked(MIDWAY, &game), "{mode:?}");
         }
     }
 
@@ -831,8 +836,64 @@ mod tests {
         planner.stalls.push((MIDWAY, 1, 1));
         assert_eq!(goes(&mut planner), Some(MIDWAY), "where its other stack stands");
         planner.goals.clear();
-        planner.blocked.push((MIDWAY, game.turn() + STALL_BLOCK));
+        planner.left.push((MIDWAY, game.turn() + STALL_BLOCK));
         assert_eq!(goes(&mut planner), Some(BLUEMOOR), "not a city it leaves be");
+    }
+
+    /// A city it left be after standing by it too long is still struck when
+    /// a strike would win (the review, 2026-11-29: red's three walked past
+    /// an empty Midway two hexes off for eight rounds).
+    #[test]
+    fn a_city_it_left_be_is_struck_when_it_can_be_taken() {
+        for mode in [Mode::Rounds, Mode::Turns] {
+            let mut game = world(mode);
+            put(&mut game, Side::Red, "soldiers", Hex::new(15, 13), 3);
+            let mut planner = Planner::new(LATER);
+            planner.left.push((MIDWAY, game.turn() + STALL_BLOCK));
+            let given = orders(&mut game, &mut planner);
+            assert!(given.iter().any(|o| matches!(o, Order::Move { to, .. } if *to == MIDWAY)), "{mode:?}: {given:?}");
+        }
+    }
+
+    /// The odds a commander is spared at are those the attack was weighed
+    /// at: against those of the holder that could get in first too (the
+    /// review, 2026-11-29: the captain was let go against the one in the
+    /// city, and his three went at no odds against the three).
+    #[test]
+    fn a_commander_needed_against_who_could_get_in_goes_with_the_attack() {
+        let mut game = world(Mode::Rounds);
+        put(&mut game, Side::Blue, "soldiers", BLUEMOOR, 1);
+        put(&mut game, Side::Blue, "soldiers", Hex::new(14, 27), 2);
+        let army = put(&mut game, Side::Red, "soldiers", Hex::new(15, 24), 3);
+        let captain = put(&mut game, Side::Red, "captain", Hex::new(15, 24), 1)[0];
+        assert!(game.battle_odds(&army, BLUEMOOR).unwrap() >= 90, "the soldiers alone against the one there");
+        let given = orders(&mut game, &mut Planner::new(LATER));
+        for order in &given {
+            if let Order::Move { units, to } = order {
+                if *to == BLUEMOOR {
+                    assert!(units.contains(&captain), "without the captain: {given:?}");
+                }
+            }
+        }
+    }
+
+    /// Who could get into a city first is as many as its hex holds: a
+    /// stack's worth of soldiers and one commander.
+    #[test]
+    fn who_could_get_in_is_as_many_as_the_city_holds() {
+        let mut game = world(Mode::Rounds);
+        put(&mut game, Side::Blue, "soldiers", BLUEMOOR, 2);
+        put(&mut game, Side::Blue, "captain", BLUEMOOR, 1);
+        // (The strongest first: the captain outside would come first, and
+        // be a second commander in the city.)
+        put(&mut game, Side::Blue, "soldiers", Hex::new(14, 27), 8);
+        let captain = put(&mut game, Side::Blue, "captain", Hex::new(14, 27), 1)[0];
+        game.map.unit_mut(captain).unwrap().level = 5;
+        put(&mut game, Side::Blue, "soldiers", Hex::new(16, 27), 4);
+        let foes = foes(&game, Side::Red, &mut crate::planner::memo::Memo::default());
+        let more = super::super::wary::coming_in(&game, &foes, Side::Blue, BLUEMOOR, u64::MAX);
+        let leaders = more.iter().filter(|id| game.map.is_commander(**id)).count();
+        assert_eq!((more.len(), leaders), (MAX_STACK - 2, 0));
     }
 
     /// In rounds a stack beside another side's city came in while the

@@ -105,7 +105,9 @@ pub(super) fn menace(foes: &[Foe], hex: Hex, by: Option<u64>) -> f64 {
 /// before an attack on it gets there.
 pub(super) fn coming_in(game: &Game, foes: &[Foe], holder: Side, hex: Hex, by: u64) -> Vec<UnitId> {
     let map = &game.map;
-    let there = map.units_at(hex).len();
+    let leads = |id: &UnitId| map.is_commander(*id);
+    let (mut soldiers, mut leader) = (map.units_at(hex).iter().filter(|id| !leads(id)).count(), false);
+    leader |= map.units_at(hex).iter().any(leads);
     let mut units: Vec<&Unit> = foes
         .iter()
         .filter(|f| f.at != hex && f.units.first().is_some_and(|id| id.side == holder))
@@ -113,7 +115,21 @@ pub(super) fn coming_in(game: &Game, foes: &[Foe], holder: Side, hex: Hex, by: u
         .flat_map(|f| f.units.iter().filter_map(|id| map.units().get(*id)))
         .collect();
     units.sort_by_key(|u| (std::cmp::Reverse(u.fighting_power()), u.id().index));
-    units.into_iter().take((MAX_STACK + 1).saturating_sub(there)).map(|u| u.id()).collect()
+    // (As many as the hex holds: a stack's worth of soldiers and one
+    // commander.)
+    let mut fit = Vec::new();
+    for unit in units {
+        if leads(&unit.id()) {
+            if !leader {
+                leader = true;
+                fit.push(unit.id());
+            }
+        } else if soldiers < MAX_STACK {
+            soldiers += 1;
+            fit.push(unit.id());
+        }
+    }
+    fit
 }
 
 /// What `ids` are worth in battle, together.

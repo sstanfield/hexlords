@@ -264,7 +264,9 @@ impl Planner {
         let near = |h: Hex| own.iter().map(|o| o.distance(h)).min().unwrap_or(0);
         let home = self.home_left(game, side, sight);
         let coast = self.coastal(game, side, sight);
-        let open = |c: &&City| c.side != side && sight.knows(c.pos) && !self.is_blocked(c.pos, game);
+        let open = |c: &&City| {
+            c.side != side && sight.knows(c.pos) && !self.is_blocked(c.pos, game) && !self.is_left(c.pos, game)
+        };
         map.cities()
             .iter()
             .filter(open)
@@ -367,7 +369,9 @@ impl Planner {
         let near = |h: Hex| own.iter().map(|o| o.distance(h)).min().unwrap_or(0);
         map.cities()
             .iter()
-            .filter(|c| c.side != side && sight.knows(c.pos) && !self.is_blocked(c.pos, game))
+            .filter(|c| {
+                c.side != side && sight.knows(c.pos) && !self.is_blocked(c.pos, game) && !self.is_left(c.pos, game)
+            })
             .filter(|c| across.piece(c.pos) == across.main())
             .map(|c| near(c.pos))
             .min()

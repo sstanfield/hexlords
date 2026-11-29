@@ -14,14 +14,15 @@
 //!
 //! Not a port: the C++ had no players.
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::game::{Game, Sight};
+use crate::state::hash::FastMap;
 use crate::state::{Hex, MoveCostId, MoveRange, Side, Unit, UnitId};
 
-/// A unit as a range sees it: where, its movement, and how strong.
-type Seen = (UnitId, Hex, u32, u32);
+/// A unit as a range sees it: where, its movement (and a turn's, which a
+/// blessing raises: the others' reach is of a turn's), and how strong.
+type Seen = (UnitId, Hex, (u32, u32), u32);
 
 #[derive(Default)]
 pub(super) struct Memo {
@@ -32,10 +33,10 @@ pub(super) struct Memo {
     cities: Vec<(Hex, Side)>,
     /// A unit's range: by the unit, where it stood, its movement and its
     /// prices.
-    ranges: HashMap<(UnitId, Hex, u32, MoveCostId), Rc<MoveRange>>,
+    ranges: FastMap<(UnitId, Hex, u32, MoveCostId), Rc<MoveRange>>,
     /// Another side's stack's reach (`wary::foes`): by where it stands and
     /// who it is, and how far it looks.
-    pub(super) foes: HashMap<(Hex, Vec<UnitId>), (Rc<MoveRange>, u32)>,
+    pub(super) foes: FastMap<(Hex, Vec<UnitId>), (Rc<MoveRange>, u32)>,
 }
 
 impl Memo {
@@ -44,12 +45,16 @@ impl Memo {
     /// when the terrain changed, or with fog of war).
     pub(super) fn refresh(&mut self, game: &Game, side: Side) {
         let map = &game.map;
-        let at = (game.turn(), side, map.terrain_revision());
+        // (Without fog of war, kept from round to round too, where nothing
+        // changed: what it knows of the map is all of it. A seventh of a
+        // game's time was the others' reach, worked out anew each round.)
+        let round = if game.setup().fog.on() { game.turn() } else { 0 };
+        let at = (round, side, map.terrain_revision());
         let mut units: Vec<Seen> = map
             .units()
             .iter()
             .filter(|u| map.contains(u.pos()))
-            .map(|u| (u.id(), u.pos(), u.movement, u.fighting_power()))
+            .map(|u| (u.id(), u.pos(), (u.movement, u.base_move_points), u.fighting_power()))
             .collect();
         units.sort_by_key(|(id, ..)| (id.side.index(), id.index, id.generation));
         let cities: Vec<(Hex, Side)> = map.cities().iter().map(|c| (c.pos, c.side)).collect();

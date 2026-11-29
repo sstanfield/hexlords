@@ -298,6 +298,11 @@ pub struct Planner {
     /// The cities its stacks stand by without an order to go on, each with
     /// the round they began to and the last round they did (`stalled`).
     stalls: Vec<(Hex, u32, u32)>,
+    /// The cities it stood by too long to attack (`stalled`), and the round
+    /// until which it goes for others (`is_left`): apart from `blocked`, as
+    /// a strike that would win there is still made (the review,
+    /// 2026-11-29: an emptied city beside the army was walked past).
+    left: Vec<(Hex, u32)>,
     /// Units it sent to a temple this turn: they seek its blessing there.
     pilgrims: Vec<UnitId>,
     /// Where its stacks went to see more of the map this turn (total fog);
@@ -365,6 +370,7 @@ impl Planner {
             mine: Vec::new(),
             lost: Vec::new(),
             stalls: Vec::new(),
+            left: Vec::new(),
             pilgrims: Vec::new(),
             scouted: Vec::new(),
             scout: None,
@@ -416,6 +422,21 @@ impl Planner {
         self.blocked.iter().any(|(h, until)| *h == hex && game.turn() <= *until)
     }
 
+    /// True if it left `hex` be after standing by it too long to attack it
+    /// (`stalled`): it goes for other cities, but strikes it if it can.
+    fn is_left(&self, hex: Hex, game: &Game) -> bool {
+        self.left.iter().any(|(h, until)| *h == hex && game.turn() <= *until)
+    }
+
+    /// The cities its stacks stand by (`stalled`), as long as no stack has
+    /// stalled since without standing by them still. (The review of
+    /// 2026-11-29 held an older stall to be over; let go after a round, the
+    /// second stack came less: on ondaril, 128 games in rounds, black held
+    /// 24.9 cities at round 100, against 22.3 and 22.9 as it is.)
+    fn standing_by(&self) -> impl Iterator<Item = Hex> + '_ {
+        self.stalls.iter().map(|(h, ..)| *h)
+    }
+
     /// Its cities that another side holds now, each with that side and the
     /// round: what it has lost since its last order (`Style::grudge`); the
     /// older than `GRUDGE_ROUNDS` forgotten.
@@ -449,8 +470,11 @@ impl Planner {
     }
 
     /// Its stack goes for `target` and stands by it this round without
-    /// going on: the `STALL_ROUNDS`th round running, it leaves the city be
-    /// for `STALL_BLOCK` rounds, and its stacks go for another.
+    /// going on (near it, or kept from it by what it fears on the way): the
+    /// `STALL_ROUNDS`th round running, it leaves the city be for
+    /// `STALL_BLOCK` rounds, and its stacks go for another. (Counted only
+    /// for a stack near the city, the review's of 2026-11-29, the second
+    /// stack came less, as with `standing_by`.)
     fn stalled(&mut self, game: &Game, target: Hex) {
         let round = game.turn();
         self.stalls.retain(|(_, _, last)| last + 1 >= round);
@@ -466,7 +490,7 @@ impl Planner {
         };
         if round + 1 >= since + STALL_ROUNDS {
             self.stalls.retain(|(h, ..)| *h != target);
-            self.blocked.push((target, round + STALL_BLOCK));
+            self.left.push((target, round + STALL_BLOCK));
         }
     }
 }
@@ -691,11 +715,23 @@ const AIR_NEED: f64 = 2.0;
 /// walled city with two skeletons at the odds the stack needed, and fell;
 /// its side lost its leader for a village.)
 pub(super) fn spare_leader(game: &Game, stack: Vec<UnitId>, target: Hex, need: u32) -> Option<Vec<UnitId>> {
+    let odds = |ids: &[UnitId]| game.battle_forecast(ids, target).map_or(100, |f| f.odds);
+    spare_leader_by(game, stack, need, &odds)
+}
+
+/// [`spare_leader`], with the odds of a stack as `odds` says (in rounds:
+/// against those of the holder that could get into the city first too; the
+/// commander was let go against those there only, the review, 2026-11-29).
+pub(super) fn spare_leader_by(
+    game: &Game,
+    stack: Vec<UnitId>,
+    need: u32,
+    odds: &dyn Fn(&[UnitId]) -> u32,
+) -> Option<Vec<UnitId>> {
     let map = &game.map;
     if !stack.iter().any(|id| map.is_commander(*id)) {
         return Some(stack);
     }
-    let odds = |ids: &[UnitId]| game.battle_forecast(ids, target).map_or(100, |f| f.odds);
     let without: Vec<UnitId> = stack.iter().copied().filter(|id| !map.is_commander(*id)).collect();
     if !without.is_empty() && odds(&without) >= need {
         return Some(without);
@@ -931,29 +967,55 @@ fn soldier_of(game: &Game, side: Side) -> Option<u32> {
 }
 
 pub(super) fn threat(game: &Game, side: Side, hex: Hex, sight: &Sight) -> f64 {
+    threats(game, side, &[hex], sight)[0]
+}
+
+/// [`threat`] of each of `hexes`: each of the others' units' reach worked
+/// out once, for all of them (once for each, it was a sixth of a game's
+/// time on ondaril).
+pub(super) fn threats(game: &Game, side: Side, hexes: &[Hex], sight: &Sight) -> Vec<f64> {
     let map = &game.map;
+    let near: Vec<&Unit> = map
+        .units()
+        .iter()
+        .filter(|u| u.side() != side && u.side() != Side::Grey && map.contains(u.pos()))
+        .filter(|u| hexes.iter().any(|h| u.pos().distance(*h) <= u.base_move_points))
+        .collect();
+    let mut reach: Vec<Option<crate::state::MoveRange>> = vec![None; near.len()];
+    hexes
+        .iter()
+        .map(|hex| {
+            // (From -0.0, as `Iterator::sum` begins.)
+            let mut seen = -0.0;
+            for (i, u) in near.iter().enumerate() {
+                if u.pos().distance(*hex) > u.base_move_points {
+                    continue;
+                }
+                let range = reach[i].get_or_insert_with(|| {
+                    let mut fresh = (*u).clone();
+                    fresh.movement = fresh.base_move_points;
+                    compute_range(map, &fresh)
+                });
+                if range.cost(*hex).is_some() {
+                    seen += worth(u.fighting_power(), game);
+                }
+            }
+            // (Added up as they always were: the same sum to the last bit.)
+            remembered(game, side, *hex, sight) + seen + carried(game, side, *hex)
+        })
+        .collect()
+}
+
+/// Of [`threat`], the stacks it remembers near `hex`, out of its sight.
+fn remembered(game: &Game, side: Side, hex: Hex, sight: &Sight) -> f64 {
     let (typical, march) = soldiering(game);
-    let remembered: f64 = sight
+    sight
         .ghosts()
         .iter()
         .filter(|g| !sight.sees(g.at) && g.side != Side::Grey && g.side != side)
         .filter(|g| g.round + REMEMBERED_ROUNDS >= game.turn() && g.at.distance(hex) <= march.max(2))
         .map(|g| g.count as f64 * worth(typical, game))
-        .sum();
-    remembered
-        + map
-            .units()
-            .iter()
-            .filter(|u| u.side() != side && u.side() != Side::Grey && map.contains(u.pos()))
-            .filter(|u| u.pos().distance(hex) <= u.base_move_points)
-            .filter(|u| {
-                let mut fresh = (*u).clone();
-                fresh.movement = fresh.base_move_points;
-                compute_range(map, &fresh).cost(hex).is_some()
-            })
-            .map(|u| worth(u.fighting_power(), game))
-            .sum::<f64>()
-        + carried(game, side, hex)
+        .sum()
 }
 
 /// What the riders of the other sides' ships are worth that could be put
@@ -1097,6 +1159,13 @@ impl Planner {
         };
         let here = |id: &UnitId| map.units().get(*id).is_some_and(|u| u.pos() == from);
         if !units.iter().all(here) {
+            // (From several hexes too, nobody left in the water: white's
+            // stacks joining one at sea were refused, about one in three
+            // games in turns.)
+            if !game.stays_afloat(side, &units, to) {
+                self.done.extend(units.iter().copied());
+                return None;
+            }
             return Some(Order::Move { units, to });
         }
         if map.open_water(from) {
@@ -1164,7 +1233,12 @@ impl Planner {
             self.explored.clear();
             self.disbanded = 0;
             self.blocked.retain(|(_, until)| game.turn() <= *until);
+            self.left.retain(|(_, until)| game.turn() <= *until);
             let map = &game.map;
+            // (Ships lost while loading or held at sea: forgotten, the
+            // review, 2026-11-29; they stayed for good.)
+            self.loading.retain(|(id, _)| map.units().get(*id).is_some());
+            self.held.retain(|(id, _)| map.units().get(*id).is_some());
             // Its pickets on patrol go on: no other order for them (it
             // would end the patrol).
             let mine_alive = |id: &UnitId| map.units().get(*id).is_some_and(|u| u.side() == side);
@@ -1331,8 +1405,9 @@ impl Planner {
         // With total fog: the edge of the land it knows; and whether it knows
         // of any city to go for (if not, every stack goes to see more).
         let frontier = sight.frontier(map);
-        let lost = !frontier.is_empty()
-            && !map.cities().iter().any(|c| c.side != side && sight.knows(c.pos) && !self.is_blocked(c.pos, game));
+        let open = |c: &crate::state::City| !self.is_blocked(c.pos, game) && !self.is_left(c.pos, game);
+        let lost =
+            !frontier.is_empty() && !map.cities().iter().any(|c| c.side != side && sight.knows(c.pos) && open(c));
         // While there is land it has not seen, one unit goes on looking: its
         // fastest that is free and no commander (another when it is lost).
         if !frontier.is_empty() && !lost {
@@ -1710,10 +1785,11 @@ impl Planner {
             .goals
             .iter()
             .map(|g| (*g, SHARED_GOAL))
-            .chain(self.stalls.iter().filter(|(h, ..)| sight.sees(*h)).map(|(h, ..)| (*h, SECOND_MARCHES * march)))
+            .chain(self.standing_by().filter(|h| sight.sees(*h)).map(|h| (h, SECOND_MARCHES * march)))
             .filter(|(g, further)| *g != own && g.distance(here) <= own.distance(here) + further)
             .map(|(g, _)| g)
-            .filter(|g| map.city_at(*g).is_some_and(|c| c.side != lead.side()) && !self.is_blocked(*g, game))
+            .filter(|g| map.city_at(*g).is_some_and(|c| c.side != lead.side()))
+            .filter(|g| !self.is_blocked(*g, game) && !self.is_left(*g, game))
             .min_by_key(|g| (g.distance(here), g.row, g.col))
             .filter(|g| game.known_step_toward(lead, *g, &room, sight).is_some());
         let goal = shared.unwrap_or(own);
@@ -2439,12 +2515,9 @@ impl Planner {
         // defence are weighed by what they are worth under the rules: with
         // much chance in battle, numbers more than strength.
         if self.threats.as_ref().is_none_or(|(turn, _)| *turn != (game.turn(), side)) {
-            let threats = map
-                .cities()
-                .iter()
-                .filter(|c| c.side == side)
-                .map(|c| (c.id, threat(game, side, c.pos, sight)))
-                .collect();
+            let own: Vec<&crate::state::City> = map.cities().iter().filter(|c| c.side == side).collect();
+            let hexes: Vec<Hex> = own.iter().map(|c| c.pos).collect();
+            let threats = own.iter().map(|c| c.id).zip(threats(game, side, &hexes, sight)).collect();
             self.threats = Some(((game.turn(), side), threats));
             let own: Vec<Hex> = map.cities().iter().filter(|c| c.side == side).map(|c| c.pos).collect();
             let menaces = map
@@ -3015,8 +3088,13 @@ impl Planner {
         let step = map.units().move_cost(lead.move_cost).map_or(2, |c| u32::from(c.grass.max(1)));
         let score = |value: i64, fight: i64, cost: u32| value * 100 / (10 + i64::from(cost / step) + fight.max(0));
         let mut bounds: Vec<(i64, usize, Hex, i64, i64)> = Vec::new();
-        let known =
-            |c: &&crate::state::City| c.side != side && sight.knows(c.pos) && !self.is_blocked(c.pos, game) && among(c);
+        let known = |c: &&crate::state::City| {
+            c.side != side
+                && sight.knows(c.pos)
+                && !self.is_blocked(c.pos, game)
+                && !self.is_left(c.pos, game)
+                && among(c)
+        };
         for (i, city) in map.cities().iter().filter(known).enumerate() {
             // In the fog: as many as it saw there last, or a guess.
             let defenders = if sight.sees(city.pos) {
@@ -3086,6 +3164,42 @@ impl Planner {
 mod tests {
     use super::*;
     use crate::state::scenario::{self, Scenario};
+
+    /// A move from several hexes that would leave someone in the water is
+    /// not given (white's stacks at sea joining another were refused, about
+    /// one game in three in turns): the units choose again.
+    #[test]
+    fn a_move_from_several_hexes_leaves_nobody_in_the_water() {
+        let mut rows = vec!["g".repeat(20); 20];
+        for row in rows.iter_mut().skip(5).take(5) {
+            *row = format!("{}{}", "g".repeat(5), "w".repeat(15));
+        }
+        rows[2].replace_range(2..3, "c");
+        let terrain = format!("20\n20\n{}\n", rows.join("\n"));
+        let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nenter grass 2, city 1\n\
+                     unit ship\nname Ship\nstrength 1\nmoves 12\ntravels sea\ncarries 4\nenter water 2, city 2\n";
+        let cities = "city 2 2\nname Redhold\nside red\n";
+        let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+        let mut game = Game::from_scenario(Scenario { map, assets: None, warnings });
+        let put = |game: &mut Game, kind: &str, at: Hex| {
+            let kind = game.map.units().kind_named(kind).unwrap();
+            let id = game.map.new_unit_of(Side::Red, kind).unwrap();
+            game.map.place_unit(id, at).unwrap();
+            id
+        };
+        // Two ships from two hexes to a third, the one leaving its rider.
+        let carrier = put(&mut game, "ship", Hex::new(6, 7));
+        put(&mut game, "soldiers", Hex::new(6, 7));
+        let other = put(&mut game, "ship", Hex::new(6, 10));
+        let order = Order::Move { units: vec![carrier, other], to: Hex::new(7, 9) };
+        assert!(game.clone().apply(order.clone()).is_err(), "the game refuses it");
+        let mut planner = Planner::new(STEADY);
+        assert_eq!(planner.checked(&game, Side::Red, order), None);
+        // Both ships with the rider: given.
+        let all: Vec<UnitId> = game.map.units().of_side(Side::Red).map(|u| u.id()).collect();
+        let order = Order::Move { units: all, to: Hex::new(7, 9) };
+        assert_eq!(planner.checked(&game, Side::Red, order.clone()), Some(order));
+    }
 
     /// A side's capital once chosen stays its capital while it holds it:
     /// blue's became yellow's, once blue took it (listed first, and it

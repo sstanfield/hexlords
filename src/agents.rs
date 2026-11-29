@@ -10,7 +10,6 @@
 //! Not a port: the C++ had no players.
 
 use std::collections::VecDeque;
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 use crate::game::Game;
@@ -428,8 +427,11 @@ impl Program {
             .spawn()
             .map_err(|e| format!("{}: {e}", self.program))?;
         let text = describe(game, side);
-        child.stdin.take().ok_or("no input")?.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        let writer = crate::platform::feed(child.stdin.take().ok_or("no input")?, text);
         let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        // (A program that stops reading early has what it read: its orders
+        // count.)
+        let _ = writer.join();
         Ok(String::from_utf8_lossy(&output.stdout).lines().map(str::to_string).collect())
     }
 }

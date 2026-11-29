@@ -240,14 +240,19 @@ Each turn, order by order, it:
    cities a game from purple and yellow, who took one back and went on
    for their old targets. (The game it plays on has no history,
    `Game::bare`: it remembers its own cities from order to order.) A
-   stack that **stands by the city it goes for** four rounds running,
-   too weak to attack it or kept from it by what it fears on the way,
-   leaves that city be for eight rounds and goes for another: purple's
-   army stood by orange's ironguard for forty rounds while black took its
-   cities. Meanwhile the city it stands by **draws a second stack**: one
-   of its other stacks within two marches goes there rather than for its
-   own choice, to follow the first in (ondaril, 64 games a mode: sides out
-   by round 100, 59 to 44 in rounds and 67 to 56 in turns). And it **masses** (the owner, 2026-11-27:
+   stack that **stands by the city it goes for** four rounds running, too
+   weak to attack it or kept from it by what it fears on the way, leaves
+   that city be for eight rounds and goes for another: purple's army stood
+   by orange's ironguard for forty rounds while black took its cities. A
+   city left be is not chosen to go for, but is still struck when a strike
+   would win (an emptied city beside the army was walked past). Meanwhile
+   the city it stands by **draws a second stack**: one of its other stacks
+   within two marches goes there rather than for its own choice, to follow
+   the first in (ondaril, 64 games a mode: sides out by round 100, 59 to 44
+   in rounds and 67 to 56 in turns). (Counting a stall only for a stack
+   near the city, and letting it go a round after, as the review of
+   2026-11-29 had it, drew fewer second stacks: black held 24.9 cities at
+   round 100 in rounds, 128 games, against 22.9.) And it **masses** (the owner, 2026-11-27:
    "powerful stacks is a key part of the game"): a stack that is not full
    joins a bigger one of its side it can get to this turn, all of it or
    its strongest that fit, where it could stand, and the one joined waits
@@ -498,9 +503,11 @@ they keep clear of are as in turns):
 - **Who could get in first counts**: an attack on another side's city
   is weighed against those in it and the holder's units that could be in
   it before the attack gets there (`Game::battle_forecast_with`), as many
-  as there is room for: they came in while the round played out, and on
-  ondaril the planners made fifteen attacks a game outnumbered, and won
-  one in twenty-five (in turns there were hardly any).
+  as there is room for (a stack's worth of soldiers and one commander):
+  they came in while the round played out, and on ondaril the planners
+  made fifteen attacks a game outnumbered, and won one in twenty-five (in
+  turns there were hardly any). Whether its commander goes too is
+  weighed against them as well.
 - **One attack a target a round**: nothing has moved while it gives its
   orders, so a target it has sent a stack at (or gathered for) still looks
   untouched, and stack after stack went for it, to come in one after the

@@ -271,3 +271,30 @@ fn the_game_as_text_and_orders_from_text() {
     assert!(parse_order(&game, "move red.0.0,blah 5 5").unwrap_err().contains("\"blah\" is not a unit's name"));
     assert!(parse_order(&game, "build 6 6 0").unwrap_err().contains("no city there"));
 }
+
+/// A program that plays and answers as it reads (here `cat`, which writes
+/// back what it is given) is given a big map without both waiting for ever:
+/// its input is written while its output is read (the review, 2026-11-29).
+#[cfg(unix)]
+#[test]
+fn a_program_that_answers_as_it_reads_is_given_a_big_map() {
+    let row = "g".repeat(600);
+    let mut rows = vec![row; 500];
+    rows[5] = format!("gggggc{}", "g".repeat(594));
+    let terrain = format!("500\n600\n{}\n", rows.join("\n"));
+    let units = "unit rider\nname Rider\nstrength 2\nmoves 16\nenter grass 2, city 1\n";
+    let cities = "city 5 5\nname Redhold\nside red\n";
+    let (map, warnings) = hexlords::state::scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+    let game = Game::from_scenario(hexlords::state::scenario::Scenario { map, assets: None, warnings });
+    let text = describe(&game, Side::Red);
+    assert!(text.len() > 200_000, "{}: more than the pipes hold", text.len());
+    // (Hung, the test fails rather than waits.)
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        eprintln!("the program and the game waited for each other");
+        std::process::exit(1);
+    });
+    let mut agent = agents::by_name("cmd:cat").unwrap();
+    // (What it wrote back is no order: the turn ends.)
+    assert_eq!(agent.next_order(&game, Side::Red), Order::EndTurn);
+}

@@ -5,6 +5,7 @@
 
 pub mod cities;
 pub mod combat;
+pub mod hash;
 pub mod hex;
 pub mod map;
 pub mod movement;
