@@ -127,19 +127,28 @@ pub struct OrdersList {
     heading: WidgetId,
     list: WidgetId,
     rows: Vec<Row>,
+    short: bool,
     width: i32,
 }
 
 impl OrdersList {
     pub fn new(heading: WidgetId, list: WidgetId) -> OrdersList {
-        OrdersList { heading, list, rows: Vec::new(), width: 0 }
+        OrdersList { heading, list, rows: Vec::new(), short: false, width: 0 }
     }
 
     /// Show `rows`, each with its icon (its stack's front unit's; none for
-    /// a city), `width` wide. Nothing is made again if nothing changed;
-    /// true if it was.
-    pub fn show(&mut self, ui: &mut Ui, rows: Vec<Row>, icons: &[Option<ImageHandle>], width: i32) -> bool {
-        if rows == self.rows && width == self.width {
+    /// a city), `width` wide; `short`: the gold will not pay the upkeep at
+    /// the next pay day, which the heading says (the owner, 2026-11-29:
+    /// End turn warned of it while the list said "All have orders").
+    /// Nothing is made again if nothing changed; true if it was.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        (rows, short): (Vec<Row>, bool),
+        icons: &[Option<ImageHandle>],
+        width: i32,
+    ) -> bool {
+        if rows == self.rows && short == self.short && width == self.width {
             return false;
         }
         for child in ui.children(self.list).to_vec() {
@@ -151,6 +160,11 @@ impl OrdersList {
             0 => "All have orders".to_string(),
             1 => "1 needs orders".to_string(),
             n => format!("{n} need orders"),
+        };
+        let heading = match (short, needs) {
+            (false, _) => heading,
+            (true, 0) => "Gold short: units will leave".to_string(),
+            (true, _) => format!("{heading}; gold short"),
         };
         ui.set_text(self.heading, &heading);
         let icon_px = ui.dimension_converter().dp_to_px(ICON_DP);
@@ -188,14 +202,14 @@ impl OrdersList {
                 None => ui.set_layout_params(icon, Some(LayoutParams::fixed(0, icon_px))),
             }
         }
-        (self.rows, self.width) = (rows, width);
+        (self.rows, self.short, self.width) = (rows, short, width);
         true
     }
 
     /// Make the rows again at the next `show`, whatever it is given (their
     /// icons changed: a unit went up a level).
     pub fn forget(&mut self) {
-        (self.rows, self.width) = (Vec::new(), 0);
+        (self.rows, self.short, self.width) = (Vec::new(), false, 0);
     }
 
     /// The task of a row clicked, if `id` is one.

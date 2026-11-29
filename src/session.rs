@@ -160,6 +160,14 @@ pub const MARAUD_ID: &str = "maraud";
 pub const END_ASK_ID: &str = "end_turn_ask";
 pub const END_ANYWAY_ID: &str = "end_turn_anyway";
 pub const END_TASKS_ID: &str = "end_turn_tasks";
+/// What the sidebar's list was made for: the map's revision, the side
+/// shown, the turn, the player, whether a round plays out, (the orders
+/// given, whether the gold is short), the width.
+type OrdersKey = (u64, Side, u32, Side, bool, (u64, bool), i32);
+
+/// The End turn window's Your stacks: the production panel's stacks, to
+/// cut the upkeep (when the gold will not pay it).
+pub const END_STACKS_ID: &str = "end_turn_stacks";
 pub const END_KEEP_ID: &str = "end_turn_keep";
 /// The cover between two people's turns, and its button.
 pub const COVER_ID: &str = "turn_cover";
@@ -397,6 +405,7 @@ fn help_section() -> Vec<HelpSection> {
                     "In Production: choose it; it is in full beside, to set what it builds and where its units go",
                 ),
                 ("A,  I,  W,  B, in Production", "The cities: all, idle, waiting, building"),
+                ("Your city on the minimap", "In Production: choose it"),
                 ("Stop all production...", "In Production: every city stops building (it asks first)"),
             ],
         ),
@@ -462,7 +471,7 @@ pub struct Session {
     /// given): it is made again only when that moves, not at every move of
     /// the pointer (the review, 2026-11-25: `Game::tasks` for every stack,
     /// after every event).
-    orders_key: Option<(u64, Side, u32, Side, bool, u64, i32)>,
+    orders_key: Option<OrdersKey>,
     /// The person's orders given, counted (`order_given`).
     orders_given: u64,
     /// How many times the list's rows were made (`orders_made`).
@@ -1075,7 +1084,9 @@ impl Session {
         if self.options.ask_end_turn && self.can_act() && !self.asks_end_turn() {
             let lines = self.end_turn_worries();
             if !lines.is_empty() {
-                self.ask_end_turn(&lines);
+                let (stacks, cities) = self.waiting_now();
+                let short = self.upkeep_short(self.screen.game.player()).is_some();
+                self.ask_end_turn(&lines, stacks + cities > 0, short);
                 return;
             }
         }
@@ -1113,19 +1124,31 @@ impl Session {
             1 => lines.push("A city builds nothing.".to_string()),
             n => lines.push(format!("{n} cities build nothing.")),
         }
-        let game = &self.screen.game;
-        let side = game.player();
-        let (have, owed) = (game.gold(side).saturating_add(game.income(side)), game.upkeep(side));
-        if owed > have {
+        if let Some((have, owed)) = self.upkeep_short(self.screen.game.player()) {
+            let next = if self.screen.game.rounds() { "Next round" } else { "Next turn" };
             lines.push(format!(
-                "Next turn your gold and taxes ({have}) will not pay the upkeep ({owed}): units will leave you."
+                "{next} your gold and taxes ({have}) will not pay the upkeep ({owed}): units will leave you."
             ));
         }
         lines
     }
 
-    /// The window that asks before the turn ends, saying what waits.
-    fn ask_end_turn(&mut self, lines: &[String]) {
+    /// `side`'s gold and taxes and its upkeep, if those will not pay it at
+    /// its next pay day (units will leave).
+    fn upkeep_short(&self, side: Side) -> Option<(u32, u32)> {
+        let game = &self.screen.game;
+        if side == Side::Grey {
+            return None;
+        }
+        let (have, owed) = (game.gold(side).saturating_add(game.income(side)), game.upkeep(side));
+        (owed > have).then_some((have, owed))
+    }
+
+    /// The window that asks before the turn ends, saying what waits; with
+    /// Show the tasks if some wait (the owner, 2026-11-29: it did nothing
+    /// when only the gold was short), and Your stacks if the gold will not
+    /// pay the upkeep.
+    fn ask_end_turn(&mut self, lines: &[String], tasks: bool, short: bool) {
         let (root, area) = (self.screen.root_window(), self.window_area());
         let rounds = self.screen.game.rounds();
         let ui = &mut self.screen.ui;
@@ -1138,7 +1161,12 @@ impl Session {
         build::gap(ui, parts.content, space);
         let buttons = build::row(ui, parts.content, space);
         build::primary_button(ui, buttons, END_ANYWAY_ID, if rounds { "They are done" } else { "End the turn" });
-        build::button(ui, buttons, END_TASKS_ID, "Show the tasks");
+        if tasks {
+            build::button(ui, buttons, END_TASKS_ID, "Show the tasks");
+        }
+        if short {
+            build::button(ui, buttons, END_STACKS_ID, "Your stacks");
+        }
         build::button(ui, buttons, END_KEEP_ID, "Keep playing");
         build::text(ui, parts.content, "(Options: whether End turn asks.)");
         build::place(ui, parts, area, (0.5, 0.4));
@@ -2670,7 +2698,8 @@ impl Session {
         let width = self.screen.minimap_rect().w - self.screen.ui.dimension_converter().dp_to_px(18);
         let game = &self.screen.game;
         let given = self.orders_given;
-        let key = (game.map.revision(), side, game.turn(), game.player(), game.playing_out(), given, width);
+        let short = self.upkeep_short(side).is_some();
+        let key = (game.map.revision(), side, game.turn(), game.player(), game.playing_out(), (given, short), width);
         if self.orders_key == Some(key) {
             self.size_orders();
             return;
@@ -2697,7 +2726,7 @@ impl Session {
             self.orders.forget();
             self.orders_icons = keys;
         }
-        if self.orders.show(&mut self.screen.ui, rows, &icons, width) {
+        if self.orders.show(&mut self.screen.ui, (rows, short), &icons, width) {
             self.orders_h = -1;
         }
         self.size_orders();
@@ -4695,6 +4724,31 @@ impl Session {
         self.screen.settle();
     }
 
+    /// The minimap was clicked on `hex` (the main map has gone there): with
+    /// the production panel open, a city of the side's that the click was
+    /// on (its mark on the minimap) is chosen in it (the owner, 2026-11-29:
+    /// "Clicking a city on the [mini]map with the city view open should
+    /// select it if it is yours").
+    fn minimap_chose(&mut self, hex: Hex) {
+        if !self.production.as_ref().is_some_and(|w| w.is_open(&self.screen.ui)) {
+            return;
+        }
+        let viewer = self.viewer();
+        let game = &self.screen.game;
+        let own: Vec<Hex> = game.map.cities().iter().filter(|c| c.side == viewer).map(|c| c.pos).collect();
+        let Some(city) = self.screen.minimap_mark_near(hex, &own).and_then(|at| game.map.city_at(at)).map(|c| c.id)
+        else {
+            return;
+        };
+        let acting = self.can_act();
+        if let Some(window) = &mut self.production {
+            window.choose_city(&self.screen.game, city);
+            window.refresh(&mut self.screen.ui, &self.screen.game, (viewer, acting));
+        }
+        self.show_chosen_city();
+        self.screen.settle();
+    }
+
     /// A key of the map's while the production panel is open, which has
     /// them (the owner's word, 2026-11-24: "we want to start making sure the
     /// game works well with the keyboard as well as mouse"). Tab goes from
@@ -5133,7 +5187,9 @@ impl Session {
         // While the map is covered, only the cover's button counts.
         if self.cover.is_some() {
             self.screen.take_map_commands();
-            for command in self.screen.pump_shared() {
+            let shared = self.screen.pump_shared();
+            self.screen.take_minimap_pick();
+            for command in shared {
                 if command == RootCommand::Click(TbId::new(BEGIN_TURN_ID)) {
                     if let Some(cover) = self.cover.take() {
                         build::close(&mut self.screen.ui, cover.window);
@@ -5274,7 +5330,11 @@ impl Session {
                 (None, pick) => self.picking = pick,
             }
         }
-        for command in self.screen.pump_shared() {
+        let shared = self.screen.pump_shared();
+        if let Some(hex) = self.screen.take_minimap_pick() {
+            self.minimap_chose(hex);
+        }
+        for command in shared {
             self.notice = None;
             // A title opens its menu, or closes it if it is open; anything
             // else closes the menu open (a click on an item then does what
@@ -5299,6 +5359,17 @@ impl Session {
                 RootCommand::Click(id) if id == TbId::new(END_TASKS_ID) => {
                     self.close_end_ask();
                     self.next_needing(false);
+                }
+                RootCommand::Click(id) if id == TbId::new(END_STACKS_ID) => {
+                    self.close_end_ask();
+                    self.open_production(None);
+                    let (side, acting) = (self.viewer(), self.can_act());
+                    if let Some(window) = &mut self.production {
+                        window.show_stacks();
+                        window.refresh(&mut self.screen.ui, &self.screen.game, (side, acting));
+                    }
+                    self.show_chosen_city();
+                    self.screen.settle();
                 }
                 RootCommand::Click(id) if id == TbId::new(END_KEEP_ID) => self.close_end_ask(),
                 RootCommand::Click(id) if id == TbId::new(REFUSED_OK_ID) => self.close_refusal(),

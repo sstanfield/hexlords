@@ -387,7 +387,8 @@ fn cities(game: &Game) -> Vec<HelpSection> {
                 (
                     "Upkeep",
                     "Then your units' upkeep goes out. Units you cannot pay leave you: as few as make up \
-                            what is short, a commander last."
+                            what is short, a commander last, and a loaded ship at sea after everyone else (those aboard \
+                            go with it)."
                         .to_string(),
                 ),
                 (

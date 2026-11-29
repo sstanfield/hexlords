@@ -292,7 +292,9 @@ and the rules use integers, not floats.
    second round): its cities' taxes come in (a city's `income`, 10 unless
    its map says); its units' upkeep goes out, and if the treasury cannot pay
    it all, units leave, unpaid: as few as make up what it is short (the
-   least dear that does it alone, or else the dearest; a commander last);
+   least dear that does it alone, or else the dearest; a commander last,
+   and a ship at sea that others ride in after everyone else: when one goes,
+   those aboard it was the room for go with it, never left on the water);
    then what its cities finish is paid for, and a unit whose price the
    treasury cannot pay waits in its city, done, until it can. A unit is
    done into its city; in a full one (eight units and a commander), what

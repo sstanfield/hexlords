@@ -430,15 +430,21 @@ fn the_disband_window_lives_in_its_turn_and_says_why_not() {
     s.end_turn();
     s.frame(0);
     assert!(s.disband().is_none(), "the turn passed");
-    // A ship at sea, with its cargo left out: refused, and said.
+    // A ship at sea is selected with its cargo, and X asks about all of
+    // them; one more aboard before the answer would be left in the water:
+    // refused, and said.
     let sea = Hex::new(10, 5);
     let boat = new_unit(&mut s.screen.game, Side::Red, "boat", sea);
     let red = at(&s.screen.game, REDHOLD);
-    for id in &red {
-        s.screen.game.map.move_unit(*id, sea).unwrap();
-    }
+    s.screen.game.map.move_unit(red[0], sea).unwrap();
     s.screen.game.select_unit(boat);
     type_char(&mut s, 'x');
+    assert_eq!(s.disband().map(|w| w.units.clone()), Some(vec![boat, red[0]]), "the ship and its cargo");
+    s.screen.game.map.move_unit(red[1], sea).unwrap();
+    // (The one aboard first goes with the ship; the one come since would
+    // drown.)
+    let asked = s.disband().unwrap().units.clone();
+    assert!(!asked.contains(&red[1]));
     push(&mut s, DISBAND_YES_ID);
     let asks = s.disband().expect("it asks again");
     assert!(s.screen.game.map.units().get(boat).is_some());
@@ -452,7 +458,7 @@ fn the_disband_window_lives_in_its_turn_and_says_why_not() {
         out
     };
     assert!(says(&s).iter().any(|t| t.starts_with("Not done: those aboard would drown")), "{:?}", says(&s));
-    assert_eq!(asks.units, [boat]);
+    assert_eq!(asks.units, [boat, red[0]]);
     push(&mut s, DISBAND_NO_ID);
     // Go to, then X and Disband: the pick is over.
     let soldier = new_unit(&mut s.screen.game, Side::Red, "soldiers", REDHOLD);

@@ -685,6 +685,21 @@ fn see_around(seen: &mut [bool], (rows, cols): (u16, u16), at: Hex, reach: u32) 
     }
 }
 
+/// A side's sight as `Game::seen_and_known` last made it, and what made
+/// it: its stacks' and cities' places and how far each sees, what its
+/// units saw on their way, what it has explored, and the fog. A side's
+/// sight changes only with those (another side's moves leave it as it
+/// was), and it was a third of the time a long game in rounds took to
+/// load.
+#[derive(Clone)]
+struct SightMemo {
+    from: Vec<(Hex, u32)>,
+    trail: Vec<bool>,
+    explored: Vec<bool>,
+    fog: Fog,
+    made: (Vec<bool>, Option<Vec<bool>>),
+}
+
 #[derive(Clone)]
 pub struct Game {
     pub map: Map,
@@ -757,6 +772,9 @@ pub struct Game {
     /// changes, so `digest` has no need of it.)
     first_walls: Vec<(Hex, u32)>,
     explored: Vec<Vec<bool>>,
+    /// What each side's sight was last worked out from, and what it came
+    /// to (`seen_and_known`; speed only: kept out of `digest`).
+    sight_memo: std::cell::RefCell<Vec<Option<SightMemo>>>,
     /// The cities whose walls were raised this turn (once a turn each).
     raised: Vec<CityId>,
     /// The turn (round, side) whose units left alone after a battle were
@@ -864,6 +882,7 @@ impl Game {
             memory: vec![Vec::new(); NUM_SIDES + 1],
             held: vec![Vec::new(); NUM_SIDES + 1],
             explored: vec![Vec::new(); NUM_SIDES + 1],
+            sight_memo: std::cell::RefCell::new(vec![None; NUM_SIDES + 1]),
             winner: None,
             playing: None,
             parties: 0,
@@ -3000,8 +3019,18 @@ impl Game {
                 gold = 0;
                 break;
             };
+            let at = self.map.units().get(id).map(|u| u.pos());
             if let Some(unit) = self.map.kill_unit(id) {
                 events.push(Event::Deserted { side, name: unit.name });
+            }
+            // A ship that leaves at sea takes with it those aboard it was
+            // the room for: nobody is left on the water without a ship.
+            // (Not in a game begun under rules of edition 0.)
+            let aboard = at.filter(|_| self.setup.rules >= 1).map(|at| self.sinking(side, at));
+            for rider in aboard.unwrap_or_default() {
+                if let Some(unit) = self.map.kill_unit(rider) {
+                    events.push(Event::Deserted { side, name: unit.name });
+                }
             }
         }
         // The ways out of the cities that are full, for what they finish
@@ -3041,16 +3070,26 @@ impl Game {
 
     /// Who leaves `side` when it is `short` of its upkeep: the least dear
     /// unit that makes it up alone, or else the dearest; a commander only
-    /// when there is nobody else.
+    /// when there is nobody else; a ship at sea that others ride in only
+    /// when there is no one else (and they go with it: `pay_day`).
     fn deserter(&self, side: Side, short: u32) -> Option<UnitId> {
         let map = &self.map;
         let paid: Vec<&Unit> = map.units().of_side(side).filter(|u| u.upkeep > 0 && map.contains(u.pos())).collect();
-        let (leaders, soldiers): (Vec<&Unit>, Vec<&Unit>) = paid.into_iter().partition(|u| map.is_commander(u.id()));
-        let pick = |units: &[&Unit]| {
-            let enough = units.iter().filter(|u| u.upkeep >= short).min_by_key(|u| u.upkeep);
-            enough.or_else(|| units.iter().max_by_key(|u| u.upkeep)).map(|u| u.id())
+        // (Rules of edition 0: a ship at sea as anyone else.)
+        let strands = |u: &&Unit| {
+            self.setup.rules >= 1 && !self.afloat(u.pos(), &self.there_after(side, u.pos(), &[u.id()], &[]))
         };
-        pick(&soldiers).or_else(|| pick(&leaders))
+        let (carrying, free): (Vec<&Unit>, Vec<&Unit>) = paid.into_iter().partition(strands);
+        let pick = |units: Vec<&Unit>| {
+            let (leaders, soldiers): (Vec<&Unit>, Vec<&Unit>) =
+                units.into_iter().partition(|u| map.is_commander(u.id()));
+            let one = |units: &[&Unit]| {
+                let enough = units.iter().filter(|u| u.upkeep >= short).min_by_key(|u| u.upkeep);
+                enough.or_else(|| units.iter().max_by_key(|u| u.upkeep)).map(|u| u.id())
+            };
+            one(&soldiers).or_else(|| one(&leaders))
+        };
+        pick(free).or_else(|| pick(carrying))
     }
 
     /// How far, with fog of war, the stack `ids` sees: `AIR_SIGHT` if one
@@ -3087,7 +3126,6 @@ impl Game {
             return None;
         }
         let (rows, cols) = (self.map.rows(), self.map.cols());
-        let mut seen = vec![false; usize::from(rows) * usize::from(cols)];
         // (A stack's units all see the same: it is seen around once, for
         // the first of them on its hex.)
         let first = |u: &&Unit| {
@@ -3105,28 +3143,48 @@ impl Game {
             (u.pos(), self.sight_of(&here))
         });
         let cities = self.map.cities().iter().filter(|c| c.side == side).map(|c| (c.pos, CITY_SIGHT));
-        for (at, reach) in units.chain(cities).filter(|(at, _)| self.map.contains(*at)) {
-            see_around(&mut seen, (rows, cols), at, reach);
+        let from: Vec<(Hex, u32)> = units.chain(cities).filter(|(at, _)| self.map.contains(*at)).collect();
+        let empty = Vec::new();
+        let trail = self.trail.get(side.index()).unwrap_or(&empty);
+        let total = self.setup.fog == Fog::Total;
+        let explored = self.explored.get(side.index()).filter(|_| total).unwrap_or(&empty);
+        // (As it was last worked out, if nothing it comes from changed.)
+        let mut memo = self.sight_memo.borrow_mut();
+        let kept = memo
+            .get(side.index())
+            .and_then(Option::as_ref)
+            .filter(|m| m.fog == self.setup.fog && m.from == from && m.trail == *trail && m.explored == *explored);
+        if let Some(kept) = kept {
+            return Some(kept.made.clone());
+        }
+        let mut seen = vec![false; usize::from(rows) * usize::from(cols)];
+        for (at, reach) in &from {
+            see_around(&mut seen, (rows, cols), *at, *reach);
         }
         // And what its units see on their way, in the order being carried
         // out.
         let size = seen.len();
-        for trail in self.trail.get(side.index()).into_iter().filter(|t| t.len() == size) {
+        if trail.len() == size {
             for (s, t) in seen.iter_mut().zip(trail) {
                 *s |= *t;
             }
         }
         // With total fog, it knows what it has ever seen.
-        let known = (self.setup.fog == Fog::Total).then(|| {
+        let known = total.then(|| {
             let mut known = seen.clone();
-            if let Some(explored) = self.explored.get(side.index()).filter(|e| e.len() == known.len()) {
+            if explored.len() == known.len() {
                 for (k, e) in known.iter_mut().zip(explored) {
                     *k |= *e;
                 }
             }
             known
         });
-        Some((seen, known))
+        let made = (seen, known);
+        if let Some(slot) = memo.get_mut(side.index()) {
+            let (trail, explored) = (trail.clone(), explored.clone());
+            *slot = Some(SightMemo { from, trail, explored, fog: self.setup.fog, made: made.clone() });
+        }
+        Some(made)
     }
 
     /// The other sides' stacks `side` remembers where it saw them last (fog
@@ -3423,19 +3481,7 @@ impl Game {
                 continue;
             }
             done.push(hex);
-            let own = self.there_after(side, hex, &[], &[]);
-            if self.afloat(hex, &own) {
-                continue;
-            }
-            let capacity: u32 = own.iter().map(|id| self.map.carries(*id)).sum();
-            let keels = own.iter().any(|id| self.map.travel(*id) != Travel::Land);
-            let riding: Vec<UnitId> = own.iter().copied().filter(|id| self.rides(*id)).collect();
-            let (leaders, riders): (Vec<UnitId>, Vec<UnitId>) =
-                riding.into_iter().partition(|id| self.map.is_commander(*id));
-            let mut gone: Vec<UnitId> = riders.into_iter().skip(capacity as usize).collect();
-            if !keels {
-                gone.extend(leaders);
-            }
+            let gone = self.sinking(side, hex);
             let units = self.map.units();
             let dead: Vec<Fallen> = gone
                 .iter()
@@ -3450,6 +3496,31 @@ impl Game {
             }
         }
         events
+    }
+
+    /// `side`'s units on `hex` that cannot stay there (on open water): those
+    /// who ride beyond what the ships carry (the last aboard first), and a
+    /// commander who rides with no ship or flyer. None if all are afloat.
+    fn sinking(&self, side: Side, hex: Hex) -> Vec<UnitId> {
+        self.stranded(hex, &self.there_after(side, hex, &[], &[]))
+    }
+
+    /// Of `own`, a side's units on `hex`, those who could not stay there by
+    /// themselves (`sinking`).
+    fn stranded(&self, hex: Hex, own: &[UnitId]) -> Vec<UnitId> {
+        if self.afloat(hex, own) {
+            return Vec::new();
+        }
+        let capacity: u32 = own.iter().map(|id| self.map.carries(*id)).sum();
+        let keels = own.iter().any(|id| self.map.travel(*id) != Travel::Land);
+        let riding: Vec<UnitId> = own.iter().copied().filter(|id| self.rides(*id)).collect();
+        let (leaders, riders): (Vec<UnitId>, Vec<UnitId>) =
+            riding.into_iter().partition(|id| self.map.is_commander(*id));
+        let mut gone: Vec<UnitId> = riders.into_iter().skip(capacity as usize).collect();
+        if !keels {
+            gone.extend(leaders);
+        }
+        gone
     }
 
     /// How `ids`, a side's, go together: with ships among them, the ships
@@ -3787,6 +3858,9 @@ impl Game {
             held: self.held.iter().enumerate().map(|(i, v)| if own(i) { v.clone() } else { Vec::new() }).collect(),
             first_walls: self.first_walls.clone(),
             explored: mine(&self.explored),
+            sight_memo: std::cell::RefCell::new(
+                self.sight_memo.borrow().iter().enumerate().map(|(i, m)| m.clone().filter(|_| own(i))).collect(),
+            ),
             raised: self.raised.clone(),
             eased: self.eased,
             rally_points: self.rally_points.clone(),
@@ -4035,6 +4109,17 @@ impl Game {
             return false;
         }
         let sight = units.first().and_then(|id| map.units().get(*id)).map_or(Sight::all(), |u| self.sight(u.side()));
+        // A ship at sea is selected with those it carries who could not
+        // stay without it (the owner, 2026-11-29: "when a ship at sea is
+        // selected then any loaded units should also be selected").
+        let mut units = units;
+        let first = units.first().and_then(|id| map.units().get(*id)).map(|u| (u.side(), u.pos()));
+        if let Some((side, at)) = first.filter(|(_, at)| map.open_water(*at)) {
+            if units.iter().any(|id| map.travel(*id) == Travel::Sea) {
+                let left = self.there_after(side, at, &units, &[]);
+                units.extend(self.stranded(at, &left));
+            }
+        }
         // (Units that cannot go together can go nowhere: `selection_problem`.)
         // In rounds, with those that come to join them (`rounds::plan`):
         // from the hex they gather on, with what the way there leaves each.

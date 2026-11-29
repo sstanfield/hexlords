@@ -11,7 +11,8 @@ use hexlords::game::Game;
 use hexlords::options_window::{self, Options};
 use hexlords::orders::Order;
 use hexlords::session::{
-    END_ANYWAY_ID, END_KEEP_ID, END_TASKS_ID, END_TURN_ID, MENU_GAME_ID, OPTIONS_ID, Session, UNIT_LINE_ID,
+    END_ANYWAY_ID, END_KEEP_ID, END_STACKS_ID, END_TASKS_ID, END_TURN_ID, MENU_GAME_ID, OPTIONS_ID, Session,
+    UNIT_LINE_ID,
 };
 use hexlords::setup::Setup;
 use hexlords::state::scenario::{self, Scenario};
@@ -229,6 +230,17 @@ fn end_turn_warns_when_the_gold_will_not_pay_the_upkeep() {
         .filter_map(|w| s.screen.ui.text(w).map(str::to_string))
         .collect::<Vec<_>>();
     assert!(lines.iter().any(|l| l.contains("will not pay the upkeep")), "{lines:?}");
+    // Nothing waits for orders: no Show the tasks (it did nothing, the
+    // owner, 2026-11-29), but Your stacks; and the sidebar's list says the
+    // gold is short, not only "All have orders".
+    let found = |s: &Session, id: &str| s.screen.ui.find(s.screen.ui.root(), turbo_ferret::TbId::new(id)).is_some();
+    assert!(!found(&s, END_TASKS_ID) && found(&s, END_STACKS_ID));
+    let heading = common::widget(&s, "orders_heading");
+    assert_eq!(s.screen.ui.text(heading), Some("Gold short: units will leave"));
+    // Your stacks: the production panel, with the stacks, to cut the upkeep.
+    push_widget(&mut s, END_STACKS_ID);
+    assert!(!s.asks_end_turn());
+    assert!(s.production().is_some_and(|w| w.stacks_shown()));
 }
 
 #[test]

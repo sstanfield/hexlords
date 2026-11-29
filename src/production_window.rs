@@ -478,6 +478,12 @@ impl ProductionWindow {
         self.focus = area;
     }
 
+    /// Show the side's stacks, dearest first (the End turn window's Your
+    /// stacks, when the gold will not pay the upkeep).
+    pub fn show_stacks(&mut self) {
+        (self.stacks_shown, self.chosen, self.key) = (true, None, None);
+    }
+
     /// Show only the cities `filter` lets through.
     pub fn set_filter(&mut self, filter: Filter) {
         self.filter = filter;

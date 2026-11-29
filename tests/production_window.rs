@@ -665,3 +665,29 @@ fn enter_closes_a_refusal_over_the_panel() {
     assert!(s.refusal().is_none(), "Enter closed it");
     assert!(s.production().is_some(), "and the panel is still open");
 }
+
+/// The owner, 2026-11-29: "Clicking a city on the [mini]map with the city
+/// view open should select it if it is yours".
+#[test]
+fn a_click_on_ones_own_city_on_the_minimap_chooses_it_in_the_panel() {
+    let mut s = session();
+    open(&mut s);
+    let (alder, cobb) = (city(&s.screen.game, ALDER), city(&s.screen.game, COBB));
+    assert_eq!(s.production().unwrap().chosen_city(), Some(alder));
+    // Cobb's mark: Cobb is chosen, and its view beside.
+    let p = s.screen.minimap_pixel(COBB);
+    common::click(&mut s, p);
+    assert_eq!(s.production().unwrap().chosen_city(), Some(cobb));
+    assert_eq!(s.city_window().map(|w| w.city()), Some(cobb));
+    // Bluemoor, blue's: nothing changes; open ground far from a city: nor.
+    for hex in [Hex::new(15, 15), Hex::new(10, 17)] {
+        let p = s.screen.minimap_pixel(hex);
+        common::click(&mut s, p);
+        assert_eq!(s.production().unwrap().chosen_city(), Some(cobb), "{hex}");
+    }
+    // Closed, a click on the minimap only moves the map.
+    type_char(&mut s, 'e');
+    let p = s.screen.minimap_pixel(ALDER);
+    common::click(&mut s, p);
+    assert!(s.production().is_none() && s.city_window().is_none());
+}

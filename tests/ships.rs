@@ -44,7 +44,8 @@ unit hawks
 
 /// 20 x 20: grass west of column 9, a strait of water from 9 to 14, grass
 /// east of it; red's Redhold on the west shore, blue's Bluemoor on the east.
-/// Red plays (a person), blue passes; battles without chance.
+/// Red plays (a person), blue passes; battles without chance; nobody starts
+/// with gold.
 fn game() -> Game {
     let row = format!("{}{}{}", "g".repeat(9), "w".repeat(6), "g".repeat(5));
     let mut rows = vec![row; 20];
@@ -55,6 +56,7 @@ fn game() -> Game {
     let game = Game::from_scenario(Scenario { map, assets: None, warnings });
     let mut setup = Setup::solo(&game.map, Some(Side::Red), "passive");
     setup.combat.chance = 0;
+    setup.gold = 0;
     game.with_setup(setup)
 }
 
@@ -292,4 +294,104 @@ fn an_agent_can_ask_if_a_move_keeps_everyone_afloat() {
     assert!(!game.stays_afloat(Side::Red, &[ashore], sea), "the ship is full");
     assert!(game.stays_afloat(Side::Red, &[riders[0]], REDHOLD), "a rider steps ashore");
     assert!(game.apply(Order::Move { units: vec![ashore], to: sea }).is_err(), "and the game agrees");
+}
+
+/// Red's taxes set to `income`, its gold to nothing, and each unit's upkeep
+/// as given; then round 2's pay day. Who deserted, in order.
+fn pay_day_short(game: &mut Game, income: u32, upkeep: &[(UnitId, u32)]) -> Vec<String> {
+    let redhold = game.map.city_at(REDHOLD).unwrap().id;
+    game.map.city_mut(redhold).unwrap().income = income;
+    for (id, cost) in upkeep {
+        game.map.unit_mut(*id).unwrap().upkeep = *cost;
+    }
+    game.apply(Order::EndTurn).unwrap();
+    game.apply(Order::EndTurn).unwrap();
+    game.history()
+        .iter()
+        .filter_map(|r| match &r.event {
+            Event::Deserted { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_loaded_ship_at_sea_is_the_last_to_desert() {
+    // 7 owed against 4 taxes: 3 short. The transport (3) would make it up
+    // alone, but a militia aboard would be left in the water: the militia
+    // ashore (3) goes instead.
+    let mut game = game();
+    let at = Hex::new(10, 12);
+    let ship = put(&mut game, Side::Red, "transport", at);
+    let rider = put(&mut game, Side::Red, "militia", at);
+    let ashore = put(&mut game, Side::Red, "militia", REDHOLD);
+    let gone = pay_day_short(&mut game, 4, &[(ship, 3), (rider, 1), (ashore, 3)]);
+    assert_eq!(gone, ["militia"]);
+    assert!(alive(&game, ship) && alive(&game, rider) && !alive(&game, ashore));
+}
+
+#[test]
+fn a_ship_that_deserts_at_sea_takes_those_aboard_with_it() {
+    // Nothing else to send away: the transport goes, and the two it carried
+    // go with it rather than stay on the water.
+    let mut game = game();
+    let at = Hex::new(10, 12);
+    let ship = put(&mut game, Side::Red, "transport", at);
+    let men = [put(&mut game, Side::Red, "militia", at), put(&mut game, Side::Red, "militia", at)];
+    let gone = pay_day_short(&mut game, 0, &[(ship, 3), (men[0], 0), (men[1], 0)]);
+    assert_eq!(gone, ["transport", "militia", "militia"]);
+    assert!(game.map.units_at(at).is_empty());
+    // Two ships, room for all in the one left: nobody else goes.
+    let mut game = self::game();
+    let ships = [put(&mut game, Side::Red, "transport", at), put(&mut game, Side::Red, "transport", at)];
+    let men = [put(&mut game, Side::Red, "militia", at), put(&mut game, Side::Red, "militia", at)];
+    let gone = pay_day_short(&mut game, 0, &[(ships[0], 0), (ships[1], 3), (men[0], 0), (men[1], 0)]);
+    assert_eq!(gone, ["transport"]);
+    assert_eq!(game.map.units_at(at), [ships[0], men[0], men[1]]);
+}
+
+#[test]
+fn a_game_begun_under_the_old_rules_deserts_as_it_did() {
+    // A saved game from before 0.7.0 (rules of edition 0) plays on as it
+    // was played: the transport goes first, and the militia stay.
+    let game = self::game();
+    let mut setup = game.setup().clone();
+    setup.rules = 0;
+    let mut game = game.with_setup(setup);
+    let at = Hex::new(10, 12);
+    let ship = put(&mut game, Side::Red, "transport", at);
+    let rider = put(&mut game, Side::Red, "militia", at);
+    let ashore = put(&mut game, Side::Red, "militia", REDHOLD);
+    let gone = pay_day_short(&mut game, 4, &[(ship, 3), (rider, 1), (ashore, 3)]);
+    assert_eq!(gone, ["transport"]);
+    assert!(alive(&game, rider) && alive(&game, ashore));
+}
+
+#[test]
+fn a_ship_at_sea_is_selected_with_those_it_carries() {
+    let mut game = game();
+    let at = Hex::new(10, 9);
+    let ship = put(&mut game, Side::Red, "transport", at);
+    let men = [put(&mut game, Side::Red, "militia", REDHOLD), put(&mut game, Side::Red, "militia", REDHOLD)];
+    moves(&mut game, &men, at).unwrap();
+    // The ship alone (its box, a task, the next stack): the two aboard come
+    // with it, and it can sail.
+    game.deselect();
+    assert!(game.select_unit(ship));
+    assert_eq!(game.selection(), [ship, men[0], men[1]]);
+    assert!(game.can_move_to(Hex::new(10, 13)));
+    // A second ship with room for them: either ship goes alone.
+    let other = put(&mut game, Side::Red, "transport", at);
+    assert!(game.select_unit(other));
+    assert_eq!(game.selection(), [other]);
+    assert!(game.select_unit(ship));
+    assert_eq!(game.selection(), [ship], "the other ship carries them");
+    // A warship (room for one) beside, the transport selected: the warship
+    // can keep one of the two, so one comes with the transport.
+    game.map.kill_unit(other);
+    let warship = put(&mut game, Side::Red, "warship", at);
+    assert!(game.select_unit(ship));
+    assert_eq!(game.selection(), [ship, men[1]]);
+    assert!(game.select_unit(warship));
+    assert_eq!(game.selection(), [warship]);
 }

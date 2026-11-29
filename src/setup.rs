@@ -104,7 +104,19 @@ pub struct Setup {
     pub gold: u32,
     /// Fog of war: off, on, or total (see [`Fog`]).
     pub fog: Fog,
+    /// The edition of the rules the game began under ([`RULES`] for a new
+    /// one). A rule changed in a way that would make a game in progress
+    /// another goes by it, so that a saved game from before plays on as it
+    /// was played (a saved game with no edition is of edition 0).
+    pub rules: u32,
 }
+
+/// The edition of the rules a new game begins under (`Setup::rules`):
+/// - 1 (0.7.0): a ship at sea that others ride in deserts only after
+///   everyone else, and takes with it those it was the room for (before,
+///   the first to go if it made up the gold alone, and its riders were left
+///   on the water).
+pub const RULES: u32 = 1;
 
 /// The gold each side starts with unless the game is set up otherwise.
 pub const START_GOLD: u32 = 50;
@@ -162,6 +174,7 @@ impl Setup {
             combat: CombatRules::default(),
             gold: START_GOLD,
             fog: Fog::Off,
+            rules: RULES,
         }
     }
 

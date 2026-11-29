@@ -438,6 +438,20 @@ impl MapScreen {
         Point::new(within(r.x, (x + 1.0) / 2.0, r.w), within(r.y, (1.0 - y) / 2.0, r.h))
     }
 
+    /// Of `hexes` (cities, say), the one whose mark on the minimap is
+    /// nearest the middle of `picked` there, if the mark reaches it (with a
+    /// pixel or two to spare: a mark is small).
+    pub fn minimap_mark_near(&self, picked: Hex, hexes: &[Hex]) -> Option<Hex> {
+        let at = self.minimap_pixel(picked);
+        let reach = self.mini_view.city_mark_reach() + 2.0;
+        let far = |hex: &Hex| {
+            let p = self.minimap_pixel(*hex);
+            let (dx, dy) = ((p.x - at.x) as f32, (p.y - at.y) as f32);
+            (dx * dx + dy * dy).sqrt()
+        };
+        hexes.iter().copied().filter(|h| far(h) <= reach).min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
     /// What the map widget recorded since the last call, oldest first.
     ///
     /// In a scene where a drag moves the map ([`MapScreen::set_drag_pans`]),
