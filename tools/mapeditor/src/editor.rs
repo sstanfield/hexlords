@@ -530,6 +530,8 @@ impl Editor {
         };
         let path = self.path.clone();
         self.replace_map(map, path.clone());
+        // (The map's set of pictures, which `replace_map` let go.)
+        self.find_pictures();
         if let (Some(u), Some(c)) = (units, cities) {
             (self.units, self.cities, self.has_records) =
                 (Records::parse("unit", &u), Records::parse("city", &c), true);
