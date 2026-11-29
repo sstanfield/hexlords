@@ -315,9 +315,14 @@ fn a_city_window_gives_no_order_while_the_round_plays_out() {
     type_char(&mut s, 'o');
     assert!(s.city_window().is_some());
     s.end_turn();
+    assert!(s.city_window().is_none(), "the turn ends on the map");
     s.frame(990);
     s.frame(1000);
     assert!(s.screen.game.playing_out());
+    // (Opened again as the round plays out.)
+    click_hex(&mut s, Hex::new(5, 5));
+    type_char(&mut s, 'o');
+    assert!(s.city_window().is_some());
     let ids: Vec<_> = common::descendants(&s, hexlords::city_windows::CITY_WINDOW_ID);
     let revision = s.screen.game.map.revision();
     for id in ids {
@@ -623,10 +628,12 @@ fn a_stack_that_comes_to_a_temple_is_offered_its_blessing_in_rounds_as_in_turns(
 
 // ---------------------------------------------------------------- the view
 
-/// The person second in the round's order (the computer first): the map is
-/// back where they were looking once the round has played out.
+/// The person second in the round's order (the computer first): once the
+/// round has played out, the map is on their capital (the owner's word,
+/// 2026-11-29: each turn starts there; it once came back where they were
+/// looking).
 #[test]
-fn the_map_comes_back_for_a_person_who_is_not_first() {
+fn the_map_goes_to_the_capital_for_a_person_who_is_not_first() {
     let mut g = game("passive", |g| {
         put(g, Side::Red, "soldiers", Hex::new(20, 20));
     });
@@ -650,7 +657,11 @@ fn the_map_comes_back_for_a_person_who_is_not_first() {
     }
     assert!(moved, "the map went to the stack going");
     assert_eq!(s.screen.game.turn(), 2);
-    assert_eq!(s.screen.view.middle(), looked);
+    let capital = s.screen.game.capital(Side::Red).unwrap();
+    let mut there = s.screen.view.clone();
+    there.center_on(capital);
+    assert_ne!(there.middle(), looked);
+    assert_eq!((s.screen.view.middle(), s.screen.game.map.cursor), (there.middle(), capital));
 }
 
 // ---------------------------------------------------------------- scripts

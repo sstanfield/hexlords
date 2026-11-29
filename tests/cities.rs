@@ -212,11 +212,16 @@ fn the_player_sets_what_a_city_builds_and_the_turns_build_it() {
     push(&mut s, &build_id(0));
     assert!(pressed(&s, &build_id(0)) && !pressed(&s, BUILD_NOTHING_ID));
     assert_eq!(s.screen.game.map.city_at(WRENFOLD).unwrap().building, Some(0));
-    // A round: the turn ends, the others play theirs, the next starts.
+    // A round: the turn ends, the others play theirs, the next starts (at
+    // the capital, Wrenfold, on the map: its window again).
     assert!(s.next_turn());
+    assert!(s.city_window().is_none());
+    push(&mut s, CITY_DETAILS_ID);
+    assert_eq!(s.city_window().unwrap().city(), city_id(&s, WRENFOLD));
     // (A queue of one, repeating: the line says which item.)
     assert!(says(&s).iter().any(|t| t.starts_with("Building Riders, 1 of 2 turns done")), "{:?}", says(&s));
     assert!(s.next_turn());
+    push(&mut s, CITY_DETAILS_ID);
     assert_eq!(s.screen.game.map.units_at(WRENFOLD).len(), 4, "the rider is done");
     assert!(says(&s).iter().any(|t| t == "Garrison: 2 Militia, 2 Riders"), "{:?}", says(&s));
     // The panels under the map show it too: a fourth slot.

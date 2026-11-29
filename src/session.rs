@@ -284,7 +284,7 @@ struct Carried {
     round_seen: Vec<Side>,
     round_live: bool,
     round_before: Vec<(Side, Sight)>,
-    looked: Option<[f32; 2]>,
+    began_at_capital: Option<(u32, Side)>,
     replays: Vec<(Option<Side>, Replay)>,
     recording: Vec<(Option<Side>, Replay)>,
     history: Option<Timeline>,
@@ -433,7 +433,7 @@ pub fn help_section_for(web: bool) -> Vec<HelpSection> {
                     "Enter, in a battle's window",
                     "End the battle, then close it (Close and Esc close it too); one shown as it happens holds the game",
                 ),
-                ("H", "Your capital (in hotseat, each turn starts there)"),
+                ("H", "Your capital (each of your turns starts there)"),
                 ("V", "In rounds: outline all your stacks' orders, or the selected stack's only"),
                 (
                     "W,  or  Replay",
@@ -665,9 +665,9 @@ pub struct Session {
     replay_after: Option<Sight>,
     /// What is to be shown now is a tick of a round: its stacks go together.
     together: bool,
-    /// In rounds: where the person was looking when their orders were done
-    /// (the map goes back there once the round has played out).
-    looked: Option<[f32; 2]>,
+    /// The round and the side whose turn last began at its capital: a
+    /// person's turn begins there once.
+    began_at_capital: Option<(u32, Side)>,
     /// What happened since each person here last gave orders, to be looked
     /// at again (`replay`): theirs (in turns: from the end of their turn
     /// to the start of their next), or everyone's (`None`; in rounds: the
@@ -875,7 +875,7 @@ impl Session {
             round_before: Vec::new(),
             replay_after: None,
             together: false,
-            looked: None,
+            began_at_capital: None,
             replays: Vec::new(),
             recording: Vec::new(),
             past: None,
@@ -1025,7 +1025,10 @@ impl Session {
         // (and the rules march the marches and the patrols): what comes of
         // it is news for their next turn.
         self.lead_marauders();
-        self.looked = self.screen.game.rounds().then(|| self.screen.view.middle());
+        // The city's windows close: the map is what the turn ends on
+        // (the owner's word, 2026-11-29: "Ending a turn should go back the
+        // map if the city view is open").
+        self.close_city_views();
         self.screen.game.end_turn();
         // Nobody else plays before this person's next turn (a side alone):
         // nothing to wait for.
@@ -1416,18 +1419,16 @@ impl Session {
         if person && game.winner().is_none() && hotseat && self.last_person != Some(side) {
             self.open_cover(side);
         }
-        // In hotseat, a person's turn starts at their capital.
-        if person && hotseat && self.last_person != Some(side) {
+        // A person's turn starts at their capital, the game's first too
+        // (the owner's word, 2026-11-29: "always start on the capitol, and
+        // jump the map to a sides capitol when their turn starts"; in
+        // rounds the map once went back to where they had left it).
+        let turn = (self.screen.game.turn(), side);
+        if person && self.began_at_capital != Some(turn) {
+            self.began_at_capital = Some(turn);
             if let Some(capital) = self.screen.game.capital(side) {
                 self.screen.game.deselect();
                 self.look_at(capital);
-            }
-        }
-        // In rounds, the same person's next orders: the map is where they
-        // left it (the round that played out took it to what happened).
-        if person {
-            if let Some([x, y]) = self.looked.take().filter(|_| self.last_person == Some(side)) {
-                self.screen.view.set_middle(x, y);
             }
         }
         if person {
@@ -1520,7 +1521,7 @@ impl Session {
             round_seen: std::mem::take(&mut self.round_seen),
             round_live: self.round_live,
             round_before: std::mem::take(&mut self.round_before),
-            looked: self.looked.take(),
+            began_at_capital: self.began_at_capital,
             replays: std::mem::take(&mut self.replays),
             recording: std::mem::take(&mut self.recording),
             history: Some(self.history.clone()),
@@ -1542,7 +1543,7 @@ impl Session {
         (self.round_shown, self.round_seen, self.round_live) =
             (carried.round_shown, carried.round_seen, carried.round_live);
         self.round_before = carried.round_before;
-        self.looked = carried.looked;
+        self.began_at_capital = carried.began_at_capital;
         (self.replays, self.recording) = (carried.replays, carried.recording);
         if let Some(history) = carried.history {
             self.history = history;
@@ -4886,6 +4887,18 @@ impl Session {
         }
     }
 
+    /// The production panel, a city's window and the lists of cities close:
+    /// a turn ends on the map.
+    fn close_city_views(&mut self) {
+        self.close_production();
+        if let Some(window) = self.city_window.take() {
+            window.close(&mut self.screen.ui);
+        }
+        if let Some(window) = self.city_list.take() {
+            window.close(&mut self.screen.ui);
+        }
+    }
+
     /// The city chosen in the production panel is the one in its right
     /// column: built there when the choice changed (the city window's view,
     /// `CityWindow::embed`; the owner's word, 2026-11-24: "Merge the
@@ -5092,7 +5105,7 @@ impl Session {
         }
     }
 
-    /// Look at the person's capital (H; in hotseat each turn starts there).
+    /// Look at the person's capital (H; each of their turns starts there).
     pub fn go_to_capital(&mut self) {
         if let Some(capital) = self.screen.game.capital(self.viewer()) {
             self.look_at(capital);

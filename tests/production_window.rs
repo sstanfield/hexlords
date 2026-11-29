@@ -274,6 +274,10 @@ fn out_of_its_turn_ones_city_is_ones_own_still() {
     s.end_turn();
     s.pump();
     assert_eq!(s.screen.game.player(), Side::Blue);
+    // (The turn ended on the map: the panel opened again in blue's.)
+    assert!(s.production().is_none());
+    open(&mut s);
+    push_row(&mut s, ALDER);
     let ui = &s.screen.ui;
     let (mut texts, mut stack) = (Vec::new(), vec![ui.root()]);
     while let Some(w) = stack.pop() {

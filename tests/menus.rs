@@ -252,6 +252,56 @@ fn h_goes_to_the_capital_and_hotseat_turns_start_there() {
     assert!(s.screen.view.shows(BLUEMOOR));
 }
 
+/// The owner's word, 2026-11-29: "When starting a game always start on the
+/// capitol, and jump the map to a sides capitol when their turn starts.
+/// Ending a turn should go back the map if the city view is open." Red's
+/// capital is Seat, its richest (it builds no commanders), not Outpost,
+/// its first city in the file, where the game once began.
+#[test]
+fn every_turn_starts_at_the_capital_and_ends_on_the_map() {
+    const OUTPOST: Hex = Hex::new(5, 5);
+    const SEAT: Hex = Hex::new(12, 3);
+    let mut rows = vec!["g".repeat(20); 20];
+    rows[5] = "gggggcgggggggggggggg".to_string();
+    rows[12] = "gggcgggggggggggggggg".to_string();
+    rows[15] = "gggggggggggggggcgggg".to_string();
+    let terrain = format!("20\n20\n{}\n", rows.join("\n"));
+    let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nprice 5\nenter grass 2, city 1\n";
+    let cities = "city 5 5\nname Outpost\nside red\nincome 5\ngarrison soldiers\n\
+                  city 12 3\nname Seat\nside red\nincome 20\ngarrison soldiers\n\
+                  city 15 15\nname Bluemoor\nside blue\ngarrison soldiers\n";
+    let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+    let game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    assert_eq!(game.map.cursor, OUTPOST, "where the map's file put it");
+    let setup = Setup::solo(&game.map, Some(Side::Red), "passive");
+    let mut s = common::with_game(&assets(), Size::new(1024, 768), 96, game.with_setup(setup)).unwrap();
+    // The game begins at red's capital.
+    assert_eq!(s.screen.game.capital(Side::Red), Some(SEAT));
+    assert_eq!((s.shown(), s.screen.game.map.cursor), (SEAT, SEAT));
+    assert!(s.screen.view.shows(SEAT));
+    // Elsewhere, the production panel open: the turn ends on the map, and
+    // the next begins at the capital (not in hotseat: one person).
+    s.screen.game.set_cursor(Hex::new(0, 19));
+    s.screen.view.center_on(Hex::new(0, 19));
+    type_char(&mut s, 'e');
+    assert!(s.production().is_some());
+    assert!(s.next_turn());
+    assert!(s.production().is_none() && s.city_window().is_none(), "back to the map");
+    assert_eq!((s.screen.game.turn(), s.screen.game.player()), (2, Side::Red));
+    assert_eq!((s.shown(), s.screen.game.map.cursor), (SEAT, SEAT));
+    assert!(s.screen.view.shows(SEAT));
+    // A city's window too; and within a turn the map stays where it is
+    // put.
+    s.screen.game.set_cursor(OUTPOST);
+    s.open_shown_city();
+    assert!(s.city_window().is_some());
+    s.pump();
+    assert_eq!(s.screen.game.map.cursor, OUTPOST);
+    assert!(s.next_turn());
+    assert!(s.city_window().is_none());
+    assert_eq!(s.screen.game.map.cursor, SEAT);
+}
+
 #[test]
 fn the_menus_items_do_not_need_the_mouse() {
     // Every item but the help's topics (and About) has its keys, and they are the ones

@@ -4587,11 +4587,11 @@ impl Game {
         own().find(|c| c.capital == Some(side)).or_else(|| own().find(leads)).or_else(richest).map(|c| c.id)
     }
 
-    /// A side's capital: its first city in the map's order (on the maps here,
-    /// the one it starts with), or, with no city, where its first unit
-    /// stands. In hotseat a person's turn starts there.
+    /// Where a side's capital is (`capital_city`), or, with no city, where
+    /// its first unit stands. A person's turn starts there.
     pub fn capital(&self, side: Side) -> Option<Hex> {
-        let city = self.map.cities().iter().find(|c| c.side == side && side != Side::Grey).map(|c| c.pos);
+        let city = self.capital_city(side).filter(|_| side != Side::Grey);
+        let city = city.and_then(|id| self.map.cities().get(id)).map(|c| c.pos);
         city.or_else(|| self.map.units().of_side(side).map(|u| u.pos()).find(|h| self.map.contains(*h)))
     }
 

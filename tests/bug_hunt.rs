@@ -231,10 +231,12 @@ fn the_patrol_window_goes_when_the_person_goes_on_to_another_stack() {
 #[test]
 fn send_to_does_nothing_in_the_computers_turn() {
     let mut s = session(game(), Options::manual());
-    click_hex(&mut s, REDHOLD);
-    type_char(&mut s, 'o');
     s.end_turn();
     assert_ne!(s.screen.game.player(), Side::Red);
+    // (The turn ended on the map: the window opened in blue's.)
+    click_hex(&mut s, REDHOLD);
+    type_char(&mut s, 'o');
+    assert!(s.city_window().is_some());
     push_widget(&mut s, hexlords::city_windows::CITY_RALLY_ID);
     assert_eq!(s.picking(), None, "no pick in blue's turn");
     click_hex(&mut s, Hex::new(9, 9));

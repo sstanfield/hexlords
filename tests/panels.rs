@@ -394,6 +394,8 @@ fn the_turn_ends_by_the_button_and_by_the_key() {
     s.screen.ui.key(Some('T'), SpecialKey::None, Modifiers::CTRL, true);
     s.pump();
     assert_eq!(s.screen.game.turn(), 2);
+    // (The turn begins at the capital, nothing selected: the rider again.)
+    click_hex(&mut s, Hex::new(10, 12));
     assert_eq!(s.stack(), ["4 \u{b7} 12/10"]);
     assert!(s.status().starts_with("Turn 2  |  "), "{}", s.status());
     push(&mut s, "end_turn");

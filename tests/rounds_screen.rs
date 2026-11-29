@@ -126,9 +126,9 @@ fn the_round_plays_out_before_the_persons_eyes_and_their_next_orders_begin() {
     click_hex(&mut s, Hex::new(10, 9));
     click_hex(&mut s, Hex::new(20, 5));
     click_hex(&mut s, Hex::new(20, 8));
-    // Where the person looks when their orders are done.
+    // Where the person looks when their orders are done: not where their
+    // next begin.
     s.screen.view.center_on(Hex::new(10, 7));
-    let looked = s.screen.view.middle();
     s.end_turn();
     assert_eq!(s.screen.game.player(), Side::Blue, "blue gives its orders (the frames play them)");
     // A frame: blue has done. The next: the round plays out: both stacks
@@ -151,14 +151,19 @@ fn the_round_plays_out_before_the_persons_eyes_and_their_next_orders_begin() {
     assert_eq!(pos(&s, a).distance(Hex::new(10, 5)), 1);
     s.frame(1000 + STEP_MS + 1);
     assert_eq!(pos(&s, a).distance(Hex::new(10, 5)), 2, "the next tick");
-    // To the end: round 2, the person's orders, the map where they left it.
+    // To the end: round 2, the person's orders, the map on their capital
+    // (the owner's word, 2026-11-29: it once went back where they left it).
     let t = frames(&mut s, 1000 + STEP_MS, 20_000, 40, |s| !s.screen.game.playing_out() && s.screen.game.turn() == 2);
     frames(&mut s, t, t + 1000, 40, |_| false);
     assert_eq!((s.screen.game.turn(), s.screen.game.player()), (2, Side::Red));
     assert_eq!((pos(&s, a), pos(&s, b)), (Hex::new(10, 9), Hex::new(20, 8)));
     assert!(Scene::moving(&s).is_empty());
     assert_eq!(button(&s), "Orders done (3)");
-    assert_eq!(s.screen.view.middle(), looked);
+    let capital = s.screen.game.capital(Side::Red).unwrap();
+    let mut there = s.screen.view.clone();
+    there.center_on(capital);
+    assert_eq!((s.screen.view.middle(), s.screen.game.map.cursor), (there.middle(), capital));
+    assert_ne!(capital, Hex::new(10, 7));
     assert!(Scene::outlined(&s).is_empty(), "the plans ended with the round");
     // And they can give orders again.
     click_hex(&mut s, Hex::new(10, 9));

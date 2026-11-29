@@ -96,7 +96,8 @@ fn characters_drags_and_buttons() {
     assert_eq!(s.screen.game.turn(), 1);
     script::run(&mut s, "press:end_turn").unwrap();
     assert_eq!(s.screen.game.turn(), 2, "the button ends the turn");
-    assert_eq!(s.screen.game.map.cursor, Hex::new(50, 48));
+    // (The next begins at the side's capital: no city, where its unit is.)
+    assert_eq!(s.screen.game.map.cursor, Hex::new(50, 50));
     // A count goes with the last `*` only, so that `*` itself can be typed.
     script::run(&mut s, "key:**2").unwrap();
 }

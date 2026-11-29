@@ -933,9 +933,13 @@ thing to happen. Ideas to try, as the rules grow:
   each of the eight units a hex holds, empty ones dimmed, with Go to, Done
   and Next beside them. One's own city on the selected hex is in full in
   the sidebar (what it builds, where its new units go; its window has more
-  room), another's as it shows from outside. In hotseat each person's turn
-  starts at their capital (`Game::capital`: the side's first city in the
-  map's order). The Help menu has the rules of the game in play
+  room), another's as it shows from outside. Each person's turn, the
+  game's first too, starts at their capital (`Game::capital`, the city
+  `Game::capital_city` says; the owner's word, 2026-11-29: "always start
+  on the capitol, and jump the map to a sides capitol when their turn
+  starts"; in rounds the map once went back to where they had left it),
+  and End turn closes the production panel and the cities' windows ("go
+  back to the map"). The Help menu has the rules of the game in play
   (`guide`): battles as this game was set up, what each of the map's kinds
   of unit pays to move, cities and gold, units and captains, orders and
   turns, what one sees.
