@@ -85,6 +85,14 @@ const PIP_RING: f32 = 0.03;
 const PIP_STEP: f32 = 0.22;
 const PIP_BOTTOM: f32 = -0.78;
 const PIP_ROW_STEP: f32 = 0.24;
+/// The plate a city's pips stand on: light, outlined dark, the width of
+/// the widest row, so that they read as a count and not as the city's
+/// towers and roofs, which are in its holder's color too (the owner's word,
+/// 2026-11-29: "hard to see and hard to distinguish from city details").
+pub const PLATE_COLOR: [f32; 4] = [0.95, 0.92, 0.82, 1.0];
+/// How far the plate reaches past its pips' rings, and its dark edge.
+const PLATE_PAD: f32 = 0.03;
+const PLATE_EDGE: f32 = 0.035;
 /// The ring of the selected unit's pip (the color of a pressed button's text).
 pub const SELECTED_RING: [f32; 4] = [1.0, 0.82, 0.29, 1.0];
 /// The ring of the pip of a commander in one of its side's cities.
@@ -224,6 +232,8 @@ pub struct MapGeometry {
     cities: [MeshList<HexVertex>; CITY_SIDES.len()],
     /// The roads, a mesh for each picture (`roads::picture`).
     roads: Vec<MeshList<HexVertex>>,
+    /// Under the cities' pips: their plates (`plate_corners`).
+    plates: MeshList<FlatVertex>,
     /// The discs under the units and the cities' pips.
     discs: MeshList<FlatVertex>,
     /// Over the units: the other sides' stacks as banners, and how many
@@ -249,6 +259,32 @@ pub fn pip_at(i: usize, count: usize) -> Option<[f32; 2]> {
     let in_row = (count - row * PIPS_PER_ROW).min(PIPS_PER_ROW);
     let x = ((i % PIPS_PER_ROW) as f32 - (in_row - 1) as f32 / 2.0) * PIP_STEP;
     Some([x, PIP_BOTTOM + row as f32 * PIP_ROW_STEP])
+}
+
+/// The corners of the plate under a garrison of `count` pips (`pip_at`),
+/// `grow` wider all round (its edge), in the hex model: an octagon around
+/// the rows, whose corners are drawn in to the hex's sides, so that the
+/// plate stays on its hex.
+fn plate_corners(count: usize, grow: f32) -> Vec<[f32; 2]> {
+    let rows = count.div_ceil(PIPS_PER_ROW).clamp(1, PIP_ROWS);
+    let widest = count.clamp(1, PIPS_PER_ROW);
+    let around = PIP_RADIUS + 2.0 * PIP_RING + PLATE_PAD + grow;
+    let half = (widest - 1) as f32 / 2.0 * PIP_STEP + around;
+    let reach = around / HEX_HEIGHT_ADJUST;
+    let (y0, y1) = (PIP_BOTTOM - reach, PIP_BOTTOM + (rows - 1) as f32 * PIP_ROW_STEP + reach);
+    let (cx, cy) = (0.07 + grow / 2.0, (0.07 + grow / 2.0) / HEX_HEIGHT_ADJUST);
+    let corners = [
+        [-half + cx, y0],
+        [half - cx, y0],
+        [half, y0 + cy],
+        [half, y1 - cy],
+        [half - cx, y1],
+        [-half + cx, y1],
+        [-half, y1 - cy],
+        [-half, y0 + cy],
+    ];
+    // (The hex's half width at height y is 1 - |y| / 2.)
+    corners.map(|[x, y]| [x.signum() * x.abs().min(0.99 - y.abs() / 2.0), y.max(-0.99)]).to_vec()
 }
 
 /// A disc of a color around a point of a hex, cut where the hex is cut (at
@@ -445,6 +481,7 @@ impl MapGeometry {
         for list in &mut self.roads {
             list.clear();
         }
+        self.plates.clear();
         self.discs.clear();
         self.signs.clear();
         for (_, list) in &mut self.units {
@@ -512,19 +549,32 @@ impl MapGeometry {
             if tile.kind == TileType::City && seen {
                 let garrison: Vec<(UnitId, Side)> =
                     here.iter().filter_map(|id| map.units().get(*id).map(|unit| (*id, unit.side()))).collect();
+                if !garrison.is_empty() {
+                    let count = garrison.len();
+                    let center = visible.center;
+                    push_shape(&mut self.plates, view, center, variant, &plate_corners(count, PLATE_EDGE), RING_COLOR);
+                    push_shape(&mut self.plates, view, center, variant, &plate_corners(count, 0.0), PLATE_COLOR);
+                }
                 for (i, (id, side)) in garrison.iter().enumerate() {
                     let Some(at) = pip_at(i, garrison.len()) else { break };
-                    // (The viewer's commander in it: its pip ringed light,
-                    // and wider, to find the cities their leaders are in.)
+                    // (The viewer's commander in it: its pip ringed light
+                    // inside the dark, to find the cities their leaders
+                    // are in; the selected unit's, gold. On the light
+                    // plate, a ring of their own alone would not show.)
                     let leads = map.is_commander(*id) && marks.viewer.is_none_or(|viewer| viewer == *side);
-                    let (ring, width) = match (marks.front == Some(*id), leads) {
-                        (true, _) => (SELECTED_RING, PIP_RING),
-                        (false, true) => (LEADER_RING, 2.0 * PIP_RING),
-                        _ => (RING_COLOR, PIP_RING),
+                    let inner = match (marks.front == Some(*id), leads) {
+                        (true, _) => Some(SELECTED_RING),
+                        (false, true) => Some(LEADER_RING),
+                        _ => None,
                     };
                     let [r, g, b] = side_color(*side);
-                    push_disc(&mut self.discs, view, visible.center, variant, at, PIP_RADIUS + width, ring);
-                    push_disc(&mut self.discs, view, visible.center, variant, at, PIP_RADIUS, [r, g, b, 1.0]);
+                    let center = visible.center;
+                    let dark = PIP_RADIUS + if inner.is_some() { 2.0 * PIP_RING } else { PIP_RING };
+                    push_disc(&mut self.discs, view, center, variant, at, dark, RING_COLOR);
+                    if let Some(ring) = inner {
+                        push_disc(&mut self.discs, view, center, variant, at, PIP_RADIUS + PIP_RING, ring);
+                    }
+                    push_disc(&mut self.discs, view, center, variant, at, PIP_RADIUS, [r, g, b, 1.0]);
                 }
             }
 
@@ -644,6 +694,11 @@ impl MapGeometry {
     /// The hexes whose road is drawn with one picture (`roads::picture`).
     pub fn roads(&self, picture: usize) -> &MeshList<HexVertex> {
         self.roads.get(picture).unwrap_or(&self.none)
+    }
+
+    /// The plates under the cities' pips, each with its dark edge first.
+    pub fn plates(&self) -> &MeshList<FlatVertex> {
+        &self.plates
     }
 
     /// The discs under the units and the cities' pips, each with its ring
@@ -847,6 +902,7 @@ impl MapRenderer {
         }
         if !geometry.discs().is_empty() {
             ctx.apply_pipeline(&pipelines.flat);
+            draw_flat(ctx, buffers, geometry.plates());
             draw_flat(ctx, buffers, geometry.discs());
             ctx.apply_pipeline(&pipelines.hex);
             for (image, texture) in images.iter().zip(unit_textures) {
@@ -1306,10 +1362,56 @@ mod tests {
         let militia = map.units_at(Hex::new(10, 5))[1];
         g.build(&map, &view, &Marks::plain(RANGE_OVERLAY, &|_| false, Some(militia)));
         let colors: Vec<[f32; 4]> = discs(&g).into_iter().map(|(_, color)| color).collect();
-        assert_eq!((count(&colors, SELECTED_RING), count(&colors, RING_COLOR)), (1, 7));
+        assert_eq!((count(&colors, SELECTED_RING), count(&colors, RING_COLOR)), (1, 8));
         let gold = discs(&g).into_iter().find(|(_, color)| *color == SELECTED_RING).unwrap().0;
         assert_eq!(gold, place(Hex::new(10, 5), pip_at(1, 2).unwrap()));
         assert_eq!(g.units().count(), 0);
+    }
+
+    /// The owner's word, 2026-11-29: the garrison's pips were "hard to see
+    /// and hard to distinguish from city details" (the towers and roofs in
+    /// the holder's color). They stand on a light plate, outlined dark, as
+    /// wide as their widest row and as tall as their rows, on their hex; an
+    /// empty city has none.
+    #[test]
+    fn a_citys_pips_stand_on_a_plate_of_their_own() {
+        let mut rows = vec!["g".repeat(20); 20];
+        rows[10] = "gggggcggggcgggcggggg".to_string();
+        let terrain = format!("20\n20\n{}\n", rows.join("\n"));
+        let cities = "city 10 5\nname One\nside red\ngarrison a 2\n\
+                      city 10 10\nname Two\nside blue\ngarrison a 7\n\
+                      city 10 14\nname Three\n";
+        let (map, _) = crate::state::scenario::parse(&terrain, Some(KINDS), Some(cities)).unwrap();
+        let mut view = MapView::new(20, 20, Hex::new(10, 10));
+        view.resize(819, 537);
+        let mut g = MapGeometry::new();
+        g.build(&map, &view, &Marks::plain(RANGE_OVERLAY, &|_| false, None));
+        let plates: Vec<[f32; 4]> =
+            g.plates().meshes().iter().flat_map(|m| m.vertices.chunks(8)).map(|p| p[0].color).collect();
+        assert_eq!(plates, [RING_COLOR, PLATE_COLOR, RING_COLOR, PLATE_COLOR], "two cities, the empty one none");
+        let bounds = |corners: &[[f32; 2]]| {
+            let xs = corners.iter().map(|c| c[0].abs()).fold(0.0, f32::max);
+            let ys = corners.iter().map(|c| c[1]);
+            (xs, ys.clone().fold(f32::MAX, f32::min), ys.fold(f32::MIN, f32::max))
+        };
+        for n in 1..=PIPS_PER_ROW * PIP_ROWS {
+            let plate = plate_corners(n, 0.0);
+            // On its hex (whose half width at height y is 1 - |y| / 2).
+            for [x, y] in plate_corners(n, PLATE_EDGE) {
+                assert!(y >= -1.0 && x.abs() <= 1.0 - y.abs() / 2.0, "{n}: {x}, {y}");
+            }
+            // Under every pip's middle, and as far as its ring up and down.
+            let (half, bottom, top) = bounds(&plate);
+            for i in 0..n {
+                let [x, y] = pip_at(i, n).unwrap();
+                let reach = (PIP_RADIUS + PIP_RING) / HEX_HEIGHT_ADJUST;
+                assert!(x.abs() < half && y - reach > bottom && y + reach < top, "{n}: pip {i}");
+            }
+        }
+        // Wider with more in a row; taller with a second row.
+        let (two, five, six) =
+            (bounds(&plate_corners(2, 0.0)), bounds(&plate_corners(5, 0.0)), bounds(&plate_corners(6, 0.0)));
+        assert!(two.0 < five.0 && five.2 < six.2);
     }
 
     fn at_all(g: &MapGeometry, image: &str) -> usize {
@@ -1395,7 +1497,7 @@ mod tests {
         // The soldier is first in the stack, and selected: the captain shows.
         g.build(&map, &view, &Marks::plain(RANGE_OVERLAY, &|_| false, Some(soldier)));
         assert_eq!((at_all(&g, "units/captain.png"), at_all(&g, "units/militia.png")), (1, 0));
-        // In the city: two pips, the captain's ringed light and wider.
+        // In the city: two pips, the captain's ringed light inside the dark.
         let rings: Vec<[f32; 4]> = discs(&g).into_iter().map(|(_, color)| color).collect();
         assert_eq!(rings.iter().filter(|c| **c == LEADER_RING).count(), 1);
         // Another side's viewer is shown a banner and plain pips: nothing
