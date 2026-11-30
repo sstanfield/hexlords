@@ -833,6 +833,7 @@ pub fn coming_lines(map: &Map, forecast: &Forecast, shown: usize) -> Vec<(bool, 
             let why = match wait {
                 Wait::Gold => "waits for gold",
                 Wait::Room => "waits for room",
+                Wait::Upkeep => "held: the upkeep is too high",
             };
             lines.push((false, format!("{}: {why}", name(*city))));
         }
@@ -855,6 +856,23 @@ fn waits(map: &Map, city: &City, prod: &UnitProd) -> String {
         (true, false) => "they wait for room".to_string(),
         (true, true) => format!("they wait for {} gold or a way out", prod.cost),
         (false, _) => format!("they wait for {} gold", prod.cost),
+    }
+}
+
+/// When a city holds what it finishes (`Hold`), in a line, and whether it
+/// would now: "Holds its units while upkeep is 90% of taxes or more (now
+/// 95%: held)", "Never holds its units", or, when it holds as its side
+/// does and that is never, nothing.
+pub fn hold_line(game: &Game, city: &City) -> Option<String> {
+    let share = game.upkeep_share(city.side).map_or("no taxes".to_string(), |s| format!("{s}%"));
+    let as_side = if city.hold == crate::state::Hold::Side { ", as all your cities" } else { "" };
+    match game.city_hold(city.id) {
+        None if city.hold == crate::state::Hold::Off => Some("Never holds its units, whatever the upkeep".to_string()),
+        None => None,
+        Some(at) => {
+            let now = if game.holds_of(city.side).holds(city.id, game.upkeep(city.side)) { ": held" } else { "" };
+            Some(format!("Holds its units while upkeep is {at}% of taxes or more{as_side} (now {share}{now})"))
+        }
     }
 }
 
@@ -1252,7 +1270,7 @@ mod tests {
         assert_eq!(city_row(&game.map, &city(&game), true), "Wrenfold: building nothing");
         // Building riders, a turn done.
         game.map.set_production(id, Some(0));
-        game.map.produce(Side::Blue, &mut 1000, &[]);
+        game.map.produce(Side::Blue, &mut 1000, &[], &Default::default());
         assert_eq!(progress_line(&game.map, &city(&game)), "Building Riders, 1 of 3 turns done");
         assert_eq!(city_row(&game.map, &city(&game), true), "Wrenfold: Riders, 1 of 3");
         assert_eq!(city_lines(&game.map, &city(&game), 9)[4], "Building Riders, 1/3");

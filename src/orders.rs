@@ -3,7 +3,7 @@
 //! clicks become orders, an agent makes them, a saved game is made of them
 //! (`save`), and (later) a network game (`docs/gameplay.md`).
 
-use crate::state::{Blessing, CityId, Hex, QueueEnd, QueueItem, Sends, Side, UnitId};
+use crate::state::{Blessing, CityId, Hex, Hold, QueueEnd, QueueItem, Sends, Side, UnitId};
 
 /// How many rally points a side has: 0 to 9.
 pub const RALLY_POINTS: usize = 10;
@@ -41,6 +41,10 @@ pub enum Order {
     /// what it can build; or nothing, on purpose (it is no task that needs
     /// orders). Its queue, if it had one, is gone.
     Build { city: CityId, what: Option<usize> },
+    /// When a city (or, with none, all of the side's that hold as it does)
+    /// holds a unit it has finished: while the side's upkeep is at least so
+    /// many percent of its taxes (`Hold`). Its unit waits, as for gold.
+    Hold { city: Option<CityId>, hold: Hold },
     /// Set a city's production queue: its items in turn (each so many of a
     /// kind, sent somewhere), and what it does after the last. It goes on
     /// from the item it was building, if that is still there; an empty list

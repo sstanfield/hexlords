@@ -16,10 +16,11 @@ pub mod terrain;
 pub mod units;
 
 pub use cities::{
-    Cities, City, CityId, MAX_QUEUE, Queue, QueueEnd, QueueItem, Sends, UnitProd, WALL_PRICE, WALLS_CAP, wall_price,
+    Cities, City, CityId, Hold, MAX_HOLD, MAX_QUEUE, Queue, QueueEnd, QueueItem, Sends, UnitProd, WALL_PRICE,
+    WALLS_CAP, wall_price,
 };
 pub use hex::{Direction, Hex, HexSide};
-pub use map::{MAX_COLS, MAX_ROWS, MAX_STACK, MIN_COLS, MIN_ROWS, Map, MapError, PlaceError, Tile};
+pub use map::{Holds, MAX_COLS, MAX_ROWS, MAX_STACK, MIN_COLS, MIN_ROWS, Map, MapError, PlaceError, Tile};
 pub use movement::{
     ATTACK_COST, MoveRange, Passage, Together, Walker, attack_or_step, compute_range, hostile, passage, path_with,
     reach_together, reach_with, step_cost, step_toward, step_toward_by, step_toward_with, way_over_land,

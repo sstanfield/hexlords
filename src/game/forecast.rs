@@ -41,6 +41,9 @@ pub enum Wait {
     Gold,
     /// Its city is full (a hex holds eight units, and a commander besides).
     Room,
+    /// Its city holds it: the side's upkeep is at least the share of its
+    /// taxes the city holds at (`Hold`).
+    Upkeep,
 }
 
 /// One pay day of the side's: the start of its turn in turns, the end of a
@@ -117,6 +120,7 @@ impl Game {
             })
             .collect();
         let (mut gold, taxes, mut upkeep) = (self.gold(side), self.income(side), self.upkeep(side));
+        let holds = self.holds_of(side);
         let mut forecast = Forecast { side, days: Vec::new(), short_at: None };
         let first = self.next_pay_day(side);
         for round in (first..).take(pay_days) {
@@ -143,6 +147,11 @@ impl Game {
                 let Some(prod) = city.work() else { continue };
                 if gold < prod.cost {
                     waiting.push((city.id, Wait::Gold));
+                    continue;
+                }
+                // (What was built before it this day counts, as in the rules.)
+                if holds.holds(city.id, upkeep.saturating_add(added)) {
+                    waiting.push((city.id, Wait::Upkeep));
                     continue;
                 }
                 let Some(kind) = units.kind_named(&prod.basename).and_then(|k| units.kind(k)) else { continue };

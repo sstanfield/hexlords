@@ -321,6 +321,20 @@ and the rules use integers, not floats.
    X, or Disband in the Units menu, which asks first): they are gone, and
    their upkeep with them, to make room for better ones; a ship at sea goes
    only with those it carries, or with ships enough left to carry them.
+   A city can **hold** what it finishes while its side's upkeep is too
+   high a share of its taxes (`Order::Hold`, `Hold`; built 0.12.0, the
+   owner, 2026-11-30: "production slowdown when upkeep raises to high.
+   Base it on a percent upkeep/tax. Each city can set a threshold ...
+   (off by default has to be enabled). It can also be set above 100 ...
+   Maybe a global setting each city can override?"): a side holds all its
+   cities at a share or never (never at first), and a city holds as its
+   side does, never, or at its own share. On a pay day, a city's unit done
+   and paid for waits, as for gold, while the side's upkeep (with what its
+   cities made before it that day) is at least that share of its taxes,
+   and comes out on a pay day it is below it. A city taken holds as its
+   new holder does. In the production panel: all the cities' share
+   (- and +), and the city's own beside it. Not the agents' (they never
+   hold).
    Still to try: gold from a city taken, a tax rate to set.
 7. **Commanders**, in the first version of the rules (decided), even if
    they do little at first. Built: a kind of unit is a commander (the

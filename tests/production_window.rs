@@ -717,3 +717,41 @@ fn a_click_on_ones_own_city_on_the_minimap_chooses_it_in_the_panel() {
     common::click(&mut s, p);
     assert!(s.production().is_none() && s.city_window().is_none());
 }
+
+/// When the cities hold what they finish: all of them at a share (the
+/// panel's - and +), and each its own (the city's, beside): as all, never,
+/// at a share; the city says what that comes to.
+#[test]
+fn the_cities_hold_at_a_share_set_for_all_or_for_one() {
+    use hexlords::city_windows::{CITY_HOLD_LESS_ID, CITY_HOLD_MORE_ID};
+    use hexlords::production_window::{PROD_HOLD_LESS_ID, PROD_HOLD_MORE_ID};
+    use hexlords::state::Hold;
+    let mut s = session();
+    open(&mut s);
+    assert_eq!(s.production().unwrap().hold(), None);
+    assert!(disabled(&s, PROD_HOLD_LESS_ID) && !disabled(&s, PROD_HOLD_MORE_ID));
+    assert!(texts(&s).iter().any(|t| t == "never"));
+    push_widget(&mut s, PROD_HOLD_MORE_ID);
+    push_widget(&mut s, PROD_HOLD_MORE_ID);
+    assert_eq!(s.screen.game.hold_of(Side::Red), Some(60));
+    assert!(texts(&s).iter().any(|t| t == "at 60% of taxes"), "{:?}", texts(&s));
+    // Alder holds as all of them: its view says so; then never, then its
+    // own share.
+    let alder = city(&s.screen.game, ALDER);
+    let says = |s: &Session| s.city_window().and_then(|w| w.hold_text()).unwrap_or("").to_string();
+    assert!(says(&s).starts_with("Holds its units while upkeep is 60% of taxes or more, as all"), "{}", says(&s));
+    push_widget(&mut s, CITY_HOLD_MORE_ID);
+    assert_eq!(s.screen.game.map.cities().get(alder).unwrap().hold, Hold::Off);
+    assert_eq!(says(&s), "Never holds its units, whatever the upkeep");
+    push_widget(&mut s, CITY_HOLD_MORE_ID);
+    assert_eq!(s.screen.game.map.cities().get(alder).unwrap().hold, Hold::At(50));
+    assert_eq!(s.screen.game.city_hold(alder), Some(50));
+    push_widget(&mut s, CITY_HOLD_LESS_ID);
+    push_widget(&mut s, CITY_HOLD_LESS_ID);
+    assert_eq!(s.screen.game.map.cities().get(alder).unwrap().hold, Hold::Side);
+    assert!(disabled(&s, CITY_HOLD_LESS_ID));
+    // Out of its turn: nothing changes.
+    s.screen.game.end_turn();
+    s.pump();
+    assert!(disabled(&s, PROD_HOLD_MORE_ID));
+}

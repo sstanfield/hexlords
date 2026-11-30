@@ -255,6 +255,16 @@ fn fuzz(seed: u64, mode: Mode, random: bool, rounds: u32) {
                     .chance(80)
                     .then(|| RallyPoint { at: random_hex(&mut rng, &game, at, 6), defend: rng.chance(50) });
                 Order::RallyPoint { n, point }
+            } else if pick < 95 {
+                // When cities hold what they finish: a city's, or all.
+                let cities: Vec<_> = game.map.cities().iter().filter(|c| c.side == side).map(|c| c.id).collect();
+                let hold = match rng.below(4) {
+                    0 => hexlords::state::Hold::Side,
+                    1 => hexlords::state::Hold::Off,
+                    _ => hexlords::state::Hold::At(40 + rng.below(100) as u32),
+                };
+                let city = (!cities.is_empty() && rng.chance(70)).then(|| cities[rng.below(cities.len())]);
+                Order::Hold { city, hold }
             } else {
                 let cities: Vec<_> =
                     game.map.cities().iter().filter(|c| c.side == side).map(|c| (c.id, c.units.len())).collect();

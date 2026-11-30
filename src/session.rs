@@ -49,7 +49,9 @@ use crate::setup::Controller;
 use crate::showing::{Going, Now, Showing, Shown};
 use crate::stack_bar::{self, BoxShows, IconKey, Icons, StackBar};
 use crate::state::scenario::side_name;
-use crate::state::{CityId, DEFAULT_UNIT_IMAGE, Hex, MAX_QUEUE, Map, Patrol, QueueEnd, QueueItem, Sends, Side, UnitId};
+use crate::state::{
+    CityId, DEFAULT_UNIT_IMAGE, Hex, Hold, MAX_QUEUE, Map, Patrol, QueueEnd, QueueItem, Sends, Side, UnitId,
+};
 use crate::temple_window::{self, TempleWindow};
 use crate::{about, guide};
 
@@ -416,6 +418,11 @@ pub fn help_section_for(web: bool) -> Vec<HelpSection> {
                 ("A,  I,  W,  B, in Production", "The cities: all, idle, waiting, building"),
                 ("Your city on the minimap", "In Production: choose it"),
                 ("Stop all production...", "In Production: every city stops building (it asks first)"),
+                (
+                    "Hold new units, - and +",
+                    "In Production: your cities hold what they finish while upkeep is that share of taxes",
+                ),
+                ("A city's hold, - and +", "In Production: as all your cities, never, or a share of its own"),
             ],
         ),
         HelpSection::new(
@@ -2770,6 +2777,7 @@ impl Session {
                 self.city_window = None;
             } else {
                 window.set_walls(ui, &game.map, actor, walls_price(game, actor, window.city()));
+                window.set_hold(ui, &game.map, actor, hold_of(game, window.city(), actor));
             }
         }
         if let Some(list) = &mut self.city_list {
@@ -3175,6 +3183,10 @@ impl Session {
             }
             CityOrder::RaiseWalls(id) => {
                 self.city_order(Order::Walls { city: id });
+            }
+            CityOrder::Hold(id, hold) => {
+                self.order_given();
+                self.city_order(Order::Hold { city: Some(id), hold });
             }
             CityOrder::GoTo(id) => {
                 if let Some(pos) = self.screen.game.map.cities().get(id).map(|city| city.pos) {
@@ -5058,6 +5070,7 @@ impl Session {
         self.city_window = CityWindow::embed(ui, (host, width), &game.map, id, (actor, known), &icons);
         if let Some(window) = &mut self.city_window {
             window.set_walls(ui, &game.map, actor, walls_price(game, actor, id));
+            window.set_hold(ui, &game.map, actor, hold_of(game, id, actor));
         }
         if let Some(window) = &mut self.production {
             window.relayout(&mut self.screen.ui);
@@ -5071,6 +5084,13 @@ impl Session {
         match click {
             ProductionClick::Select { at, units } => self.select_these(at, &units),
             ProductionClick::Disband(units) => self.ask_disband_of(units),
+            ProductionClick::Hold(at) => {
+                if self.can_act() {
+                    self.order_given();
+                    let hold = at.map_or(Hold::Off, Hold::At);
+                    self.city_order(Order::Hold { city: None, hold });
+                }
+            }
             ProductionClick::StopAll => {
                 if !self.can_act() {
                     return;
@@ -5984,6 +6004,14 @@ impl Scene for Session {
 fn title(word: &str) -> String {
     let mut chars = word.chars();
     chars.next().map_or(String::new(), |c| c.to_uppercase().chain(chars).collect())
+}
+
+/// When `city` holds what it finishes, for its window: what it is set to,
+/// what that comes to, and whether `actor` may change it now (in its own
+/// turn).
+fn hold_of(game: &Game, city: CityId, actor: Side) -> (Hold, Option<String>, bool) {
+    let Some(c) = game.map.cities().get(city) else { return (Hold::Side, None, false) };
+    (c.hold, info::hold_line(game, c), game.player() == actor && c.side == actor)
 }
 
 /// What raising a city's walls costs `actor` now, or why not: only in its

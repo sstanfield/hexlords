@@ -16,7 +16,7 @@ use crate::info;
 use crate::orders::RALLY_POINTS;
 use crate::render::minimap_image;
 use crate::state::scenario::side_name;
-use crate::state::{CityId, MAX_QUEUE, Map, QueueEnd, Sends, Side};
+use crate::state::{CityId, Hold, MAX_QUEUE, Map, QueueEnd, Sends, Side};
 
 /// A city's window, its buttons for what it builds (`build_0` ... and
 /// nothing), and its close button.
@@ -61,6 +61,23 @@ pub const QUEUE_MORE_TIMES_ID: &str = "queue_more_times";
 /// The width of an item of the queue, in dp.
 const QUEUE_ITEM_DP: i32 = 330;
 pub const CITY_WALLS_ID: &str = "city_walls";
+/// When the city holds what it finishes (`Hold`): one step less, one more.
+pub const CITY_HOLD_LESS_ID: &str = "city_hold_less";
+pub const CITY_HOLD_MORE_ID: &str = "city_hold_more";
+
+/// The next of a city's ways to hold after `now`, toward more or less: as
+/// all the side's cities, never, then at a share of the taxes, the steps of
+/// `production_window::HOLD_STEPS`.
+pub fn city_hold_step(now: Hold, more: bool) -> Hold {
+    use crate::production_window::hold_step;
+    match (now, more) {
+        (Hold::Side, true) => Hold::Off,
+        (Hold::Side, false) => Hold::Side,
+        (Hold::Off, true) => hold_step(None, true).map_or(Hold::Off, Hold::At),
+        (Hold::Off, false) => Hold::Side,
+        (Hold::At(p), more) => hold_step(Some(p), more).map_or(Hold::Off, Hold::At),
+    }
+}
 /// The list of cities, its rows (`city_row_0` ...) and its buttons.
 pub const LIST_WINDOW_ID: &str = "cities_window";
 pub const LIST_DETAILS_ID: &str = "cities_details";
@@ -180,6 +197,8 @@ pub enum CityOrder {
     ItemPick(CityId, usize),
     /// Raise the city's walls a level (`Order::Walls`).
     RaiseWalls(CityId),
+    /// When it holds what it finishes (`Order::Hold`).
+    Hold(CityId, Hold),
 }
 
 /// A line of text, with what it says now (so that it is set only on a change).
@@ -895,6 +914,12 @@ pub struct CityWindow {
     walls: WidgetId,
     /// What the walls' button says, and whether it is pressable.
     walls_state: (String, bool, bool),
+    /// When it holds what it finishes: its row, its words, its steps; and
+    /// what it is set to and says (`set_hold`).
+    hold_row: WidgetId,
+    hold_text: WidgetId,
+    hold_buttons: [WidgetId; 2],
+    hold_state: Option<(Hold, String, bool)>,
     embedded: bool,
 }
 
@@ -928,7 +953,22 @@ impl CityWindow {
         build::gap(ui, column, space);
         let walls = build::button(ui, column, CITY_WALLS_ID, "");
         ui.set_visibility(walls, Visibility::Gone);
-        let mut window = CityWindow { parts, view, walls, walls_state: (String::new(), false, false), embedded: true };
+        let hold_row = build::row(ui, column, space / 2);
+        let hold_less = build::button(ui, hold_row, CITY_HOLD_LESS_ID, "-");
+        let hold_more = build::button(ui, hold_row, CITY_HOLD_MORE_ID, "+");
+        let hold_text = build::text(ui, hold_row, "");
+        ui.set_visibility(hold_row, Visibility::Gone);
+        let mut window = CityWindow {
+            parts,
+            view,
+            walls,
+            walls_state: (String::new(), false, false),
+            hold_row,
+            hold_text,
+            hold_buttons: [hold_less, hold_more],
+            hold_state: None,
+            embedded: true,
+        };
         window.view.fill(ui, map, player);
         Some(window)
     }
@@ -968,6 +1008,40 @@ impl CityWindow {
         if !self.embedded {
             build::refit(ui, self.parts);
         }
+    }
+
+    /// Say when the city holds what it finishes, if the player holds it:
+    /// `hold` what it is set to, `line` what it comes to (`info::hold_line`),
+    /// `acting` whether the player may change it now.
+    pub fn set_hold(
+        &mut self,
+        ui: &mut Ui,
+        map: &Map,
+        player: Side,
+        (hold, line, acting): (Hold, Option<String>, bool),
+    ) {
+        let Some(city) = map.cities().get(self.view.city) else { return };
+        let shown = city.side == player && city.side != Side::Grey && self.view.known == info::Known::All;
+        let words = line.unwrap_or_else(|| "Never holds its units, as all your cities".to_string());
+        let state = Some((hold, words, acting)).filter(|_| shown);
+        if state == self.hold_state {
+            return;
+        }
+        ui.set_visibility(self.hold_row, if shown { Visibility::Visible } else { Visibility::Gone });
+        if let Some((hold, words, acting)) = &state {
+            ui.set_text(self.hold_text, words);
+            ui.set_disabled(self.hold_buttons[0], !acting || city_hold_step(*hold, false) == *hold);
+            ui.set_disabled(self.hold_buttons[1], !acting || city_hold_step(*hold, true) == *hold);
+        }
+        self.hold_state = state;
+        if !self.embedded {
+            build::refit(ui, self.parts);
+        }
+    }
+
+    /// What its hold row says, while it shows.
+    pub fn hold_text(&self) -> Option<&str> {
+        self.hold_state.as_ref().map(|(_, words, _)| words.as_str())
     }
 
     /// Choose the `i`th item of the queue (what it builds and where its
@@ -1061,6 +1135,13 @@ impl CityWindow {
     pub fn click(&mut self, id: TbId) -> Option<CityOrder> {
         if id == TbId::new(CITY_WALLS_ID) {
             return Some(CityOrder::RaiseWalls(self.view.city));
+        }
+        if let Some((hold, _, true)) = &self.hold_state {
+            for (button, more) in [(CITY_HOLD_LESS_ID, false), (CITY_HOLD_MORE_ID, true)] {
+                if id == TbId::new(button) && city_hold_step(*hold, more) != *hold {
+                    return Some(CityOrder::Hold(self.view.city, city_hold_step(*hold, more)));
+                }
+            }
         }
         self.view.click(id)
     }

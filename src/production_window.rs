@@ -44,6 +44,31 @@ pub const PROD_RIGHT_ID: &str = "prod_right";
 pub const PROD_SELECT_ID: &str = "prod_select";
 pub const PROD_DISBAND_ID: &str = "prod_disband";
 pub const PROD_STOP_ALL_ID: &str = "prod_stop_all";
+/// The share of the taxes in upkeep at which all the side's cities hold what
+/// they finish (`Hold`): one step less, one more.
+pub const PROD_HOLD_LESS_ID: &str = "prod_hold_less";
+pub const PROD_HOLD_MORE_ID: &str = "prod_hold_more";
+
+/// The shares a city may be set to hold at, in percent of the taxes, in
+/// their order (the steppers').
+pub const HOLD_STEPS: [u32; 10] = [50, 60, 70, 80, 90, 100, 110, 125, 150, 200];
+
+/// The next share after `now` (`None`: never) toward more or less: never,
+/// then the steps (`HOLD_STEPS`); a share between two goes to the nearer
+/// on the way.
+pub fn hold_step(now: Option<u32>, more: bool) -> Option<u32> {
+    match (now, more) {
+        (None, true) => Some(HOLD_STEPS[0]),
+        (None, false) => None,
+        (Some(p), true) => Some(HOLD_STEPS.iter().copied().find(|s| *s > p).unwrap_or(p)),
+        (Some(p), false) => HOLD_STEPS.iter().rev().copied().find(|s| *s < p),
+    }
+}
+
+/// A share in words: "Off", "90% of taxes".
+pub fn hold_words(hold: Option<u32>) -> String {
+    hold.map_or("never".to_string(), |p| format!("at {p}% of taxes"))
+}
 pub const PROD_STOP_ALL_YES_ID: &str = "prod_stop_all_yes";
 pub const PROD_STOP_ALL_NO_ID: &str = "prod_stop_all_no";
 /// The filters over the cities: all of them, those at no work, those
@@ -189,6 +214,9 @@ pub enum ProductionClick {
     Select { at: Hex, units: Vec<UnitId> },
     /// The stack goes home for good (the disband window asks first).
     Disband(Vec<UnitId>),
+    /// All the side's cities that hold as it does hold at this share of
+    /// its taxes in upkeep, or never (`Order::Hold` with no city).
+    Hold(Option<u32>),
 }
 
 /// What is chosen in the list.
@@ -211,6 +239,7 @@ struct Key {
     player: Side,
     acting: bool,
     terrain: u64,
+    hold: Option<u32>,
 }
 
 pub struct ProductionWindow {
@@ -237,6 +266,12 @@ pub struct ProductionWindow {
     stop_all: WidgetId,
     confirm: WidgetId,
     confirm_text: WidgetId,
+    /// When all the cities hold (`Hold`): its row, its share's words, its
+    /// steps; and the share.
+    hold_row: WidgetId,
+    hold_label: WidgetId,
+    hold_buttons: [WidgetId; 2],
+    hold: Option<u32>,
     /// The rectangle it covers (the map's).
     area: Rect,
     row_w: i32,
@@ -364,6 +399,13 @@ impl ProductionWindow {
         build::primary_button(ui, confirm, PROD_STOP_ALL_YES_ID, "Stop them all");
         build::button(ui, confirm, PROD_STOP_ALL_NO_ID, "Keep building");
         ui.set_visibility(confirm, Visibility::Gone);
+        // When the cities hold what they finish (the owner, 2026-11-30: "a
+        // global setting each city can override").
+        let hold_row = build::row(ui, content, space / 2);
+        build::text(ui, hold_row, "Hold new units when upkeep is");
+        let hold_less = build::button(ui, hold_row, PROD_HOLD_LESS_ID, "-");
+        let hold_label = build::text(ui, hold_row, &hold_words(None));
+        let hold_more = build::button(ui, hold_row, PROD_HOLD_MORE_ID, "+");
 
         let mut window = ProductionWindow {
             parts,
@@ -387,6 +429,10 @@ impl ProductionWindow {
             stop_all,
             confirm,
             confirm_text,
+            hold_row,
+            hold_label,
+            hold_buttons: [hold_less, hold_more],
+            hold: None,
             area,
             row_w: dp(ui, LEFT_DP - SCROLL_BAR_DP),
             cities: Vec::new(),
@@ -504,6 +550,7 @@ impl ProductionWindow {
             player: game.player(),
             acting,
             terrain: game.map.terrain_revision(),
+            hold: game.hold_of(side),
         };
         if self.key.as_ref() == Some(&key) {
             return false;
@@ -615,6 +662,17 @@ impl ProductionWindow {
         ui.set_text(self.confirm_text, &question);
         show(ui, self.confirm, self.asking);
         show(ui, self.stop_all, !self.asking);
+        self.hold = game.hold_of(self.side);
+        ui.set_text(self.hold_label, &hold_words(self.hold));
+        show(ui, self.hold_row, !self.asking);
+        enable(ui, self.hold_buttons[0], self.acting && self.hold.is_some());
+        enable(ui, self.hold_buttons[1], self.acting && hold_step(self.hold, true) != self.hold);
+    }
+
+    /// The share at which all the side's cities hold what they finish, as
+    /// it shows (`None`: never).
+    pub fn hold(&self) -> Option<u32> {
+        self.hold
     }
 
     /// What comes, as a strip a round (the owner's word, 2026-11-24: "I like
@@ -656,11 +714,14 @@ impl ProductionWindow {
                 self.coming_tips.push((icon, words));
             }
             if !day.waiting.is_empty() {
-                let gold = day.waiting.iter().filter(|(_, w)| *w == Wait::Gold).count();
-                let words = match (gold, day.waiting.len() - gold) {
-                    (g, 0) => format!("+{g} wait for gold"),
-                    (0, r) => format!("+{r} wait for room"),
-                    (g, r) => format!("+{} wait (gold {g}, room {r})", g + r),
+                let count = |wait: Wait| day.waiting.iter().filter(|(_, w)| *w == wait).count();
+                let (gold, room, held) = (count(Wait::Gold), count(Wait::Room), count(Wait::Upkeep));
+                let words = match (gold, room, held) {
+                    (g, 0, 0) => format!("+{g} wait for gold"),
+                    (0, r, 0) => format!("+{r} wait for room"),
+                    (0, 0, h) => format!("+{h} held for upkeep"),
+                    (g, r, 0) => format!("+{} wait (gold {g}, room {r})", g + r),
+                    (g, r, h) => format!("+{} wait (gold {g}, room {r}, held {h})", g + r + h),
                 };
                 let text = build::text(ui, row, &words);
                 ui.set_skin(text, TbId::new("Warning"));
@@ -696,7 +757,8 @@ impl ProductionWindow {
         let inside = ui.padding_rect(self.parts.window);
         let header = ui.preferred_size_free(ui.children(self.parts.content)[0]).pref.h;
         let warning = if self.warning_line.is_some() { ui.preferred_size_free(self.warning).pref.h } else { 0 };
-        let bottom = ui.preferred_size_free(self.bottom).pref.h;
+        // (The bottom: its row of buttons, and the hold's under it.)
+        let bottom = ui.preferred_size_free(self.bottom).pref.h + ui.preferred_size_free(self.hold_row).pref.h + space;
         // (No more than there is room for: on a small screen the lists are
         // short and scroll rather than run past its edge; the owner saw its
         // top row go off the screen.)
@@ -797,6 +859,8 @@ impl ProductionWindow {
             PROD_SELECT_ID,
             PROD_DISBAND_ID,
             PROD_STOP_ALL_ID,
+            PROD_HOLD_LESS_ID,
+            PROD_HOLD_MORE_ID,
             PROD_STOP_ALL_YES_ID,
             PROD_STOP_ALL_NO_ID,
             PROD_ALL_ID,
@@ -837,6 +901,10 @@ impl ProductionWindow {
         if is(PROD_STOP_ALL_ID) {
             self.asking = self.acting && !self.asking;
             return None;
+        }
+        if is(PROD_HOLD_LESS_ID) || is(PROD_HOLD_MORE_ID) {
+            let next = hold_step(self.hold, is(PROD_HOLD_MORE_ID));
+            return (self.acting && next != self.hold).then_some(ProductionClick::Hold(next));
         }
         if is(PROD_STOP_ALL_NO_ID) {
             self.asking = false;

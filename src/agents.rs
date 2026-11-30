@@ -16,7 +16,7 @@ use crate::game::Game;
 use crate::orders::{Event, Order, RALLY_POINTS, RallyPoint};
 use crate::setup::Controller;
 use crate::state::scenario::{side_name, side_named};
-use crate::state::{CityId, Hex, MAX_STACK, QueueEnd, QueueItem, Sends, Side, UnitId};
+use crate::state::{CityId, Hex, Hold, MAX_STACK, QueueEnd, QueueItem, Sends, Side, UnitId};
 
 /// What a side's agent is asked for.
 pub trait Agent {
@@ -695,6 +695,15 @@ pub fn order_text(game: &Game, order: &Order) -> String {
         Order::Build { city: c, what } => {
             format!("build {} {}", city(c), what.map_or("none".to_string(), |n| n.to_string()))
         }
+        Order::Hold { city: c, hold } => {
+            let at = c.as_ref().map_or("all".to_string(), city);
+            let when = match hold {
+                Hold::Side => "side".to_string(),
+                Hold::Off => "off".to_string(),
+                Hold::At(percent) => percent.to_string(),
+            };
+            format!("hold {at} {when}")
+        }
         Order::Walls { city: c } => format!("walls {}", city(c)),
         Order::Rally { city: c, to } => match to {
             Sends::Stay => format!("rally {} none", city(c)),
@@ -785,6 +794,19 @@ pub fn parse_order(game: &Game, line: &str) -> Result<Option<Order>, String> {
                 n => Some(n.parse().map_err(|_| format!("\"{n}\" is not one of what it can build"))?),
             };
             Order::Build { city, what }
+        }
+        ["hold", ref at @ .., when] if matches!(at.len(), 1 | 2) => {
+            let city = match at {
+                ["all"] => None,
+                [row, col] => Some(game.map.city_at(hex(row, col)?).ok_or("there is no city there")?.id),
+                _ => return Err("hold <row> <col> (or all) <off, side or a percent>".to_string()),
+            };
+            let hold = match when {
+                "side" => Hold::Side,
+                "off" => Hold::Off,
+                n => Hold::At(n.parse().map_err(|_| format!("\"{n}\" is not off, side or a percent"))?),
+            };
+            Order::Hold { city, hold }
         }
         ["goto", u, ref stops @ ..] if !stops.is_empty() => {
             let (to, via) = route(stops)?;

@@ -129,6 +129,25 @@ pub struct Map {
     terrain_revision: u64,
 }
 
+/// What a pay day's production holds by (`Map::produce`, `Hold`): the
+/// side's taxes, its upkeep before anything is made, and the cities that
+/// hold, each with its share in percent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Holds {
+    pub taxes: u32,
+    pub upkeep: u32,
+    pub cities: Vec<(CityId, u32)>,
+}
+
+impl Holds {
+    /// True if `city` holds what it finished with the side's upkeep at
+    /// `upkeep`: it is at least the city's share of the taxes.
+    pub fn holds(&self, city: CityId, upkeep: u32) -> bool {
+        let Some((_, percent)) = self.cities.iter().find(|(c, _)| *c == city) else { return false };
+        u64::from(upkeep) * 100 >= u64::from(*percent) * u64::from(self.taxes)
+    }
+}
+
 impl Map {
     /// A map of one terrain, with the cursor in the middle. C++: Map::Map, allocMap
     pub fn new(rows: u16, cols: u16, default: TileType) -> Result<Map, MapError> {
@@ -605,7 +624,19 @@ impl Map {
     /// else it waits, its unit done, as one whose price `gold` cannot pay
     /// does, until there is room and gold. A kind the map does not have is
     /// never done. Returns the new units, with their cities.
-    pub fn produce(&mut self, side: Side, gold: &mut u32, ways_out: &[(CityId, Hex)]) -> Vec<(CityId, UnitId)> {
+    ///
+    /// `holds`: the side's taxes and upkeep (the units made add theirs), and
+    /// the cities that hold what they finish while the upkeep is at least
+    /// so many percent of the taxes (`Hold`): such a city waits, as one does
+    /// for gold.
+    pub fn produce(
+        &mut self,
+        side: Side,
+        gold: &mut u32,
+        ways_out: &[(CityId, Hex)],
+        holds: &Holds,
+    ) -> Vec<(CityId, UnitId)> {
+        let mut upkeep = holds.upkeep;
         let working: Vec<CityId> = self
             .cities
             .iter()
@@ -620,7 +651,11 @@ impl Map {
             if *gold < prod.cost {
                 continue; // it waits to be paid for
             }
+            if holds.holds(id, upkeep) {
+                continue; // it waits for the upkeep to fall
+            }
             let Some(kind) = self.units.kind_named(&prod.basename) else { continue };
+            let kind_upkeep = self.units.kind(kind).map_or(0, |k| k.upkeep);
             let Some(unit) = self.new_unit_of(side, kind) else { continue };
             // A full city lets out what it sends elsewhere, onto the first
             // hex of its way (`Game::way_out`), if there is room there.
@@ -629,6 +664,7 @@ impl Map {
                 self.place_unit(unit, pos).is_ok() || out.is_some_and(|hex| self.place_unit(unit, hex).is_ok());
             if placed {
                 *gold -= prod.cost;
+                upkeep = upkeep.saturating_add(kind_upkeep);
                 made.push((id, unit));
                 // A city that trains its units makes them a level up.
                 let trains = self.cities.get(id).map_or(1, |c| c.trains);
@@ -1024,15 +1060,15 @@ mod tests {
         let city = Hex::new(5, 5);
         // Nothing at first: the turns go by and nothing comes.
         assert_eq!(map.cities().get(id).unwrap().production(), None);
-        assert!(map.produce(Side::Red, &mut 1000, &[]).is_empty());
+        assert!(map.produce(Side::Red, &mut 1000, &[], &Default::default()).is_empty());
         // Riders: two turns.
         let before = map.revision();
         assert!(map.set_production(id, Some(0)));
         assert!(map.revision() > before);
         assert_eq!(map.cities().get(id).unwrap().production().unwrap().basename, "riders");
-        assert!(map.produce(Side::Red, &mut 1000, &[]).is_empty());
+        assert!(map.produce(Side::Red, &mut 1000, &[], &Default::default()).is_empty());
         assert_eq!(map.cities().get(id).unwrap().progress, 1);
-        let made = map.produce(Side::Red, &mut 1000, &[]);
+        let made = map.produce(Side::Red, &mut 1000, &[], &Default::default());
         assert_eq!(made.len(), 1);
         assert_eq!(made[0].0, id);
         let rider = map.units().get(made[0].1).unwrap();
@@ -1042,7 +1078,7 @@ mod tests {
         // And the work starts over.
         assert_eq!(map.cities().get(id).unwrap().progress, 0);
         // Only the holder's turn counts.
-        assert!(map.produce(Side::Blue, &mut 1000, &[]).is_empty());
+        assert!(map.produce(Side::Blue, &mut 1000, &[], &Default::default()).is_empty());
         assert_eq!(map.cities().get(id).unwrap().progress, 0);
     }
 
@@ -1050,7 +1086,7 @@ mod tests {
     fn a_change_of_production_starts_over_and_a_full_city_waits() {
         let (mut map, id) = city_map();
         map.set_production(id, Some(0));
-        map.produce(Side::Red, &mut 1000, &[]);
+        map.produce(Side::Red, &mut 1000, &[], &Default::default());
         // The same again keeps the work; another starts it over.
         map.set_production(id, Some(0));
         assert_eq!(map.cities().get(id).unwrap().progress, 1);
@@ -1063,18 +1099,18 @@ mod tests {
         // Militia, one turn each, until the hex is full; then it waits, done.
         let city = Hex::new(5, 5);
         for _ in 0..MAX_STACK - 1 {
-            assert_eq!(map.produce(Side::Red, &mut 1000, &[]).len(), 1);
+            assert_eq!(map.produce(Side::Red, &mut 1000, &[], &Default::default()).len(), 1);
         }
         assert_eq!(map.units_at(city).len(), MAX_STACK);
-        assert!(map.produce(Side::Red, &mut 1000, &[]).is_empty());
+        assert!(map.produce(Side::Red, &mut 1000, &[], &Default::default()).is_empty());
         assert_eq!(map.cities().get(id).unwrap().progress, 1, "done, and waiting");
         // Room again: it comes.
         let first = map.units_at(city)[0];
         map.kill_unit(first);
-        assert_eq!(map.produce(Side::Red, &mut 1000, &[]).len(), 1);
+        assert_eq!(map.produce(Side::Red, &mut 1000, &[], &Default::default()).len(), 1);
         // Nothing: no more work.
         map.set_production(id, None);
-        assert!(map.produce(Side::Red, &mut 1000, &[]).is_empty());
+        assert!(map.produce(Side::Red, &mut 1000, &[], &Default::default()).is_empty());
     }
 
     #[test]

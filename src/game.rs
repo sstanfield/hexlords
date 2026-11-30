@@ -14,9 +14,9 @@ use crate::state::combat::{self, Fighter};
 use crate::state::scenario::{self, MapSource, Scenario, side_name};
 use crate::state::{ATTACK_COST, Blessing, Together, Walker, reach_together};
 use crate::state::{
-    City, CityId, Direction, Hex, MAX_QUEUE, MAX_STACK, Map, MoveCost, MoveCostId, MoveRange, NUM_SIDES, Passage,
-    Queue, QueueEnd, QueueItem, Rng, Sends, Side, TileType, Travel, Unit, UnitId, UnitProd, compute_range, hostile,
-    passage, path_with, reach_with, step_cost, step_toward_by, way_over_land,
+    City, CityId, Direction, Hex, Hold, Holds, MAX_HOLD, MAX_QUEUE, MAX_STACK, Map, MoveCost, MoveCostId, MoveRange,
+    NUM_SIDES, Passage, Queue, QueueEnd, QueueItem, Rng, Sends, Side, TileType, Travel, Unit, UnitId, UnitProd,
+    compute_range, hostile, passage, path_with, reach_with, step_cost, step_toward_by, way_over_land,
 };
 
 mod forecast;
@@ -791,6 +791,10 @@ pub struct Game {
     sight_memo: std::cell::RefCell<Vec<Option<SightMemo>>>,
     /// The cities whose walls were raised this turn (once a turn each).
     raised: Vec<CityId>,
+    /// At what share of its taxes in upkeep each side's cities hold what
+    /// they finish (`Hold::Side`'s; `None`, never: at first), by
+    /// `Side::index` (`Order::Hold`).
+    holds: Vec<Option<u32>>,
     /// The turn (round, side) whose units left alone after a battle were
     /// last let go on (`stand_easy`: once a turn).
     eased: Option<(u32, Side)>,
@@ -889,6 +893,7 @@ impl Game {
             round: 1,
             rng,
             raised: Vec::new(),
+            holds: vec![None; NUM_SIDES + 1],
             eased: None,
             rally_points: vec![[None; RALLY_POINTS]; NUM_SIDES + 1],
             out: Vec::new(),
@@ -1291,6 +1296,9 @@ impl Game {
             sum.n(u64::from(city.0));
         }
         sum.option(self.eased.map(|(round, side)| u64::from(round) << 8 | side.index() as u64));
+        for hold in &self.holds {
+            sum.option(hold.map(u64::from));
+        }
         for points in &self.rally_points {
             for point in points {
                 sum.option(point.map(|p| u64::from(p.at.row) << 24 | u64::from(p.at.col) << 8 | u64::from(p.defend)));
@@ -1353,6 +1361,11 @@ impl Game {
             }
             sum.option(city.building.map(|i| i as u64));
             sum.flags(&[city.resting]);
+            match city.hold {
+                Hold::Side => sum.n(0),
+                Hold::Off => sum.n(1),
+                Hold::At(percent) => sum.n(2 + u64::from(percent)),
+            }
             sum.sends(&city.sends);
             let queue = &city.queue;
             sum.n(queue.items.len() as u64);
@@ -1501,6 +1514,32 @@ impl Game {
                     (c.queue, c.resting) = (Queue::default(), what.is_none());
                 }
                 self.undo = Some(Undo::Built { city, building, progress, queue: Box::new(queue), resting });
+                Ok(Vec::new())
+            }
+            Order::Hold { city, hold } => {
+                if let Hold::At(percent) = hold {
+                    if !(1..=MAX_HOLD).contains(&percent) {
+                        return Err(format!("a share of the taxes from 1 to {MAX_HOLD} percent"));
+                    }
+                }
+                match city {
+                    Some(city) => {
+                        let holder = self.map.cities().get(city).map(|c| c.side).ok_or("there is no such city")?;
+                        if holder != side {
+                            return Err(format!("only {} says when it holds", side_name(holder)));
+                        }
+                        if let Some(c) = self.map.city_mut(city) {
+                            c.hold = hold;
+                        }
+                    }
+                    None => {
+                        self.holds[side.index()] = match hold {
+                            Hold::Side => return Err("all of a side's cities hold at a share, or never".to_string()),
+                            Hold::Off => None,
+                            Hold::At(percent) => Some(percent),
+                        }
+                    }
+                }
                 Ok(Vec::new())
             }
             Order::EndTurn => Ok(self.next_turn()),
@@ -3000,6 +3039,8 @@ impl Game {
             // the new one's.
             c.side = by;
             (c.sends, c.queue, c.resting) = (Sends::Stay, Queue::default(), false);
+            // (Nor when it held what it finished: as its new holder does.)
+            c.hold = Hold::Side;
             // Its walls fall a level (the owner's rule, 2026-11-20).
             if c.walls > 0 {
                 c.walls -= 1;
@@ -3149,7 +3190,8 @@ impl Game {
             })
             .collect();
         let hexes: Vec<(CityId, Hex)> = ways_out.iter().map(|(city, hex, _)| (*city, *hex)).collect();
-        for (city, unit) in self.map.produce(side, &mut gold, &hexes) {
+        let holds = self.holds_of(side);
+        for (city, unit) in self.map.produce(side, &mut gold, &hexes, &holds) {
             let sends = self.map.cities().get(city).map(|c| c.sends.clone()).unwrap_or_default();
             events.push(Event::Built { city, unit });
             // Its city sends it on, and its queue goes on. One let out of
@@ -4011,6 +4053,7 @@ impl Game {
                 self.sight_memo.borrow().iter().enumerate().map(|(i, m)| m.clone().filter(|_| own(i))).collect(),
             ),
             raised: self.raised.clone(),
+            holds: self.holds.clone(),
             eased: self.eased,
             rally_points: self.rally_points.clone(),
             out: self.out.clone(),
@@ -4137,6 +4180,39 @@ impl Game {
     pub fn upkeep(&self, side: Side) -> u32 {
         let map = &self.map;
         map.units().of_side(side).filter(|u| map.contains(u.pos())).map(|u| u.upkeep).sum()
+    }
+
+    /// At what share of its taxes in upkeep (in percent) `side`'s cities
+    /// hold what they finish, those that hold as it does (`Hold::Side`);
+    /// `None`: they never hold (at first).
+    pub fn hold_of(&self, side: Side) -> Option<u32> {
+        self.holds.get(side.index()).copied().flatten()
+    }
+
+    /// At what share a city holds what it finishes, in percent: its own, or
+    /// its holder's (`hold_of`); `None` if it never does.
+    pub fn city_hold(&self, city: CityId) -> Option<u32> {
+        let city = self.map.cities().get(city)?;
+        match city.hold {
+            Hold::Side => self.hold_of(city.side),
+            Hold::Off => None,
+            Hold::At(percent) => Some(percent),
+        }
+    }
+
+    /// `side`'s upkeep as a share of its taxes, in percent (rounded down;
+    /// `None` with no taxes).
+    pub fn upkeep_share(&self, side: Side) -> Option<u32> {
+        let taxes = self.income(side);
+        (taxes > 0).then(|| (u64::from(self.upkeep(side)) * 100 / u64::from(taxes)).min(u64::from(u32::MAX)) as u32)
+    }
+
+    /// What `side`'s pay day holds its production by (`Map::produce`): its
+    /// taxes, its upkeep now, and each of its cities that holds at a share.
+    pub fn holds_of(&self, side: Side) -> Holds {
+        let cities = self.map.cities().iter().filter(|c| c.side == side);
+        let cities = cities.filter_map(|c| self.city_hold(c.id).map(|percent| (c.id, percent))).collect();
+        Holds { taxes: self.income(side), upkeep: self.upkeep(side), cities }
     }
 
     /// The first of the selected units (the one the map shows on its hex).

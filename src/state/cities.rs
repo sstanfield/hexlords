@@ -90,9 +90,33 @@ impl Queue {
     }
 }
 
+/// When a city holds a unit it has finished, rather than let it out: while
+/// its holder's upkeep is at least so many percent of its taxes (the owner,
+/// 2026-11-30: "production slowdown when upkeep raises to high ... Each city
+/// can set a threshold to pause production ... (off by default) ... can
+/// also be set above 100 ... a global setting each city can override"). It
+/// waits, as one waits for gold, and comes out on a pay day the upkeep is
+/// below it again.
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
+pub enum Hold {
+    /// As its holder holds all its cities (`Game::hold_of`): at first.
+    #[default]
+    Side,
+    /// Never, whatever its holder's.
+    Off,
+    /// At this percent of the taxes.
+    At(u32),
+}
+
+/// The highest share a city may hold at, in percent of the taxes.
+pub const MAX_HOLD: u32 = 999;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct City {
     pub id: CityId,
+    /// When it holds what it has finished (`Hold`): as its holder holds all
+    /// its cities (at first), never, or at a share of its own.
+    pub hold: Hold,
     pub side: Side,
     pub name: String,
     /// What the city can build.
@@ -289,6 +313,7 @@ impl Cities {
             resting: false,
             building: None,
             progress: 0,
+            hold: Hold::Side,
         };
         self.cities.push(city);
         self.index.get_mut().by_hex = None;

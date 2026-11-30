@@ -23,6 +23,7 @@ mod forecast;
 mod fuzz;
 mod gold;
 mod help;
+mod hold;
 mod interaction;
 mod layout;
 mod levels;

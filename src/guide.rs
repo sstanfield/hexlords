@@ -392,6 +392,13 @@ fn cities(game: &Game) -> Vec<HelpSection> {
                         .to_string(),
                 ),
                 (
+                    "Holding",
+                    "Your cities can hold what they finish while your upkeep is a share of your taxes or more \
+                            (Production: never at first, for all your cities, or each its own): the unit waits, done, \
+                            as for gold, and comes out on a turn the upkeep is below it."
+                        .to_string(),
+                ),
+                (
                     "At a glance",
                     "The menu bar shows your gold, what comes in each turn (+) and what goes out (-).".to_string(),
                 ),
