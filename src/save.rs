@@ -625,11 +625,7 @@ mod tests {
         assert!(why(&cut).contains("the file ends before its"), "{}", why(&cut));
         // A move the rules now refuse.
         let moved = text.replace(" 5 5\n", " 19 19\n");
-        assert!(
-            why(&moved).ends_with("does not play out as it was saved, and cannot be played on"),
-            "{}",
-            why(&moved)
-        );
+        assert!(why(&moved).ends_with("does not play out as it was saved, and cannot be played on"), "{}", why(&moved));
         // The same orders, another outcome.
         let other = text.replace("seed 77", "seed 78");
         assert!(why(&other).contains("it came out another way"), "{}", why(&other));

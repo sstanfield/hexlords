@@ -282,7 +282,7 @@ fn the_tasks_come_most_pressing_first() {
 /// A stack its player moved, and that stopped, has had its orders for the
 /// turn, though some of it could go further: Next stack passes it by, and
 /// the tasks put it with the rest, as they do a stack put aside (Done). A
-/// click on its hex still selects it, to go on.
+/// click on its hex still selects it, all of it.
 #[test]
 fn a_stack_moved_or_put_aside_is_done_with_for_the_turn() {
     let mut game = game("garrison soldiers\ngarrison riders\n");
@@ -307,17 +307,19 @@ fn a_stack_moved_or_put_aside_is_done_with_for_the_turn() {
     assert_eq!(task(&game, SOUTHWICK), Task::Stack { at: SOUTHWICK, units: 1, state: StackState::Done });
     assert_eq!(task(&game, SOUTHWICK).tier(), 3);
     assert!(game.tasks(Side::Red).iter().all(|t| t.tier() > 1 || matches!(t, Task::City { .. })));
-    // A click on the moved stack: those of it that can go on.
+    // A click on the moved stack: all of it, those spent too (the owner,
+    // 2026-11-30: a click gave those with moves left, and "One could
+    // accidentally attack a city with just a captain").
     game.select_hex(there);
-    assert_eq!(game.selection(), [riders]);
+    assert_eq!(game.selection(), red.as_slice());
     game.deselect();
-    // A stack that has not moved joins it: a click picks the newcomer, not
-    // the riders, who have had their orders.
+    // A stack that has not moved joins it: a click picks the whole stack
+    // still, not the newcomer alone.
     let fresh = game.map.new_unit_of(Side::Red, kind).unwrap();
     game.map.place_unit(fresh, there).unwrap();
     assert_eq!(game.next_stack(None, false), Some(there));
     game.select_hex(there);
-    assert_eq!(game.selection(), [fresh]);
+    assert_eq!(game.selection(), [red[0], red[1], fresh]);
 }
 
 /// A stack that gets where a standing order sent it at the start of the

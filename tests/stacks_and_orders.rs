@@ -357,3 +357,36 @@ fn an_enemy_unseen_on_a_rally_point_changes_nothing() {
     assert!(!game.sight(Side::Red).sees(far));
     assert_eq!(game.rally_target(Side::Red, far), Some(0));
 }
+
+/// The owner (2026-11-30): "we should have some options and/or hotkeys to
+/// make quicker subselections. For instance flip the stack between the
+/// currently selected and the unselected units, select all the units except
+/// the selected one (used with a modified click maybe?)". Shift+click on a
+/// unit's box: all of the stack but it; I: those not selected are, the
+/// others not.
+#[test]
+fn shift_click_takes_all_but_one_and_i_flips_the_selection() {
+    let mut game = game();
+    let at = Hex::new(10, 10);
+    let units: Vec<UnitId> =
+        ["soldiers", "soldiers", "levy"].iter().map(|k| put(&mut game, Side::Red, k, at)).collect();
+    let mut s = session(game, Options::default());
+    click_hex(&mut s, at);
+    assert_eq!(s.screen.game.selection(), units.as_slice(), "the whole stack");
+    // Shift+click on the levy's box (the third unit): the soldiers.
+    let r = s.screen.area(common::widget(&s, &unit_button_id(2)));
+    common::shift_click(&mut s, turbo_ferret::Point::new(r.x + r.w / 2, r.y + r.h / 2));
+    assert_eq!(s.screen.game.selection(), &units[..2]);
+    // I: the levy.
+    type_char(&mut s, 'i');
+    assert_eq!(s.screen.game.selection(), &units[2..]);
+    // I again: the soldiers.
+    type_char(&mut s, 'i');
+    assert_eq!(s.screen.game.selection(), &units[..2]);
+    // A plain click on a box still takes it in, or leaves it out.
+    push_widget(&mut s, &unit_button_id(2));
+    assert_eq!(s.screen.game.selection(), units.as_slice());
+    // Everything selected: I leaves nothing selected.
+    type_char(&mut s, 'i');
+    assert!(s.screen.game.selection().is_empty());
+}

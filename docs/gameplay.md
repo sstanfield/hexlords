@@ -117,12 +117,15 @@ and the rules use integers, not floats.
    order checks it is allowed (it is that side's unit, the path is within
    reach) and changes the state through `Map`'s methods.
 3. **Stacks** (built). A stack is the units on a hex: a click on the hex
-   selects those of them that wait for orders (with moves left, and not
-   defending, put aside, already moved or on a standing order; if none
-   waits, those that moved or are on their way; at sea, or on one patrol,
-   all of them), and they go together where all
-   of them can (each pays its own way); a click on a unit under the map
-   takes it into the selection or leaves it out, so a stack splits by
+   selects all of it but those defending, put aside or on a standing order
+   (moves left or not: the owner, 2026-11-30, a stack that had moved was
+   selected as those with moves left, and "One could accidentally attack a
+   city with just a captain"; if those are all it has, all but the
+   defenders; at sea, or on one patrol, all of them), and they go together
+   where all of them can (each pays its own way); a click on a unit under
+   the map takes it into the selection or leaves it out (Shift+click: all
+   of the stack but it; I: those not selected, and not the others), so a
+   stack splits by
    sending some of it, and two join by going to one hex. A hex holds eight
    units and a commander. `Order::Move` and `Order::Toward` take a list of
    units (`Toward`: as far as the slowest gets).

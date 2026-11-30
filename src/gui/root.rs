@@ -15,6 +15,10 @@ pub enum RootCommand {
     Help,
     /// A click on the widget with this id that nothing consumed: a button.
     Click(TbId),
+    /// The keys held for the click that comes next (Shift, say): sent just
+    /// before it, and only when one is held. A scene that does not mind
+    /// them passes it by.
+    Modified(Modifiers),
     /// A character key went down and nothing consumed it. With the map focused
     /// these are the keys the map does not use; a text field keeps what is
     /// typed into it.
@@ -51,6 +55,9 @@ impl Widget for RootWindow {
     fn on_event(&mut self, cx: &mut Ctx, ev: &Event) -> bool {
         if ev.kind == EventKind::Click {
             if let Some(id) = cx.node(ev.target).map(|n| n.id()).filter(|id| *id != TbId::NONE) {
+                if ev.mods != Modifiers::NONE {
+                    self.commands.push(RootCommand::Modified(ev.mods));
+                }
                 self.commands.push(RootCommand::Click(id));
             }
             return false;

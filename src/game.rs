@@ -4287,7 +4287,8 @@ impl Game {
     ///   there (`Order::GoTo`, over as many turns as it takes), or, if they
     ///   cannot be, stay selected and the outcome says why.
     /// - Nothing is selected and the hex has units of the side whose turn it
-    ///   is: select them all, the stack (those with points left, if any have).
+    ///   is: select them all, the stack (`select_stack`: not its defenders,
+    ///   if it has others).
     ///
     /// C++: MapRenderer::selectHex. There a selected unit could go to any hex that
     /// the flood fill had not reached, mountains included, for free; here that
@@ -4375,8 +4376,12 @@ impl Game {
         }
     }
 
-    /// Select the side's stack on a hex: those of its units with points left,
-    /// or all of them if none has any.
+    /// Select the side's stack on a hex: all of it but those that defend,
+    /// were put aside, are on their way or on a standing order, if it has
+    /// others; with points left or not (the owner, 2026-11-30: a stack that
+    /// had moved was selected as those with points left, "One could
+    /// accidentally attack a city with just a captain"; the stack's boxes
+    /// choose some of it).
     fn select_stack(&mut self, hex: Hex) -> SelectOutcome {
         self.onward = false;
         let side = self.player();
@@ -4388,33 +4393,26 @@ impl Game {
             .copied()
             .filter(|id| units.get(*id).is_some_and(|u| u.side() == side))
             .collect();
-        let able: Vec<UnitId> =
-            own.iter().copied().filter(|id| units.get(*id).is_some_and(|u| u.movement > 0)).collect();
-        // Not those that defend, were put aside, have moved this turn or are
-        // on a standing order (a march, a city's new units on their way, a
-        // patrol, marauding), unless they are all it has (the stack's boxes
-        // take them in one by one): a stack put aside in part was selected
-        // whole again, and sent off, defenders and all; a stack that moved
-        // onto another went on with it; a new unit on its way went with the
-        // garrison, its order lost.
-        let free = |u: &Unit| !u.defending && !u.done && !u.moved && (u.route.is_empty() || u.stalled) && !u.on_duty();
-        let waiting: Vec<UnitId> = able.iter().copied().filter(|id| units.get(*id).is_some_and(free)).collect();
+        // Not those that defend, were put aside or are on a standing order
+        // (a march, a city's new units on their way, a patrol, marauding),
+        // unless they are all it has: a stack put aside in part was
+        // selected whole again, and sent off, defenders and all; a new unit
+        // on its way went with the garrison, its order lost.
+        let free = |u: &Unit| !u.defending && !u.done && (u.route.is_empty() || u.stalled) && !u.on_duty();
+        let waiting: Vec<UnitId> = own.iter().copied().filter(|id| units.get(*id).is_some_and(free)).collect();
         // (At sea, all of them: the ships carry who has no points left. On
         // patrol or marauding, all of them too: they go as one.)
-        // (With none that waits: those that moved, were put aside or are on
-        // their way, not the defenders and the patrols beside them: the
-        // review, 2026-11-23, a stack moved into a city took its garrison
-        // along.)
+        // (With none that waits: those put aside or on their way, not the
+        // defenders and the patrols beside them: the review, 2026-11-23, a
+        // stack moved into a city took its garrison along.)
         let loose: Vec<UnitId> =
-            able.iter().copied().filter(|id| units.get(*id).is_some_and(|u| !u.defending && !u.on_duty())).collect();
+            own.iter().copied().filter(|id| units.get(*id).is_some_and(|u| !u.defending && !u.on_duty())).collect();
         let mut stack = if self.map.open_water(hex) || patrol::together(&self.map, &own) {
             own
         } else if !waiting.is_empty() {
             waiting
         } else if !loose.is_empty() {
             loose
-        } else if !able.is_empty() {
-            able
         } else {
             own
         };

@@ -336,6 +336,8 @@ pub fn help_section_for(web: bool) -> Vec<HelpSection> {
                     "Click a unit below",
                     "Take it into the selection, or leave it out (the leader's box is the left one)",
                 ),
+                ("Shift+click a unit below", "Select all of the stack but it"),
+                ("I", "The stack's units not selected are, and those selected are not"),
                 ("Esc", "Close the menu or the window on top; with none open, drop the selection"),
                 ("Enter, in a window that asks", "Its highlighted answer (New game's: Keep playing)"),
                 (
@@ -3134,6 +3136,46 @@ impl Session {
         self.refused = Some(why);
     }
 
+    /// Select the units of the side's on `hex` that `keep` says, and no
+    /// others; nothing, if none.
+    fn select_of_hex(&mut self, hex: Hex, keep: impl Fn(UnitId) -> bool) {
+        if self.picking.is_some_and(|p| matches!(p, Pick::GoTo | Pick::Patrol)) {
+            self.drop_pick();
+        }
+        let game = &mut self.screen.game;
+        let side = game.player();
+        let units: Vec<UnitId> =
+            game.map.units_at(hex).iter().copied().filter(|id| id.side == side && keep(*id)).collect();
+        game.deselect();
+        if let Some((first, rest)) = units.split_first() {
+            game.select_unit(*first);
+            for id in rest {
+                game.toggle_unit(*id);
+            }
+        }
+        self.auto_selection.clear();
+    }
+
+    /// All the units of `unit`'s hex but it are selected (Shift+click on
+    /// its box).
+    fn select_all_but(&mut self, unit: UnitId) {
+        let Some(at) = self.screen.game.map.units().get(unit).map(|u| u.pos()) else { return };
+        self.select_of_hex(at, |id| id != unit);
+    }
+
+    /// I: those of the selected stack's hex that are not selected are, and
+    /// those that are, not (the owner, 2026-11-30: "flip the stack between
+    /// the currently selected and the unselected units").
+    fn invert_selection(&mut self) {
+        if !self.persons_turn() {
+            return;
+        }
+        let game = &self.screen.game;
+        let Some(at) = game.selected().and_then(|id| game.map.units().get(id)).map(|u| u.pos()) else { return };
+        let selected = game.selection().to_vec();
+        self.select_of_hex(at, |id| !selected.contains(&id));
+    }
+
     /// Close the window that said an order was refused, if it is open.
     fn close_refusal(&mut self) {
         if let Some(parts) = self.refusal.take() {
@@ -5405,7 +5447,17 @@ impl Session {
         if let Some(hex) = self.screen.take_minimap_pick() {
             self.minimap_chose(hex);
         }
+        let mut held = Modifiers::NONE;
         for command in shared {
+            // The keys held for the click that comes next (Shift on a
+            // unit's box).
+            let mods = match command {
+                RootCommand::Modified(mods) => {
+                    held = mods;
+                    continue;
+                }
+                _ => std::mem::replace(&mut held, Modifiers::NONE),
+            };
             self.notice = None;
             // A title opens its menu, or closes it if it is open; anything
             // else closes the menu open (a click on an item then does what
@@ -5617,6 +5669,7 @@ impl Session {
                         'p' | 'P' => self.start_patrol(),
                         'u' | 'U' => self.toggle_maraud(),
                         'v' | 'V' => self.toggle_orders_shown(),
+                        'i' | 'I' => self.invert_selection(),
                         'w' | 'W' => self.play_replay(),
                         '[' => self.step_turns(-1),
                         ']' => self.step_turns(1),
@@ -5673,7 +5726,15 @@ impl Session {
                         if self.picking.is_some_and(|p| matches!(p, Pick::GoTo | Pick::Patrol)) {
                             self.drop_pick();
                         }
-                        self.screen.game.toggle_unit(unit);
+                        // With Shift: all of its hex's but it (the owner,
+                        // 2026-11-30: "select all the units except the
+                        // selected one (used with a modified click
+                        // maybe?)").
+                        if mods.contains(Modifiers::SHIFT) {
+                            self.select_all_but(unit);
+                        } else {
+                            self.screen.game.toggle_unit(unit);
+                        }
                     }
                 }
                 _ => {}
