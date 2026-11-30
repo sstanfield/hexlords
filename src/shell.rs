@@ -52,6 +52,9 @@ pub struct Shell {
     /// screen, or kept in the settings): a map that has a set of that name
     /// is drawn with it, another with its first.
     pictures: Option<String>,
+    /// The maps the new game screen could not read, left out of its list
+    /// from then on while the program runs.
+    unplayable: Vec<std::path::PathBuf>,
 }
 
 impl Shell {
@@ -60,7 +63,17 @@ impl Shell {
         let screen = NewGame::new(assets, viewport, dpi, chosen)?;
         let now = Now::NewGame(Box::new(screen));
         let (options, ui_scale, system_dpi) = (Options::default(), 100, None);
-        Ok(Shell { assets: assets.to_path_buf(), now, options, saves: None, ui_scale, system_dpi, pictures: None })
+        let unplayable = Vec::new();
+        Ok(Shell {
+            assets: assets.to_path_buf(),
+            now,
+            options,
+            saves: None,
+            ui_scale,
+            system_dpi,
+            pictures: None,
+            unplayable,
+        })
     }
 
     /// Begin with a game.
@@ -75,6 +88,7 @@ impl Shell {
             ui_scale: 100,
             system_dpi: None,
             pictures: None,
+            unplayable: Vec::new(),
         }
     }
 
@@ -89,6 +103,7 @@ impl Shell {
             ui_scale: 100,
             system_dpi: None,
             pictures: None,
+            unplayable: Vec::new(),
         }
     }
 
@@ -227,6 +242,14 @@ impl Shell {
             self.rebuild(viewport, dpi);
             return;
         }
+        // (What the screen could not read stays out of its list.)
+        if let Now::NewGame(screen) = &self.now {
+            for map in screen.unplayable() {
+                if !self.unplayable.contains(map) {
+                    self.unplayable.push(map.clone());
+                }
+            }
+        }
         match &mut self.now {
             Now::NewGame(screen) if screen.wants_to_start() => {
                 // (The pictures chosen, if there was a choice: remembered.)
@@ -305,6 +328,7 @@ impl Shell {
                     Ok(mut screen) => {
                         screen.set_saves(self.saves.clone());
                         screen.prefer_pictures(self.pictures.clone());
+                        screen.leave_out(&self.unplayable);
                         self.now = Now::NewGame(Box::new(screen));
                     }
                     Err(e) => crate::platform::complain(&format!("hexlords: {e}")),
@@ -317,6 +341,7 @@ impl Shell {
                     Ok(mut screen) => {
                         screen.set_saves(self.saves.clone());
                         screen.prefer_pictures(self.pictures.clone());
+                        screen.leave_out(&self.unplayable);
                         self.now = Now::NewGame(Box::new(screen));
                     }
                     Err(e) => crate::platform::complain(&format!("hexlords: {e}")),

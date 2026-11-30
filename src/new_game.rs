@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use turbo_ferret::widgets::{ScrollContainer, ScrollMode};
-use turbo_ferret::{LayoutParams, Size, TbId, WidgetId};
+use turbo_ferret::{LayoutParams, Size, SpecialKey, TbId, WidgetId};
 
 use crate::files;
 use crate::game::Game;
@@ -35,6 +35,10 @@ use crate::state::{Hex, Map, Side, TileType};
 pub const LAYOUT: &str = "layouts/new_game.tb.txt";
 /// The button that starts the game.
 pub const START_ID: &str = "start_game";
+/// The window that says a map or a game in progress could not be read, and
+/// its OK.
+pub const ALERT_ID: &str = "new_game_alert";
+pub const ALERT_OK_ID: &str = "new_game_alert_ok";
 /// The buttons of the settings.
 pub const MODE_TURNS_ID: &str = "mode_turns";
 pub const MODE_ROUNDS_ID: &str = "mode_rounds";
@@ -116,6 +120,9 @@ pub fn seat_id(side: Side, person: bool) -> String {
 const MAP_WIDTH_SHARE: f32 = 0.62;
 const MINIMAP_HEIGHT_SHARE: f32 = 0.3;
 const SPACING_DP: i32 = 5;
+/// How many characters a line of the window that says what could not be
+/// read holds.
+const ALERT_WIDTH: usize = 64;
 /// The list of maps: how high it is at most, in dp.
 const MAPS_DP: i32 = 140;
 /// How many of a map's sets of pictures a row of buttons has.
@@ -133,6 +140,15 @@ pub fn find_maps(assets: &Path) -> Vec<PathBuf> {
         maps.extend(entries.into_iter().filter(is_map));
     }
     maps
+}
+
+/// `why` without the directory `file` is in (a window says which file in
+/// a line, not where on the disk it is).
+fn short_paths(why: &str, file: &Path) -> String {
+    match file.parent().map(|dir| format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR)) {
+        Some(dir) if !dir.is_empty() => why.replace(&dir, ""),
+        _ => why.to_string(),
+    }
 }
 
 /// A map's name for the list: its file's or directory's name.
@@ -169,6 +185,8 @@ pub struct NewGame {
     /// could not be.
     resume: Option<PathBuf>,
     resume_problem: Option<String>,
+    /// The game in progress asked for last (what a failure is about).
+    resume_asked: Option<PathBuf>,
     /// The chosen map's sets of pictures (none if its `units` is a
     /// directory), and what is wrong with its file of them, if anything.
     /// The one chosen is the screen's (`MapScreen::pictures`), which draws
@@ -178,6 +196,11 @@ pub struct NewGame {
     /// The name of the set the person chose last (here, or kept in the
     /// settings): chosen for a map that has a set of that name.
     preferred: Option<String>,
+    /// The window that says what could not be read, while it is open, and
+    /// the map it is about, if it is a map's.
+    alert: Option<(build::WindowParts, Option<PathBuf>)>,
+    /// The maps that could not be read: left out of the list (`leave_out`).
+    unplayable: Vec<PathBuf>,
 }
 
 /// A random map's settings (a generator's config), and whether one was made
@@ -238,6 +261,7 @@ impl NewGame {
                 ("Person, Computer", "Who plays each side: several people take turns at the screen (Computer again: its next style)"),
                 ("Start the game", "Play"),
                 ("Games in progress", "Games left before they were over: Play on; or Delete, pressed twice"),
+                ("A map or game that cannot be read", "A window says why (OK, Enter or Esc close it); the map leaves the list while the program runs"),
                 ("Computers only", "A game nobody plays but the computer is watched: kept (Keep), it is listed here to Watch"),
             ],
         )]);
@@ -280,9 +304,12 @@ impl NewGame {
             deleting: None,
             resume: None,
             resume_problem: None,
+            resume_asked: None,
             sets: Vec::new(),
             sets_problem: None,
             preferred: None,
+            alert: None,
+            unplayable: Vec::new(),
         };
         new_game.apply_layout_sizes();
         match pick {
@@ -313,13 +340,98 @@ impl NewGame {
 
     /// The game in progress that was asked for, to be played on: once.
     pub fn take_resume(&mut self) -> Option<PathBuf> {
+        self.resume_asked = self.resume.clone().or(self.resume_asked.take());
         self.resume.take()
     }
 
-    /// The game asked for could not be played on: the screen says why.
+    /// The game asked for could not be played on: the screen says why, in
+    /// a window of its own (the owner, 2026-11-30: "A failed load should
+    /// pop-up a dialog and be very clear it failed"), and under the games
+    /// in progress.
     pub fn resume_failed(&mut self, why: String) {
+        let short = self.resume_asked.as_deref().map_or(why.clone(), |file| short_paths(&why, file));
+        self.alert("Not loaded", "The game in progress could not be loaded.", &short, None);
         self.resume_problem = Some(why);
         self.rebuild();
+    }
+
+    /// A window over the screen: `heading`, then `why` (wrapped), and OK;
+    /// OK, Enter or Esc close it. `map`: the map it is about, if any.
+    fn alert(&mut self, title: &str, heading: &str, why: &str, map: Option<PathBuf>) {
+        self.close_alert();
+        let root = self.screen.root_window();
+        let area = turbo_ferret::Rect::from_size(self.screen.ui.viewport());
+        let ui = &mut self.screen.ui;
+        let parts = build::window(ui, root, ALERT_ID, title);
+        build::heading(ui, parts.content, heading);
+        // (A capital to begin it, unless it begins with a file's name.)
+        let file = why.split_whitespace().next().is_some_and(|w| w.contains(['.', '/', '\\']));
+        let mut chars = why.chars();
+        let why: String = match chars.next() {
+            Some(c) if !file => c.to_uppercase().chain(chars).collect(),
+            _ => why.to_string(),
+        };
+        let why = if why.ends_with('.') { why } else { format!("{why}.") };
+        for line in crate::guide::wrap(&why, ALERT_WIDTH) {
+            build::text(ui, parts.content, &line);
+        }
+        let space = ui.dimension_converter().dp_to_px(SPACING_DP * 2);
+        build::gap(ui, parts.content, space);
+        build::primary_button(ui, parts.content, ALERT_OK_ID, "OK");
+        build::place(ui, parts, area, (0.5, 0.35));
+        self.alert = Some((parts, map));
+        self.screen.settle();
+    }
+
+    fn close_alert(&mut self) {
+        if let Some((parts, _)) = self.alert.take() {
+            build::close(&mut self.screen.ui, parts.window);
+        }
+    }
+
+    /// What the window that says what could not be read says, while it is
+    /// open: its title's heading and lines, in order.
+    pub fn alert_text(&self) -> Option<Vec<String>> {
+        let (parts, _) = self.alert.as_ref().filter(|(p, _)| build::is_open(&self.screen.ui, p.window))?;
+        let ui = &self.screen.ui;
+        let lines = ui.children(parts.content).iter().filter_map(|id| ui.text(*id)).filter(|t| !t.is_empty());
+        Some(lines.map(str::to_string).collect())
+    }
+
+    /// The maps that could not be read since the screen opened (to be left
+    /// out of the list the next time it opens, `leave_out`).
+    pub fn unplayable(&self) -> &[PathBuf] {
+        &self.unplayable
+    }
+
+    /// Leave `maps` out of the list (they could not be read before, this
+    /// time the program runs): if one was chosen, nothing is, and nothing
+    /// says so again.
+    pub fn leave_out(&mut self, maps: &[PathBuf]) {
+        let chosen = self.chosen.and_then(|i| self.maps.get(i).cloned());
+        self.maps.retain(|m| !maps.contains(m));
+        for map in maps {
+            if !self.unplayable.contains(map) {
+                self.unplayable.push(map.clone());
+            }
+        }
+        if self.alert.as_ref().is_some_and(|(_, about)| about.as_ref().is_some_and(|m| maps.contains(m))) {
+            self.close_alert();
+        }
+        self.chosen = chosen.as_ref().and_then(|c| self.maps.iter().position(|m| m == c));
+        if chosen.is_some() && self.chosen.is_none() {
+            self.unchoose();
+        }
+        self.rebuild();
+    }
+
+    /// Nothing chosen: a blank map, no seats.
+    fn unchoose(&mut self) {
+        self.chosen = None;
+        self.problem = None;
+        self.screen.set_game(Game::new(Map::new(20, 20, TileType::Water).expect("20 x 20 is a valid map")));
+        self.setup.seats.clear();
+        self.find_sets();
     }
 
     /// Why the last game asked for could not be played on, if it could not.
@@ -490,16 +602,27 @@ impl NewGame {
 
     /// Choose the `i`th map: it shows, its sides get their seats (the first
     /// side's a person, the others the computer's), the rest of the setup stays.
+    /// A map that cannot be read says so in a window, and leaves the list
+    /// while the program runs (the owner, 2026-11-30: "clicking an invalid
+    /// map in new game is not obvious there is an issue"); what was chosen
+    /// before stays.
     pub fn choose(&mut self, i: usize) {
         let Some(path) = self.maps.get(i).cloned() else { return };
-        self.chosen = Some(i);
-        self.random = None;
         match Game::load(&path) {
             Ok((game, _)) => {
+                self.chosen = Some(i);
+                self.random = None;
                 self.seat(game);
                 self.problem = None;
             }
-            Err(e) => self.problem = Some(e),
+            Err(e) => {
+                let heading = format!("The map {} cannot be played.", map_name(&path));
+                self.alert("Not a map to play", &heading, &short_paths(&e, &path), Some(path.clone()));
+                let shown = self.chosen.and_then(|c| self.maps.get(c).cloned());
+                self.maps.remove(i);
+                self.unplayable.push(path);
+                self.chosen = shown.and_then(|c| self.maps.iter().position(|m| *m == c));
+            }
         }
         self.rebuild();
     }
@@ -759,8 +882,15 @@ impl NewGame {
             self.screen.navigate(command);
         }
         for command in self.screen.pump_shared() {
+            // (The window that says what could not be read: OK, Enter or Esc
+            // close it.)
+            if let RootCommand::Special(SpecialKey::Enter | SpecialKey::Esc, _) = command {
+                self.close_alert();
+            }
             let RootCommand::Click(id) = command else { continue };
-            if id == TbId::new(START_ID) {
+            if id == TbId::new(ALERT_OK_ID) {
+                self.close_alert();
+            } else if id == TbId::new(START_ID) {
                 self.start = true;
             } else if let Some(i) = (0..self.saved.len()).find(|i| id == TbId::new(&continue_id(*i))) {
                 self.resume = self.saved.get(i).map(|(path, _)| path.clone());

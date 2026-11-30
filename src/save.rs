@@ -48,6 +48,9 @@ pub struct Summary {
     pub seats: Vec<Seat>,
     /// When it was saved, in seconds since 1970 (the newest first).
     pub stamp: u64,
+    /// The version of the game that saved it (`about::VERSION`), if it
+    /// says (those before 0.11.0 do not).
+    pub version: Option<String>,
 }
 
 impl Summary {
@@ -119,6 +122,7 @@ pub fn text(game: &Game, steps: &[Step], seen: &[(Side, usize)], stamp: u64) -> 
     line(format!("map {}", source.name.replace(['\n', '\r'], " ")));
     line(format!("round {}", game.turn()));
     line(format!("saved {stamp}"));
+    line(format!("version {}", crate::about::VERSION));
     // (The whole path: a game is played on from wherever the program is
     // started then. Where there is no such thing, a browser's, as it is.)
     if let Some(assets) = &game.assets {
@@ -182,7 +186,7 @@ fn read(text: &str) -> Result<Read<'_>, String> {
     }
     let number =
         |n: usize, word: &str| word.parse::<u64>().map_err(|_| format!("line {n}: \"{word}\" is not a number"));
-    let (mut map, mut round, mut stamp, mut assets) = (None, 1, 0, None);
+    let (mut map, mut round, mut stamp, mut assets, mut version) = (None, 1, 0, None, None);
     let (mut mode, mut order, mut seed, mut gold, mut fog) = (Mode::Turns, TurnOrder::Fixed, None, None, Fog::Off);
     let mut combat = crate::state::combat::Rules::default();
     let (mut seats, mut seen, mut steps, mut check) = (Vec::new(), Vec::new(), None, None);
@@ -200,6 +204,7 @@ fn read(text: &str) -> Result<Read<'_>, String> {
             "map" => map = Some(rest.to_string()),
             "round" => round = number(n, rest)? as u32,
             "saved" => stamp = number(n, rest)?,
+            "version" => version = Some(rest.to_string()),
             "assets" => assets = Some(PathBuf::from(rest)),
             // (A word it does not know is refused, as a fog or a way to
             // fight is: taken for turns or a fixed order, the game would
@@ -294,7 +299,7 @@ fn read(text: &str) -> Result<Read<'_>, String> {
         }
     }
     setup.seats = once;
-    let summary = Summary { map: name, round, mode, seats: setup.seats.clone(), stamp };
+    let summary = Summary { map: name, round, mode, seats: setup.seats.clone(), stamp, version };
     let steps = steps.ok_or_else(|| missing("steps"))?;
     // The check is the last line: without it the file was not written whole.
     let check = check.ok_or_else(|| missing("check"))?;
@@ -322,14 +327,14 @@ pub fn load_marked(
     text: &str,
     marks: impl FnMut(&Game, Option<(u32, Side)>) -> bool,
 ) -> Result<(Loaded, Timeline), String> {
-    let Read { source, assets, setup, seen, steps: lines, check, .. } = read(text)?;
+    let Read { summary, source, assets, setup, seen, steps: lines, check } = read(text)?;
     // (Its own pictures, if the map's directory is still there.)
     let assets = assets.filter(|dir| files::is_dir(dir));
     let mut start = Game::from_source(source, assets).map_err(|e| format!("its map: {e}"))?.with_setup(setup);
     // (Kept, as it was when it was played: a round then plays out a beat
     // at a time, each a step of the file's.)
     start.record(true);
-    let other = "this game was saved under other rules, and cannot be played on";
+    let other = other_rules(summary.version.as_deref());
     let mut again = Rebuild::new(&start, marks);
     let mut steps = Vec::with_capacity(lines.len());
     for (n, line) in lines {
@@ -342,6 +347,29 @@ pub fn load_marked(
         return Err(format!("{other} (it came out another way)"));
     }
     Ok((Loaded { game, start, steps, seen }, timeline))
+}
+
+/// What a game that does not come out as it was saved is told: under
+/// other rules, and whose, if the file says (`version`).
+pub fn other_rules(version: Option<&str>) -> String {
+    let this = crate::about::VERSION;
+    match version {
+        Some(then) if rules_of(then) != rules_of(this) => format!(
+            "this game was saved by Hexlords {then}, whose rules are not this version's ({this}), and cannot be played on"
+        ),
+        Some(then) => format!(
+            "this game was saved by this version of Hexlords ({then}) but does not play out as it was saved, and cannot be played on"
+        ),
+        None => {
+            "this game was saved under other rules (by a version before 0.11.0), and cannot be played on".to_string()
+        }
+    }
+}
+
+/// The rules' part of a version: `0.<rules>` (`CLAUDE.md`: a rule change
+/// bumps the second number).
+fn rules_of(version: &str) -> &str {
+    version.rsplit_once('.').map_or(version, |(rules, _)| rules)
 }
 
 /// A map's name as part of a file's: its letters and digits, `_` for the
@@ -598,7 +626,7 @@ mod tests {
         // A move the rules now refuse.
         let moved = text.replace(" 5 5\n", " 19 19\n");
         assert!(
-            why(&moved).ends_with("this game was saved under other rules, and cannot be played on"),
+            why(&moved).ends_with("does not play out as it was saved, and cannot be played on"),
             "{}",
             why(&moved)
         );

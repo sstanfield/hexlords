@@ -322,8 +322,43 @@ fn a_game_in_progress_is_deleted_from_the_new_game_screen() {
     push(&mut shell, &continue_id(0));
     let screen = shell.new_game_screen().expect("still the new game screen");
     let why = screen.resume_problem().expect("it says why");
-    assert!(why.contains("saved under other rules, and cannot be played on"), "{why}");
+    let this = hexlords::about::VERSION;
+    assert!(why.contains(&format!("saved by this version of Hexlords ({this})")), "{why}");
+    assert!(why.contains("cannot be played on"), "{why}");
+    // In a window too (the owner, 2026-11-30: "A failed load should pop-up
+    // a dialog and be very clear it failed (possible rules change?)").
+    let says = screen.alert_text().expect("a window says so");
+    assert_eq!(says[0], "The game in progress could not be loaded.", "{says:?}");
+    assert!(says.iter().any(|l| l.contains("cannot be played on")), "{says:?}");
+    // Saved by a version of other rules: it says whose.
+    let text = std::fs::read_to_string(&file).unwrap().replace(&format!("version {this}"), "version 0.9.3");
+    std::fs::write(&file, &text).unwrap();
+    push(&mut shell, hexlords::new_game::ALERT_OK_ID);
+    push(&mut shell, &continue_id(0));
+    let why = shell.new_game_screen().unwrap().resume_problem().unwrap().to_string();
+    let rules = format!("saved by Hexlords 0.9.3, whose rules are not this version's ({this})");
+    assert!(why.contains(&rules), "{why}");
+    // From before the files said: the rules changed.
+    let text: Vec<&str> = text.lines().filter(|l| !l.starts_with("version ")).collect();
+    std::fs::write(&file, text.join("\n")).unwrap();
+    push(&mut shell, hexlords::new_game::ALERT_OK_ID);
+    push(&mut shell, &continue_id(0));
+    let why = shell.new_game_screen().unwrap().resume_problem().unwrap().to_string();
+    assert!(why.contains("saved under other rules (by a version before 0.11.0)"), "{why}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A saved game says which version of the game saved it, and its summary
+/// reads it back.
+#[test]
+fn a_saved_game_says_the_version_that_saved_it() {
+    let game = duel(Mode::Turns);
+    let text = hexlords::save::text(&game, &[], &[], 0).unwrap();
+    let this = hexlords::about::VERSION;
+    assert!(text.lines().any(|l| l == format!("version {this}")), "{text}");
+    assert_eq!(hexlords::save::summary(&text).unwrap().version.as_deref(), Some(this));
+    let before: Vec<&str> = text.lines().filter(|l| !l.starts_with("version ")).collect();
+    assert_eq!(hexlords::save::summary(&before.join("\n")).unwrap().version, None);
 }
 
 /// 20 x 20 grass: red's city with two riders, blue's with nobody in it.

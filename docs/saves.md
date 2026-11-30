@@ -8,7 +8,9 @@ the same game because the rules are deterministic.
 
 The format is the game's own, and may change with it: a file is for the
 version of the rules that wrote it. One that no longer comes out as it was
-saved is refused, not guessed at.
+saved is refused, not guessed at, and the new game screen says so in a
+window, with the version that saved it if the file says (`version`): a
+version whose second number is not this one's has other rules.
 
 ## The lines
 
@@ -20,6 +22,7 @@ hexlords save 1
 map continent
 round 12
 saved 1795380000
+version 0.11.0
 assets /home/me/hexlords/assets/maps/continent/assets
 mode turns
 order fixed
@@ -50,6 +53,7 @@ check 9f3c2a17d05be481
 | `map` | The map's name, for the list |
 | `round` | The round the game is in, for the list |
 | `saved` | When it was written, in seconds since 1970: the list shows the last first |
+| `version` | The version of the game that wrote it (`0.<rules>.<patch>`, About Hexlords): what a file that will not load is told it was saved by. Files from before 0.11.0 have none |
 | `assets` | The map's own pictures, if it had a directory of them, by its whole path (used if it is still there) |
 | `mode`, `order`, `seed`, `gold`, `fog`, `battles` | The setup (`src/setup.rs`): `turns` or `rounds`; `fixed` or `drawn`; the seed of the game's chance; each side's gold at the start; `off`, `on` or `total`; the battles' system, chance, whether wounds last, whether losers hit back, the cap or `none`. A word it does not know is refused |
 | `seat <side> <who>` | A side in the game, in the order of the turns: `person`, or an agent's name (a side seated twice has its first seat) |

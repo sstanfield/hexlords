@@ -8,8 +8,8 @@ use crate::common;
 use common::{assets, click, widget};
 use hexlords::game::Game;
 use hexlords::new_game::{
-    FOG_ON_ID, GOLD_LESS_ID, GOLD_MORE_ID, MODE_ROUNDS_ID, MODE_TURNS_ID, ORDER_DRAWN_ID, ORDER_FIXED_ID, START_ID,
-    map_id, map_name, seat_id,
+    ALERT_ID, ALERT_OK_ID, FOG_ON_ID, GOLD_LESS_ID, GOLD_MORE_ID, MODE_ROUNDS_ID, MODE_TURNS_ID, ORDER_DRAWN_ID,
+    ORDER_FIXED_ID, START_ID, map_id, map_name, seat_id,
 };
 use hexlords::screen::Scene;
 use hexlords::session::{BEGIN_TURN_ID, COVER_ID, END_TURN_ID, GAME_OVER_ID, NEW_GAME_ID, Session};
@@ -395,4 +395,68 @@ fn the_end_waits_for_the_battle_that_ended_it_to_be_played_out() {
     }
     s.frame(t + 100);
     assert!(exists(&s, GAME_OVER_ID), "once it is over");
+}
+
+/// A copy of the game's assets, its maps the continent and one that is no
+/// map (a terrain file of nonsense).
+fn assets_with_a_broken_map(name: &str) -> std::path::PathBuf {
+    fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let (entry, path) = {
+                let e = entry.unwrap();
+                let p = e.path();
+                (e, p)
+            };
+            if path.is_dir() {
+                copy_dir(&path, &to.join(entry.file_name()));
+            } else {
+                std::fs::copy(&path, to.join(entry.file_name())).unwrap();
+            }
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("hexlords-broken-map-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let to = dir.join("assets");
+    for sub in ["layouts", "skin", "tiles", "roads", "units", "mapgen"] {
+        copy_dir(&assets().join(sub), &to.join(sub));
+    }
+    copy_dir(&assets().join("maps/continent"), &to.join("maps/continent"));
+    std::fs::write(to.join("maps/broken.map"), "not a number\n").unwrap();
+    to
+}
+
+/// The owner (2026-11-30): "clicking an invalid map in new game is not
+/// obvious there is an issue ... probably dialog and maybe remove the map
+/// from the list". A window says so; the map leaves the list, and stays out
+/// of it when the screen opens again; the map chosen before stays chosen.
+#[test]
+fn a_map_that_cannot_be_read_says_so_in_a_window_and_leaves_the_list() {
+    let assets = assets_with_a_broken_map("window");
+    let mut shell = Shell::new_game(&assets, Size::new(1024, 768), 96, None).unwrap();
+    let names = |shell: &mut Shell| -> Vec<String> {
+        shell.new_game_screen().unwrap().maps().iter().map(|m| map_name(m)).collect()
+    };
+    let listed = names(&mut shell);
+    assert_eq!(listed, ["broken", "continent"], "in the list at first");
+    assert_eq!(shell.new_game_screen().unwrap().chosen().map(map_name).as_deref(), Some("continent"));
+    push(&mut shell, &map_id(0));
+    let screen = shell.new_game_screen().unwrap();
+    let says = screen.alert_text().expect("a window says so");
+    assert_eq!(says[0], "The map broken cannot be played.", "{says:?}");
+    assert!(says.iter().any(|l| l.contains("broken.map")), "and why: {says:?}");
+    assert!(exists(shell.new_game_screen().unwrap(), ALERT_ID));
+    assert_eq!(names(&mut shell), ["continent"], "out of the list");
+    let screen = shell.new_game_screen().unwrap();
+    assert_eq!(screen.chosen().map(map_name).as_deref(), Some("continent"), "the map chosen before");
+    assert!(screen.can_start());
+    // OK closes it.
+    push(&mut shell, ALERT_OK_ID);
+    assert!(shell.new_game_screen().unwrap().alert_text().is_none());
+    // A game, and the screen again: still out of the list.
+    push(&mut shell, START_ID);
+    shell.session().unwrap().ask_new_game();
+    push(&mut shell, NEW_GAME_ID);
+    assert_eq!(names(&mut shell), ["continent"], "out of it while the program runs");
+    let _ = std::fs::remove_dir_all(assets.parent().unwrap());
 }
