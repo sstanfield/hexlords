@@ -212,7 +212,10 @@ game's. So a map brings a unit's picture by having the file its `image` names
 (`assets/units/dragon.png` for `image units/dragon.png`), and it can replace
 any of the game's the same way: a terrain's tile (`assets/tiles/grass_tile.png`),
 a side's city (`assets/tiles/city_red_tile.png`), a road
-(`assets/roads/road_09.png`). `docs/tiles.md` says what each picture
+(`assets/roads/road_09.png`), the banner another side's stack shows on the
+map (`assets/units/banner_red.png`; on the water, a ship flying it,
+`assets/units/ship_red.png`; `neutral` for nobody's: one of each for every
+side, to fit the map's tiles). `docs/tiles.md` says what each picture
 has to look like.
 
 ### Sets of pictures for the units: `assets/units` a file
@@ -241,7 +244,9 @@ chosen, it is the set's `nato_icons/units/light_infantry.png` for the
 player's own units and `nato_icons/op-units/light_infantry.png` for the
 others' (or the set's own one, if it has no picture for theirs). A picture
 the set does not have is looked for as if there were no set: in the game's
-assets. Only `image`s in `units/` are the sets'.
+assets. Only `image`s in `units/` are the sets'. The others' stacks'
+banners and ships (`units/banner_<side>.png`, `units/ship_<side>.png`) are
+looked for as the others' units' pictures are: a set can have its own.
 
 When a map has two sets or more, the new game screen asks which to draw the
 units with (the first at first; then the one chosen last, if the map has a

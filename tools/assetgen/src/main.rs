@@ -145,6 +145,15 @@ fn run(args: &Args) -> Result<(), String> {
         write_png(&dir.join(format!("{name}.png")), side, side, &picture)?;
     }
     println!("wrote {} units' signs of {side} x {side} pixels to {}", Icon::ALL.len(), dir.display());
+    // The others' stacks: a banner, and on the water a ship, for each side.
+    let sides = assetgen::sides::PLAYERS.iter().chain([&assetgen::sides::NEUTRAL]);
+    for s in sides {
+        let banner = overlay::render(side, icons::OUTLINE, &icons::stack_banner(s.color));
+        write_png(&dir.join(icons::stack_file(s, false)), side, side, &banner)?;
+        let ship = overlay::render(side, icons::OUTLINE, &icons::stack_ship(s.color));
+        write_png(&dir.join(icons::stack_file(s, true)), side, side, &ship)?;
+    }
+    println!("wrote the others' stacks' banners and ships, for {} sides, to {}", 9, dir.display());
 
     let dir = args.out.join("skin");
     make_dir(&dir)?;

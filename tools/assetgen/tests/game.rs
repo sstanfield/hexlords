@@ -14,6 +14,7 @@ use assetgen::scatter::Features;
 use assetgen::sides;
 use assetgen::terrain::Terrain;
 use assetgen::tile::{Edge, hex_distance, render, render_all, render_city};
+use hexlords::render::map_renderer::stack_image;
 use hexlords::render::{CITY_SIDES, HexVariant, city_image, roads, side_color, tile_image};
 use hexlords::state::scenario::side_name;
 use hexlords::state::{Map, Side, TileType};
@@ -205,6 +206,28 @@ fn the_games_units_signs_are_what_the_generator_makes() {
         let picture = overlay::render(128, icons::OUTLINE, &|x, y| icon.ink(x, y));
         same_as_file(&format!("units/{name}.png"), 128, &picture);
         expected.push(format!("{name}.png"));
+    }
+    // The others' stacks: each side's banner and ship, which the game names
+    // as the generator does.
+    let all = [
+        Side::Black,
+        Side::White,
+        Side::Red,
+        Side::Green,
+        Side::Blue,
+        Side::Orange,
+        Side::Yellow,
+        Side::Purple,
+        Side::Grey,
+    ];
+    for (side, ours) in all.into_iter().zip(sides::PLAYERS.iter().chain([&sides::NEUTRAL])) {
+        let banner = overlay::render(128, icons::OUTLINE, &icons::stack_banner(ours.color));
+        same_as_file(&format!("units/{}", icons::stack_file(ours, false)), 128, &banner);
+        let ship = overlay::render(128, icons::OUTLINE, &icons::stack_ship(ours.color));
+        same_as_file(&format!("units/{}", icons::stack_file(ours, true)), 128, &ship);
+        assert_eq!(stack_image(side, false), format!("units/{}", icons::stack_file(ours, false)));
+        assert_eq!(stack_image(side, true), format!("units/{}", icons::stack_file(ours, true)));
+        expected.extend([icons::stack_file(ours, false), icons::stack_file(ours, true)]);
     }
     expected.sort();
     assert_eq!(files_in("units"), expected);

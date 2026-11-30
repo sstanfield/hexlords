@@ -344,6 +344,68 @@ fn wings(x: f32, y: f32) -> f32 {
     wing(x).min(wing(-x)).min(body)
 }
 
+/// Another side's stack, as the game draws it on the map (it does not show
+/// what is in it): a banner in the side's color on a pole, its free end cut
+/// in two, outlined dark; on the water, a ship flying it. A map's pictures
+/// may have their own of these names, which the game draws instead
+/// (`docs/tiles.md`).
+pub fn stack_file(side: &crate::sides::Side, water: bool) -> String {
+    format!("{}_{}.png", if water { "ship" } else { "banner" }, side.name)
+}
+
+/// The pole's and the hull's wood.
+const POLE: Rgb = [0.85, 0.80, 0.68];
+const HULL: Rgb = [0.48, 0.33, 0.20];
+/// How wide the dark outline of a stack's banner is.
+const STACK_LINE: f32 = 0.04;
+
+/// A banner's cloth from `left` to `right` and from `top` to `bottom` (y
+/// down), its free end (the right) cut in two to `notch`.
+fn cloth(x: f32, y: f32, (left, right, top, bottom): (f32, f32, f32, f32), notch: f32) -> f32 {
+    let (cx, cy) = ((left + right) / 2.0, (top + bottom) / 2.0);
+    let (hw, hh) = ((right - left) / 2.0, (bottom - top) / 2.0);
+    let cut = notch + (right - notch) * (y - cy).abs() / hh;
+    rectangle(x - cx, y - cy, hw, hh).max(x - cut)
+}
+
+/// The ink of a shape made of parts, each a distance and a color: the
+/// first part a point is inside, the outline round all of them.
+fn parts_ink(parts: &[(f32, Rgb)]) -> Ink {
+    let d = parts.iter().map(|(d, _)| *d).fold(f32::MAX, f32::min);
+    if d >= STACK_LINE {
+        return None;
+    }
+    match parts.iter().find(|(d, _)| *d <= 0.0) {
+        Some((_, color)) => Some((*color, 1.0)),
+        None => Some((OUTLINE, 1.0)),
+    }
+}
+
+/// Another side's stack on land: a banner on a pole (the game's banner
+/// before it was a picture, 2026-11-30).
+pub fn stack_banner(color: Rgb) -> impl Fn(f32, f32) -> Ink {
+    move |x, y| {
+        let pole = rectangle(x + 0.275, y + 0.025, 0.035, 0.525);
+        let flag = cloth(x, y, (-0.24, 0.42, -0.5, 0.0), 0.24);
+        // (The cloth over the pole where they meet; a dark line between.)
+        let edge = (flag.max(-pole) > -0.02 && flag < 0.0 && pole < 0.02).then_some((-1.0, OUTLINE));
+        parts_ink(&[edge.unwrap_or((f32::MAX, OUTLINE)), (flag, color), (pole, POLE)])
+    }
+}
+
+/// Another side's stack on the water: a ship, its mast flying the banner
+/// (the owner, 2026-11-30: "The generic flag should be a ship with flag
+/// when on the water").
+pub fn stack_ship(color: Rgb) -> impl Fn(f32, f32) -> Ink {
+    move |x, y| {
+        // The hull: from 0.12 to 0.40 down, narrowing toward the keel.
+        let hull = ((y - 0.26).abs() - 0.14).max(x.abs() - (0.60 - (y - 0.12) * 0.9));
+        let mast = rectangle(x + 0.06, y + 0.18, 0.035, 0.34);
+        let flag = cloth(x, y, (-0.025, 0.46, -0.52, -0.14), 0.28);
+        parts_ink(&[(hull, HULL), (flag, color), (mast, POLE)])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

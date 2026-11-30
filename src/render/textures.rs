@@ -159,6 +159,18 @@ impl AssetDirs {
     pub fn texture(&self, ctx: &mut dyn RenderingBackend, path: &str, sampling: Sampling) -> Result<TextureId, String> {
         Ok(upload(ctx, &self.image(path)?, sampling))
     }
+
+    /// Load a PNG file as a texture, a picture for a unit of the viewer's
+    /// or of another side's (`find_as`).
+    pub fn texture_as(
+        &self,
+        ctx: &mut dyn RenderingBackend,
+        path: &str,
+        sampling: Sampling,
+        enemy: bool,
+    ) -> Result<TextureId, String> {
+        Ok(upload(ctx, &self.image_as(path, enemy)?.0, sampling))
+    }
 }
 
 /// How a texture is read when it is drawn at another size than its own.
@@ -222,6 +234,36 @@ mod tests {
 
     fn loader() -> FsLoader {
         FsLoader::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"))
+    }
+
+    /// The others' stacks' pictures are the game's unless the map, or the
+    /// set of its pictures chosen, has its own (a set's others' first).
+    #[test]
+    fn a_map_or_its_set_has_its_own_banners() {
+        let game = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let map = std::env::temp_dir().join(format!("hexlords-banners-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&map);
+        for dir in ["units", "ours", "theirs"] {
+            std::fs::create_dir_all(map.join(dir)).unwrap();
+        }
+        let banner = "units/banner_blue.png";
+        let dirs = AssetDirs::new(&game, Some(&map));
+        assert_eq!(dirs.find_as(banner, true), Some(game.join("units").join("banner_blue.png")), "the game's");
+        std::fs::write(map.join("units/banner_blue.png"), b"x").unwrap();
+        assert_eq!(dirs.find_as(banner, true), Some(map.join("units").join("banner_blue.png")), "the map's");
+        let set = UnitSet {
+            line: 1,
+            name: "Mine".to_string(),
+            units: "ours".to_string(),
+            opunits: Some("theirs".to_string()),
+        };
+        let dirs = dirs.with_set(Some(&PictureSet::new(&map, &set)));
+        assert_eq!(dirs.find_as(banner, true), Some(map.join("units").join("banner_blue.png")), "not in the set");
+        std::fs::write(map.join("ours/banner_blue.png"), b"x").unwrap();
+        assert_eq!(dirs.find_as(banner, true), Some(map.join("ours").join("banner_blue.png")), "the set's");
+        std::fs::write(map.join("theirs/banner_blue.png"), b"x").unwrap();
+        assert_eq!(dirs.find_as(banner, true), Some(map.join("theirs").join("banner_blue.png")), "its others' first");
+        let _ = std::fs::remove_dir_all(&map);
     }
 
     #[test]

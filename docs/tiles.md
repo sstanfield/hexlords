@@ -129,7 +129,10 @@ the side's color "for some sets (nato for instance) is mostly covered
 clutter"; the stack's pips below it are in its side's color); a stack with
 a commander shows the commander's, and a ribbon across the picture's top
 left corner is silver for veterans and gold for elites. Another side's stack shows as a banner
-in its color with its size, not as its kind's picture. The game's
+in its color with its size, not as its kind's picture: `banner_<side>.png`
+(a pole, a cloth in the side's color, its free end cut in two), or on the
+water `ship_<side>.png` (a ship flying it), one of each for every side and
+`neutral`, drawn as a unit's picture is. A map may bring its own of these. The game's
 signs are a sword (`militia.png`), a spear (`lightinfantry.png`), a shield
 (`wardens.png`), a helmet with a visor (`heavyinfantry.png`), a bow
 (`archers.png`), a pine (`rangers.png`), two peaks (`highlanders.png`), a

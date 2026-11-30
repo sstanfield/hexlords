@@ -390,33 +390,19 @@ fn push_shape(
     list.push(&vertices, &indices);
 }
 
-/// Another side's stack: a banner in its color on a pole, its tail cut in
-/// two, outlined dark; what is in it is not shown.
-fn push_banner(
-    list: &mut MeshList<FlatVertex>,
-    view: &MapView,
-    center: [f32; 2],
-    variant: HexVariant,
-    color: [f32; 3],
-    alpha: f32,
-) {
-    let [r, g, b] = color;
-    let dark = [RING_COLOR[0], RING_COLOR[1], RING_COLOR[2], RING_COLOR[3] * alpha];
-    let a = HEX_HEIGHT_ADJUST;
-    // The cloth: from the pole to its cut tail; the pole.
-    let cloth = |grow: f32| {
-        let (x0, x1, y0, y1) = (-0.24 - grow, 0.42 + grow, (0.0 - grow) / a, (0.5 + grow) / a);
-        let notch = 0.24 + grow * 0.5;
-        [[x0, (y0 + y1) / 2.0], [x0, y0], [x1, y0], [notch, (y0 + y1) / 2.0], [x1, y1], [x0, y1]]
-    };
-    let pole = |grow: f32| {
-        let (x0, x1, y0, y1) = (-0.31 - grow, -0.24 + grow, (-0.5 - grow) / a, (0.55 + grow) / a);
-        [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
-    };
-    push_shape(list, view, center, variant, &pole(0.04), dark);
-    push_shape(list, view, center, variant, &cloth(0.04), dark);
-    push_shape(list, view, center, variant, &pole(0.0), [0.85, 0.80, 0.68, alpha]);
-    push_shape(list, view, center, variant, &cloth(0.0), [r, g, b, alpha]);
+/// The picture of another side's stack, which does not show what is in it:
+/// its banner, or on the water a ship flying it (the owner, 2026-11-30),
+/// drawn by `assetgen` for each side (`units/banner_<side>.png`,
+/// `units/ship_<side>.png`); a map's pictures, or the set chosen of them,
+/// may have their own (`AssetDirs::find_as`, the others' pictures first).
+pub fn stack_image(side: Side, water: bool) -> String {
+    format!("units/{}_{}.png", if water { "ship" } else { "banner" }, crate::state::scenario::side_name(side))
+}
+
+/// True if `image` is one of the others' stacks' pictures (`stack_image`):
+/// looked for as another side's picture is.
+fn is_stack_image(image: &str) -> bool {
+    image.starts_with("units/banner_") || image.starts_with("units/ship_")
 }
 
 /// The colors of a flag's number (a rally point's): dark on a light cloth,
@@ -654,7 +640,8 @@ impl MapGeometry {
                 // (in a city, of its garrison's pips).
                 if let Some(&Ghost { side, count, .. }) = marks.sight.ghost_at(hex) {
                     if tile.kind != TileType::City {
-                        push_banner(&mut self.signs, view, visible.center, variant, side_color(side), GHOST_ALPHA);
+                        let water = map.open_water(hex);
+                        self.push_picture(view, (visible.center, variant), &stack_image(side, water));
                     }
                     push_size(
                         (&mut self.signs, &mut self.stack_plates),
@@ -705,8 +692,10 @@ impl MapGeometry {
         let shown = leader.or(marks.front.filter(|id| units.contains(id))).or(units.first().copied());
         let Some(unit) = shown.and_then(|id| map.units().get(id)) else { return };
         if marks.viewer.is_some_and(|v| v != unit.side()) {
-            // Another side's stack: a banner, and how many there are.
-            push_banner(&mut self.signs, view, center, variant, side_color(unit.side()), 1.0);
+            // Another side's stack: its banner (a ship flying it, on the
+            // water), and how many there are.
+            let water = map.open_water(unit.pos());
+            self.push_picture(view, (center, variant), &stack_image(unit.side(), water));
             push_size((&mut self.signs, &mut self.stack_plates), view, center, variant, units.len(), unit.side(), 1.0);
             return;
         }
@@ -721,6 +710,12 @@ impl MapGeometry {
         }
         push_size((&mut self.signs, &mut self.stack_plates), view, center, variant, units.len(), unit.side(), 1.0);
         let image = map.units().kind_of(unit).map_or(UNIT_IMAGE, |kind| kind.image.as_str());
+        self.push_picture(view, (center, variant), image);
+    }
+
+    /// A picture over a hex (or a point between two, `center`), as a unit's
+    /// is drawn: on the units' layer of its image.
+    fn push_picture(&mut self, view: &MapView, (center, variant): ([f32; 2], HexVariant), image: &str) {
         let (positions, uvs) = (variant.positions(), variant.uvs());
         let sign: [HexVertex; HEX_VERTICES] = std::array::from_fn(|i| HexVertex {
             pos: view.to_ndc([positions[i][0] + center[0], positions[i][1] + center[1]]),
@@ -934,7 +929,8 @@ impl MapRenderer {
         }
         // The signs are scaled smoothly: their transparent pixels have the
         // outline's color (`docs/tiles.md`).
-        let texture = match self.dirs.texture(ctx, image, Sampling::Smooth) {
+        // (The others' stacks' pictures: from the set's for the others.)
+        let texture = match self.dirs.texture_as(ctx, image, Sampling::Smooth, is_stack_image(image)) {
             Ok(texture) => Some(texture),
             Err(e) => {
                 crate::platform::complain(&format!("a unit's picture: {e}"));
@@ -1643,12 +1639,14 @@ mod tests {
         let sight = Sight::by_hand(&map, &|_| false, None, vec![ghost]);
         let marks = Marks { viewer: Some(Side::Red), sight: &sight, ..Marks::plain(RANGE_OVERLAY, &|_| false, None) };
         g.build(&map, &view, &marks);
-        // A banner and three pips in blue, not quite solid, where it was seen.
+        // Blue's banner and three pips in blue, not quite solid, where it
+        // was seen; no unit's picture (nobody is seen there).
         let [r, gr, b] = side_color(Side::Blue);
         let ghostly = [r, gr, b, GHOST_ALPHA];
         let blue = g.signs().meshes().iter().flat_map(|m| &m.vertices).filter(|v| v.color == ghostly).count();
-        assert!(blue > 3 * (DISC_CORNERS + 1), "{blue}");
-        assert_eq!(g.units().count(), 0, "no unit's picture: nobody is seen there");
+        assert_eq!(blue, 3 * (DISC_CORNERS + 1), "{blue}");
+        assert_eq!(g.units().map(|(image, _)| image).collect::<Vec<_>>(), ["units/banner_blue.png"]);
+        assert_eq!(at_all(&g, "units/banner_blue.png"), 1);
     }
 
     #[test]
@@ -1673,12 +1671,13 @@ mod tests {
         let sight = Sight::by_hand(&map, &|_| true, None, Vec::new());
         let marks = Marks { viewer: Some(Side::Red), sight: &sight, ..Marks::plain(RANGE_OVERLAY, &|_| false, None) };
         g.build(&map, &view, &marks);
-        // Red's own unit shows what it is; blue's stack is a banner in blue
-        // with three pips, and no picture.
+        // Red's own unit shows what it is; blue's stack is blue's banner
+        // with three blue pips, not its units' picture.
         assert_eq!(at_all(&g, "units/militia.png"), 1);
+        assert_eq!(at_all(&g, "units/banner_blue.png"), 1);
         let blue = solid(Side::Blue);
-        let banner = g.signs().meshes().iter().flat_map(|m| &m.vertices).filter(|v| v.color == blue).count();
-        assert!(banner > 3 * (DISC_CORNERS + 1), "the cloth and three pips");
+        let pips = g.signs().meshes().iter().flat_map(|m| &m.vertices).filter(|v| v.color == blue).count();
+        assert_eq!(pips, 3 * (DISC_CORNERS + 1), "three pips");
         assert!(g.overlay().is_empty(), "no fog");
         assert_eq!(hexes(g.cities(Side::Blue)).len(), 1);
 
@@ -1688,12 +1687,37 @@ mod tests {
         let marks = Marks { viewer: Some(Side::Red), sight: &sight, ..Marks::plain(RANGE_OVERLAY, &|_| false, None) };
         g.build(&map, &view, &marks);
         assert_eq!(at_all(&g, "units/militia.png"), 1, "red's own, in sight");
+        assert_eq!(at_all(&g, "units/banner_blue.png"), 0, "nothing of blue's");
         let all_flat = g.signs().meshes().iter().chain(g.discs().meshes()).flat_map(|m| m.vertices.clone());
         assert!(all_flat.into_iter().all(|v| v.color != blue));
         assert!(g.cities(Side::Blue).is_empty());
         assert_eq!(hexes(g.cities(Side::Grey)).len(), 1);
         let fogged = g.overlay().meshes().iter().flat_map(|m| &m.vertices).filter(|v| v.color == FOG).count();
         assert!(fogged > 0 && fogged % HEX_VERTICES == 0);
+    }
+
+    /// Another side's stack on the water is a ship flying its banner (the
+    /// owner, 2026-11-30); on a bridge, the banner.
+    #[test]
+    fn the_others_stacks_on_the_water_are_ships() {
+        let mut rows = vec!["g".repeat(20); 20];
+        rows[10] = "gggggggWwwwwgggggggg".to_string();
+        let terrain = format!("20\n20\n{}\n", rows.join("\n"));
+        let (mut map, _) = crate::state::scenario::parse(&terrain, Some(KINDS), None).unwrap();
+        let kind = map.units().kind_named("a").unwrap();
+        for hex in [Hex::new(10, 7), Hex::new(10, 9)] {
+            let unit = map.new_unit_of(Side::Blue, kind).unwrap();
+            map.place_unit(unit, hex).unwrap();
+        }
+        assert!(map.open_water(Hex::new(10, 9)) && !map.open_water(Hex::new(10, 7)), "a bridge, and the sea");
+        let mut view = MapView::new(20, 20, Hex::new(10, 8));
+        view.resize(819, 537);
+        let mut g = MapGeometry::new();
+        let marks = Marks { viewer: Some(Side::Red), ..Marks::plain(RANGE_OVERLAY, &|_| false, None) };
+        g.build(&map, &view, &marks);
+        assert_eq!((at_all(&g, "units/ship_blue.png"), at_all(&g, "units/banner_blue.png")), (1, 1));
+        assert_eq!(stack_image(Side::Grey, true), "units/ship_neutral.png");
+        assert!(is_stack_image(&stack_image(Side::Red, false)) && !is_stack_image("units/militia.png"));
     }
 
     #[test]
