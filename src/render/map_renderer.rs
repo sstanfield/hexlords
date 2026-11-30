@@ -374,8 +374,9 @@ pub fn stack_image(side: Side, water: bool) -> String {
 }
 
 /// True if `image` is one of the others' stacks' pictures (`stack_image`):
-/// looked for as another side's picture is.
-fn is_stack_image(image: &str) -> bool {
+/// looked for as another side's picture is, and no unit's picture (the
+/// editor does not offer it for one).
+pub fn is_stack_image(image: &str) -> bool {
     // (These names only: a map's own `units/ship_galley.png` is its kind's.)
     let sides = [
         Side::Black,

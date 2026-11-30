@@ -29,6 +29,7 @@ use hexlords::game::{Game, describe_terrain};
 use hexlords::gui::{MapCommand, MapKey, RootCommand};
 use hexlords::help::{HelpSection, command_key};
 use hexlords::render::PictureSet;
+use hexlords::render::map_renderer::is_stack_image;
 use hexlords::screen::{MapScreen, Scene};
 use hexlords::state::{Hex, Map, TileType, scenario};
 use turbo_ferret::edit::CaretPos;
@@ -1151,7 +1152,8 @@ impl Editor {
 
 /// The pictures a unit's `image` may name: the game's units' (`units/*.png`
 /// of the asset directory), and the map's own (its `assets/units`, or the
-/// set of them it is drawn with, `set`).
+/// set of them it is drawn with, `set`); not the others' stacks' banners
+/// and ships, which are no unit's (`map_renderer::is_stack_image`).
 fn pictures(assets: &Path, map: Option<&Path>, set: Option<&PictureSet>) -> Vec<String> {
     let mut out = Vec::new();
     let dirs = [
@@ -1163,8 +1165,9 @@ fn pictures(assets: &Path, map: Option<&Path>, set: Option<&PictureSet>) -> Vec<
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
-                if name.ends_with(".png") {
-                    out.push(format!("units/{name}"));
+                let picture = format!("units/{name}");
+                if name.ends_with(".png") && !is_stack_image(&picture) {
+                    out.push(picture);
                 }
             }
         }
@@ -2071,5 +2074,23 @@ impl Scene for Editor {
         let sure = self.may_discard(Discard::Quit);
         self.refresh();
         sure
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pictures offered for a unit are the units' own: the others'
+    /// stacks' banners and ships in the same directory are not (they were,
+    /// once `assetgen` drew them there).
+    #[test]
+    fn the_pictures_offered_are_no_banners_or_ships() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let offered = pictures(&assets, None, None);
+        assert!(offered.contains(&"units/archers.png".to_string()), "{offered:?}");
+        assert!(offered.contains(&"units/default_unit.png".to_string()), "{offered:?}");
+        assert!(assets.join("units/banner_red.png").exists() && assets.join("units/ship_blue.png").exists());
+        assert!(offered.iter().all(|p| !is_stack_image(p)), "{offered:?}");
     }
 }
