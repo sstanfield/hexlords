@@ -411,10 +411,12 @@ pub const AIR_SIGHT: u32 = CITY_SIGHT;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sight {
     cols: u16,
-    /// Row-major; `None`: everything.
-    seen: Option<Vec<bool>>,
+    /// Row-major; `None`: everything. (Shared, `Bits`: a side's sight is
+    /// asked for after every order and every beat, and copied from what
+    /// was worked out last.)
+    seen: Option<Bits>,
     /// Row-major; `None`: everything (no total fog).
-    known: Option<Vec<bool>>,
+    known: Option<Bits>,
     ghosts: Vec<Ghost>,
     /// Where each city it has seen is, who held it then, the round, and its
     /// walls then.
@@ -423,6 +425,9 @@ pub struct Sight {
     /// side takes one it has never seen to have.
     first: Vec<(Hex, u32)>,
 }
+
+/// A flag for each hex of the map, row-major, shared by the copies of it.
+type Bits = std::sync::Arc<[bool]>;
 
 /// Sight of everything, to lend (`Sight::ALL`).
 pub static SEE_ALL: Sight = Sight::ALL;
@@ -467,7 +472,7 @@ impl Sight {
     pub fn opening(&self, after: &Sight, open: &dyn Fn(Hex) -> bool, near: &dyn Fn(Hex) -> bool) -> Sight {
         let cols = usize::from(after.cols.max(1));
         let hex = |i: usize| Hex::new((i / cols) as u16, (i % cols) as u16);
-        let was = |then: &Option<Vec<bool>>, i: usize| then.as_ref().is_none_or(|t| t.get(i).copied().unwrap_or(false));
+        let was = |then: &Option<Bits>, i: usize| then.as_ref().is_none_or(|t| t.get(i).copied().unwrap_or(false));
         let seen = after.seen.as_ref().map(|now| {
             let shown = |(i, seen): (usize, &bool)| near(hex(i)) || *seen && (was(&self.seen, i) || open(hex(i)));
             now.iter().enumerate().map(shown).collect()
@@ -701,7 +706,7 @@ struct SightMemo {
     trail: Vec<bool>,
     explored: Vec<bool>,
     fog: Fog,
-    made: (Vec<bool>, Option<Vec<bool>>),
+    made: (Bits, Option<Bits>),
 }
 
 #[derive(Clone)]
@@ -3262,7 +3267,7 @@ impl Game {
 
     /// What `side` sees and, with total fog, knows (`sight`): row-major;
     /// `None`: everything.
-    fn seen_and_known(&self, side: Side) -> Option<(Vec<bool>, Option<Vec<bool>>)> {
+    fn seen_and_known(&self, side: Side) -> Option<(Bits, Option<Bits>)> {
         if !self.setup.fog.on() || side == Side::Grey {
             return None;
         }
@@ -3329,7 +3334,7 @@ impl Game {
             }
             known
         });
-        let made = (seen, known);
+        let made: (Bits, Option<Bits>) = (seen.into(), known.map(Bits::from));
         if let Some(slot) = memo.get_mut(side.index()) {
             let (trail, explored) = (trail.clone(), explored.clone());
             *slot = Some(SightMemo { revision, from, trail, explored, fog: self.setup.fog, made: made.clone() });
@@ -3946,7 +3951,8 @@ impl Game {
                 held.extend(holders.into_iter().map(|(at, holder, walls)| (at, holder, round, walls)));
             }
             if let (Some(known), Some(explored)) = (sight.known, self.explored.get_mut(side.index())) {
-                *explored = known;
+                explored.clear();
+                explored.extend_from_slice(&known);
             }
         }
         settled

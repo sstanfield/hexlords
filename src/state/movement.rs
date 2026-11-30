@@ -251,49 +251,50 @@ pub fn step_toward_by(
     if !map.contains(origin) || !map.contains(target) || target == origin {
         return None;
     }
-    // The cheapest way to every hex, and the hex it came from.
-    let mut best: Vec<Option<u32>> = vec![None; size];
-    let mut from: Vec<Option<Hex>> = vec![None; size];
-    best[index(origin)] = Some(0);
-    let mut queue = BinaryHeap::from([Reverse((0u32, origin))]);
-    while let Some(Reverse((spent, hex))) = queue.pop() {
-        if best[index(hex)] != Some(spent) {
-            continue;
-        }
-        // (The target's way is known for good once it comes off the queue:
-        // the rest of the map would change nothing of it.)
-        if hex == target {
-            break;
-        }
-        if hex != origin && open(hex) == Passage::Stop {
-            continue; // a city on the way: the move would end there
-        }
-        for next in map.neighbours(hex) {
-            if open(next) == Passage::Blocked {
+    // The cheapest way to every hex, and the hex it came from (in a grid
+    // kept from search to search: `Trail`).
+    with_trail(|t| {
+        t.begin(size);
+        t.set(index(origin), 0, None);
+        let mut queue = BinaryHeap::from([Reverse((0u32, origin))]);
+        while let Some(Reverse((spent, hex))) = queue.pop() {
+            if t.best(index(hex)) != Some(spent) {
                 continue;
             }
-            let Some(step) = steps(hex, next) else { continue };
-            let total = spent + u32::from(step);
-            if best[index(next)].is_none_or(|old| total < old) {
-                best[index(next)] = Some(total);
-                from[index(next)] = Some(hex);
-                queue.push(Reverse((total, next)));
+            // (The target's way is known for good once it comes off the queue:
+            // the rest of the map would change nothing of it.)
+            if hex == target {
+                break;
+            }
+            if hex != origin && open(hex) == Passage::Stop {
+                continue; // a city on the way: the move would end there
+            }
+            for next in map.neighbours(hex) {
+                if open(next) == Passage::Blocked {
+                    continue;
+                }
+                let Some(step) = steps(hex, next) else { continue };
+                let total = spent + u32::from(step);
+                if t.best(index(next)).is_none_or(|old| total < old) {
+                    t.set(index(next), total, Some(hex));
+                    queue.push(Reverse((total, next)));
+                }
             }
         }
-    }
-    best[index(target)]?;
-    // Back from the target: the first hex that is paid for, and has room.
-    let mut way = vec![target];
-    while let Some(prev) = from[index(*way.last()?)] {
-        if prev == origin {
-            break;
+        t.best(index(target))?;
+        // Back from the target: the first hex that is paid for, and has room.
+        let mut way = vec![target];
+        while let Some(prev) = t.from(index(*way.last()?)) {
+            if prev == origin {
+                break;
+            }
+            way.push(prev);
         }
-        way.push(prev);
-    }
-    way.into_iter().find_map(|hex| {
-        let cost = best[index(hex)]?;
-        let room = hostile(map, side, hex) || room(hex);
-        (cost <= unit.movement && room).then_some((hex, cost))
+        way.into_iter().find_map(|hex| {
+            let cost = t.best(index(hex))?;
+            let room = hostile(map, side, hex) || room(hex);
+            (cost <= unit.movement && room).then_some((hex, cost))
+        })
     })
 }
 
@@ -454,47 +455,47 @@ pub fn path_with(
     let cols = usize::from(map.cols());
     let index = |h: Hex| usize::from(h.row) * cols + usize::from(h.col);
     let size = usize::from(map.rows()) * cols;
-    let mut best: Vec<Option<u32>> = vec![None; size];
-    let mut from: Vec<Option<Hex>> = vec![None; size];
-    best[index(origin)] = Some(0);
-    let mut queue = BinaryHeap::from([Reverse((0u32, origin))]);
-    while let Some(Reverse((spent, hex))) = queue.pop() {
-        if best[index(hex)] != Some(spent) {
-            continue;
-        }
-        // (The way to `to` is known for good once it comes off the queue:
-        // every hex of it came off before, and the rest of the map would
-        // change nothing of it. Its cost is the range's there,
-        // `reach_with`: the same search, stopped sooner.)
-        if hex == to {
-            break;
-        }
-        if hex != origin && passage(hex) == Passage::Stop {
-            continue;
-        }
-        for next in map.neighbours(hex) {
-            if passage(next) == Passage::Blocked {
+    with_trail(|t| {
+        t.begin(size);
+        t.set(index(origin), 0, None);
+        let mut queue = BinaryHeap::from([Reverse((0u32, origin))]);
+        while let Some(Reverse((spent, hex))) = queue.pop() {
+            if t.best(index(hex)) != Some(spent) {
                 continue;
             }
-            let Some(step) = steps(hex, next) else { continue };
-            let total = spent + u32::from(step);
-            if total <= limit && best[index(next)].is_none_or(|old| total < old) {
-                best[index(next)] = Some(total);
-                from[index(next)] = Some(hex);
-                queue.push(Reverse((total, next)));
+            // (The way to `to` is known for good once it comes off the queue:
+            // every hex of it came off before, and the rest of the map would
+            // change nothing of it. Its cost is the range's there,
+            // `reach_with`: the same search, stopped sooner.)
+            if hex == to {
+                break;
+            }
+            if hex != origin && passage(hex) == Passage::Stop {
+                continue;
+            }
+            for next in map.neighbours(hex) {
+                if passage(next) == Passage::Blocked {
+                    continue;
+                }
+                let Some(step) = steps(hex, next) else { continue };
+                let total = spent + u32::from(step);
+                if total <= limit && t.best(index(next)).is_none_or(|old| total < old) {
+                    t.set(index(next), total, Some(hex));
+                    queue.push(Reverse((total, next)));
+                }
             }
         }
-    }
-    best[index(to)]?;
-    let mut way = vec![(to, best[index(to)]?)];
-    while let Some(prev) = from[index(way.last()?.0)] {
-        if prev == origin {
-            break;
+        t.best(index(to))?;
+        let mut way = vec![(to, t.best(index(to))?)];
+        while let Some(prev) = t.from(index(way.last()?.0)) {
+            if prev == origin {
+                break;
+            }
+            way.push((prev, t.best(index(prev))?));
         }
-        way.push((prev, best[index(prev)]?));
-    }
-    way.reverse();
-    Some(way)
+        way.reverse();
+        Some(way)
+    })
 }
 
 /// The same, with what each hex is to the one who moves (see [`passage`]).
@@ -513,6 +514,59 @@ pub fn reach_with(map: &Map, origin: Hex, steps: Steps, limit: u32, passage: &dy
 
 thread_local! {
     static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default());
+}
+
+thread_local! {
+    static TRAIL: std::cell::RefCell<Trail> = std::cell::RefCell::new(Trail::default());
+}
+
+/// Run `f` with the grid kept for the searches for a way (`path_with`,
+/// `step_toward_by`), or a new one if a search is under way in it (one
+/// started from within another's steps). A way's two grids, the cost and
+/// where it came from, made the map's size anew for every search, were
+/// much of the time a saved game took to load.
+fn with_trail<R>(f: impl FnOnce(&mut Trail) -> R) -> R {
+    TRAIL.with(|trail| match trail.try_borrow_mut() {
+        Ok(mut grid) => f(&mut grid),
+        Err(_) => f(&mut Trail::default()),
+    })
+}
+
+/// The cheapest cost found to each hex of a search for a way, and the hex
+/// it came from; a cell is of this search if its mark is this search's.
+#[derive(Default)]
+struct Trail {
+    search: u32,
+    mark: Vec<u32>,
+    best: Vec<u32>,
+    from: Vec<Option<Hex>>,
+}
+
+impl Trail {
+    fn begin(&mut self, size: usize) {
+        if self.mark.len() < size {
+            self.mark.resize(size, 0);
+            self.best.resize(size, 0);
+            self.from.resize(size, None);
+        }
+        self.search = self.search.wrapping_add(1);
+        if self.search == 0 {
+            self.mark.fill(0);
+            self.search = 1;
+        }
+    }
+
+    fn best(&self, i: usize) -> Option<u32> {
+        (self.mark[i] == self.search).then(|| self.best[i])
+    }
+
+    fn from(&self, i: usize) -> Option<Hex> {
+        if self.mark[i] == self.search { self.from[i] } else { None }
+    }
+
+    fn set(&mut self, i: usize, cost: u32, from: Option<Hex>) {
+        (self.mark[i], self.best[i], self.from[i]) = (self.search, cost, from);
+    }
 }
 
 /// A grid of costs as large as the map, kept between searches: a cell is
