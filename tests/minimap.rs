@@ -1,7 +1,7 @@
 //! The minimap moves the main map: a click goes to a place, a drag scrolls. No
 //! window and no GPU: a `Session` on the real assets.
 
-mod common;
+use crate::common;
 
 use common::{click, hover, press, session, session_at};
 use hexlords::gui::{MiniMapCommand, MiniMapWidget};

@@ -175,7 +175,7 @@ fn removing_a_finished_item_keeps_the_one_being_built() {
     assert_eq!((q.at, q.made), (0, 1), "it goes on with the item it was building, one of three made");
 }
 
-mod common;
+use crate::common;
 
 fn click_hex(s: &mut hexlords::session::Session, hex: Hex) {
     s.screen.view.center_on(hex);

@@ -4,7 +4,7 @@
 //! and is ignored unless asked for:
 //!
 //! ```text
-//! MAPGEN_TARGET_DIR=<the map's directory> cargo test --test mapgen_target -- --ignored
+//! MAPGEN_TARGET_DIR=<the map's directory> cargo test --test suite mapgen_target:: -- --ignored
 //! ```
 //!
 //! It holds the ruler to the numbers the presets were tuned from

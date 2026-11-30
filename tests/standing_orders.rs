@@ -4,7 +4,7 @@
 //! for the turn (Done); the list of tasks says what is left to do. And a
 //! captain moves as fast as the fastest of its stack.
 
-mod common;
+use crate::common;
 
 use common::{assets, choose, click, pixel_of, press, type_char, widget};
 use hexlords::city_windows::{CITY_NO_RALLY_ID, CITY_RALLY_ID};

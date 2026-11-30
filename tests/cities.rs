@@ -3,7 +3,7 @@
 //! holder sets what it builds; and the turns that build it. No window and no
 //! GPU: a `Session` on the real assets, fed what the window would send.
 
-mod common;
+use crate::common;
 
 use common::{assets, choose, click, descendants, pixel_of, press, type_char, widget};
 use hexlords::city_windows::CityList;

@@ -4,7 +4,7 @@
 //! Units menu, asked first); the computer's players, late in a game, build
 //! the strongest they can keep and disband their weakest to make room.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of, type_char, widget};
 use hexlords::city_windows::CITY_WALLS_ID;

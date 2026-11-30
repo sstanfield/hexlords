@@ -4,7 +4,7 @@
 //! city's new units sent so, the text protocol, and Shift+click on the
 //! screen.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of, press, push_widget, shift_click, shift_press, type_char};
 use hexlords::city_windows::CITY_RALLY_ID;

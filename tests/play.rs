@@ -3,7 +3,7 @@
 //! The rules (`Order::Undo`, `Game::next_stack`, `Game::next_city`) and the
 //! screen's buttons and keys.
 
-mod common;
+use crate::common;
 
 use common::{assets, choose, click, pixel_of, press, type_char, widget};
 use hexlords::game::Game;

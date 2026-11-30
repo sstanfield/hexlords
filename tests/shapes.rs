@@ -2,7 +2,7 @@
 //! whole game, from the file to the screen, with rows and columns never taken
 //! for each other. No window and no GPU.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, press};
 use hexlords::render::{CITY_SIDES, HexVariant, MapGeometry, Marks, RANGE_OVERLAY};

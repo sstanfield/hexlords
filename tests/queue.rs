@@ -5,7 +5,7 @@
 //! many of a kind sent somewhere; what it does after the last; a city that
 //! builds nothing on purpose is no task that needs orders.
 
-mod common;
+use crate::common;
 
 use common::{assets, pixel_of, push_widget};
 use hexlords::agents::parse_order;

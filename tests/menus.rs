@@ -3,7 +3,7 @@
 //! end; the Help menu's topics, written from the game in play; and, in
 //! hotseat, each person's turn starting at their capital.
 
-mod common;
+use crate::common;
 
 use common::{assets, choose, click, pixel_of, press, push_widget, type_char, widget};
 use hexlords::game::Game;

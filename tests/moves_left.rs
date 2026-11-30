@@ -8,7 +8,7 @@
 //! is selected, or the next stack that waits for orders (Options: the
 //! first, off at first).
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of, push_widget, type_char};
 use hexlords::game::Game;

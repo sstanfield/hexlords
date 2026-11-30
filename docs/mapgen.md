@@ -433,7 +433,7 @@ for 5 to 8; `clumps` one for 6 to 16), ports among the cities by the water
 
 Every size and number of sides, 10 seeds each, in release on the owner's
 machine (`mapgen batch`; the full 50-seed run is
-`cargo test --release --test mapgen_validate -- --ignored`): maps that fail
+`cargo test --release --test suite mapgen_validate:: -- --ignored`): maps that fail
 the hard checks after `attempts` tries; tries and seconds a map.
 
 | Size, sides | Checkboxes off | Both on | `islands` |
@@ -492,5 +492,5 @@ opt-level = 1` in `Cargo.toml`), or they would take minutes.
 reads the map from `MAPGEN_TARGET_DIR` and is ignored unless asked for:
 
 ```sh
-MAPGEN_TARGET_DIR=<the map's directory> cargo test --test mapgen_target -- --ignored
+MAPGEN_TARGET_DIR=<the map's directory> cargo test --test suite mapgen_target:: -- --ignored
 ```

@@ -5,7 +5,7 @@
 //! and all; and nothing of another side's that the person does not know
 //! shows anywhere on the screen, the past or now.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of, push_widget, type_char, widget};
 use hexlords::game::Game;

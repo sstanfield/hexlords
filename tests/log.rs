@@ -3,7 +3,7 @@
 //! says to each side; and on the screen, the Log window and the news at the
 //! start of a person's turn.
 
-mod common;
+use crate::common;
 
 use common::{assets, choose, click, pixel_of, press, type_char, widget};
 use hexlords::game::Game;

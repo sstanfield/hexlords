@@ -4,7 +4,7 @@
 //! from outside (a banner and how many, a city's walls and garrison), never
 //! what is in them or what they build.
 
-mod common;
+use crate::common;
 
 use common::{assets, choose, click, pixel_of};
 use hexlords::agents;

@@ -1,7 +1,7 @@
 //! Where a battle's window goes: clear of the hex fought over, wherever on
 //! the map that is.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of};
 use hexlords::game::Game;

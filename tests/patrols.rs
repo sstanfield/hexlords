@@ -4,7 +4,7 @@
 //! player's word; another order ends it; the text protocol; and the screen
 //! (P, Shift+click the waypoints, the window that asks how it fights).
 
-mod common;
+use crate::common;
 
 use common::{assets, choose, click, pixel_of, press, push_widget, shift_click, type_char};
 use hexlords::agents::parse_order;

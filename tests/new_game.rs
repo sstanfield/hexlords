@@ -3,7 +3,7 @@
 //! between two people's turns; the computer's turns; the end, and a new game.
 //! No window and no GPU: the shell on the real assets.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, widget};
 use hexlords::game::Game;

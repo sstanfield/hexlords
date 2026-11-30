@@ -1,7 +1,7 @@
 //! Milestone 3: the layout, the game's widgets and what they record. No window
 //! and no GPU: a `Session` on the real assets.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, hover, pixel_of, press, session, session_at, widget};
 use hexlords::game::Game;

@@ -3,7 +3,7 @@
 //! stacks a bit but still allow a strong stack to shine"): a choice made
 //! with the game, `combat::Rules::cap`, none unless chosen.
 
-mod common;
+use crate::common;
 
 use hexlords::agents::describe;
 use hexlords::game::Game;

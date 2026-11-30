@@ -4,7 +4,7 @@
 //! turn", and a wounded unit fights at half its strength, rounded up. A
 //! choice made with the game (`combat::Rules::wounds`), off unless chosen.
 
-mod common;
+use crate::common;
 
 use hexlords::game::Game;
 use hexlords::info;

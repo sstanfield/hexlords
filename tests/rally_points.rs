@@ -5,8 +5,6 @@
 //! can have them defend there; a city's units can seek a temple near the way
 //! first, or stay in the city and defend it.
 
-mod common;
-
 use hexlords::agents::parse_order;
 use hexlords::game::{Game, Task};
 use hexlords::headless::order_line;

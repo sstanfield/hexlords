@@ -4,7 +4,7 @@
 //! (even if not) from weakest to strongest with the captain always on one
 //! side (probably right)").
 
-mod common;
+use crate::common;
 
 use hexlords::battle_window::{line_order, stripe_skin};
 use hexlords::game::Game;

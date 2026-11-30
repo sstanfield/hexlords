@@ -1,7 +1,7 @@
 //! Milestone 7: input through the UI changes the game and the view. No window
 //! and no GPU: a `Session` on the real assets, fed what the window would send.
 
-mod common;
+use crate::common;
 
 use common::{click, hover, pixel_of, press, session, session_at, type_char};
 use hexlords::state::Hex;

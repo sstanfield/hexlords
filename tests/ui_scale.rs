@@ -4,7 +4,7 @@
 //! great"): chosen there, the screen is built again at it around the same
 //! game, and the size is kept in the settings.
 
-mod common;
+use crate::common;
 
 use hexlords::options_window::ui_scale_id;
 use hexlords::script;

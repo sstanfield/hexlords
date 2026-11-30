@@ -5,7 +5,7 @@
 //! march sees in the fog, a queue edited, the selected stack clicked, a
 //! city window that made way.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of};
 use hexlords::game::{Game, StackState, Task};

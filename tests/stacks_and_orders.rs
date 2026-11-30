@@ -5,7 +5,7 @@
 //! override"; "I don't seem to be able to attack an enemy stack at one of
 //! my rally points").
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of, press, push_widget, type_char};
 use hexlords::city_windows::CITY_RALLY_ID;

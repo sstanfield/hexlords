@@ -228,7 +228,7 @@ fn the_game_as_text_and_orders_from_text() {
     assert_eq!(lines[1], "order red green blue");
     assert_eq!(lines[2], "battles lines chance 5");
     // Strength against strength; wounds; the loser hitting back.
-    let strength = crate::game(|s| {
+    let strength = self::game(|s| {
         s.combat.system = System::Strength;
         (s.combat.wounds, s.combat.blows_back) = (true, true);
     });

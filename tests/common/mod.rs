@@ -2,15 +2,52 @@
 //! the way the window sends it.
 #![allow(dead_code)]
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use hexlords::game::Game;
+use hexlords::mapgen::Generated;
+use hexlords::mapgen::config::Config;
 use hexlords::session::Session;
 use hexlords::state::{Hex, Map, MoveCost, Side, TileType};
 use turbo_ferret::{Modifiers, Point, Size, SpecialKey, TbId, WidgetId};
 
 pub fn assets() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets")
+}
+
+/// The generator's units template.
+pub const UNITS: &str = include_str!("../../assets/mapgen/units.txt");
+
+/// The random map of the generator's defaults at `size` and `seed`, with
+/// its units template: made once for all the tests that ask for it (the
+/// tests of the generator ask for the same twenty seeds of each size again
+/// and again, and a huge one takes a second).
+pub fn made(seed: u64, size: &str) -> Arc<Generated> {
+    type Made = Arc<OnceLock<Arc<Generated>>>;
+    static MADE: OnceLock<Mutex<HashMap<(u64, String), Made>>> = OnceLock::new();
+    let cell = {
+        let mut all = MADE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        all.entry((seed, size.to_string())).or_default().clone()
+    };
+    // (Another test making the same one: this waits for it.)
+    cell.get_or_init(|| {
+        let mut cfg = Config { seed, ..Config::default() };
+        cfg.set("size", size).unwrap();
+        Arc::new(hexlords::mapgen::generate(&cfg, UNITS, "units.txt").unwrap())
+    })
+    .clone()
+}
+
+/// The maps `made` gives for each of `seeds` at `size`, in their order:
+/// those not made yet, made side by side.
+pub fn made_all(seeds: std::ops::RangeInclusive<u64>, size: &str) -> Vec<Arc<Generated>> {
+    let seeds: Vec<u64> = seeds.collect();
+    std::thread::scope(|scope| {
+        let each: Vec<_> = seeds.iter().map(|seed| scope.spawn(move || made(*seed, size))).collect();
+        each.into_iter().map(|made| made.join().unwrap()).collect()
+    })
 }
 
 /// The grassland (`grassland`) in a 1024 x 768 window at 96 DPI.

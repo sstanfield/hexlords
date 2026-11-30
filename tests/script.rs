@@ -1,6 +1,6 @@
 //! The input scripts of the screenshot mode (`--script`).
 
-mod common;
+use crate::common;
 
 use common::session;
 use hexlords::script;

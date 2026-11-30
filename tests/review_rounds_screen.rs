@@ -5,7 +5,7 @@
 //! behind the log; labels that did not fit; a plan with no room accepted;
 //! temples and later stops in rounds); the others are coverage.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of, press, push_widget, type_char, widget};
 use hexlords::battle_window::BATTLE_CLOSE_ID;

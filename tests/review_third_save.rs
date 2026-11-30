@@ -7,7 +7,7 @@
 //! that cannot be read; an order carried out reads back (a hex off the
 //! map is refused).
 
-mod common;
+use crate::common;
 
 use hexlords::game::Game;
 use hexlords::orders::{Order, RallyPoint};

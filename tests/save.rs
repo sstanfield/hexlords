@@ -4,7 +4,7 @@
 //! games in progress, plays them on and deletes them; a game that is over
 //! is kept no more. No window and no GPU: the shell on the real assets.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

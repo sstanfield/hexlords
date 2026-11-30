@@ -6,7 +6,7 @@
 //! them, at the end of its turn (an agent's, after its orders, and the
 //! screen as a person ends theirs, hotseat too); U and the Units menu.
 
-mod common;
+use crate::common;
 
 use common::{assets, choose, click, pixel_of, push_widget, type_char};
 use hexlords::agents::{self, Passive, parse_order};

@@ -1,7 +1,7 @@
 //! The fourth review of the interface (2026-11-28): what it found wrong on
 //! the screens, each held to here.
 
-mod common;
+use crate::common;
 
 use common::{assets, type_char, with_game};
 use hexlords::game::Game;

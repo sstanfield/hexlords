@@ -3,7 +3,7 @@
 //! all windows share and the scene's own. No window and no GPU: a `Session`
 //! on the real assets.
 
-mod common;
+use crate::common;
 
 use common::{click, hover, pixel_of, press, session, session_at, type_char, widget};
 use hexlords::gui::RootCommand;

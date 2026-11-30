@@ -6,7 +6,7 @@
 //! at first; the game's state changes at once, and only the screen shows
 //! it going.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of, push_widget};
 use hexlords::battle_window::BATTLE_CLOSE_ID;

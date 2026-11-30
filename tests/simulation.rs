@@ -5,7 +5,7 @@
 //! the screen says who won and stays. Kept in a file, it opens there again;
 //! the new game screen starts one when nobody plays but the computer.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 

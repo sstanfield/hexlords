@@ -15,7 +15,7 @@
 //! - the game saved (`save::text`) and loaded is the same game.
 //!
 //! A few games each time the tests run; many with `FUZZ_N=300 cargo test
-//! --release --test fuzz` (`FUZZ_FROM`: the first seed).
+//! --release --test suite fuzz::` (`FUZZ_FROM`: the first seed).
 
 use hexlords::agents::order_text;
 use hexlords::game::Game;

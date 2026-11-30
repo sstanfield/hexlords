@@ -3,7 +3,7 @@
 //! and no GPU: a `Session` on the real assets, called the way the window calls
 //! it.
 
-mod common;
+use crate::common;
 
 use common::{hover, pixel_of, press, session, widget};
 use hexlords::script;

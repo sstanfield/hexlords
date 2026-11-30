@@ -7,7 +7,7 @@
 //! the tasks say where a planned stack goes; the ringed way follows the
 //! unit boxes.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of, press, push_widget, type_char, widget};
 use hexlords::game::Game;

@@ -3,7 +3,7 @@
 //! (`combat::Rules::blows_back`). (The dice, tried with it, were taken out
 //! on 2026-11-24.)
 
-mod common;
+use crate::common;
 
 use hexlords::game::Game;
 use hexlords::guide;

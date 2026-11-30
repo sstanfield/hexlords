@@ -70,7 +70,7 @@ C++ to understand why something is the way it is, not to decide what to do.
 | `tools/web/` | The browser build, a workspace member with no dependencies: `cargo run -p web` builds the game for `wasm32-unknown-unknown` and fills `target/web` (`index.html`, the page; `hexlords.wasm`; miniquad's `gl.js`, copied from the miniquad in use; the licences), `--serve` gives it out on localhost |
 | `tools/assetgen/` | The picture generator, a workspace member with no dependencies: `terrain` (a function for each terrain's art), `noise` and `scatter` (what repeats on the hex grid), `tile` (the image, the atlas), `overlay`, `road` and `icons` (the pictures that go over a tile), `skin` (the windows' and buttons' pictures), `preview` (maps drawn without the game), `png` (the writer) |
 | `assets/` | `layouts/main.tb.txt` (the game), `layouts/editor.tb.txt` (the editor), Turbo Badger's default skin and `skin/hexlords.tb.txt` (our changes, loaded on top), `tiles/`, `roads/`, the signs in `units/` and the `hg_*.png` of `skin/` (what `assetgen` makes, and nothing else), `units/default_unit.png` (the C++ demo's), `maps/` (`*.map` files and map directories), `mapgen/` (the generator's presets and units template) |
-| `tests/`, `tools/*/tests/` | Headless tests of the layouts, the widgets and the interaction; of the generator against the game |
+| `tests/`, `tools/*/tests/` | Headless tests of the layouts, the widgets and the interaction; of the generator against the game. The game's are one program, `tests/main.rs` (`cargo test --test suite`; one file's: `cargo test --test suite fuzz::`), each file a module of it (`autotests = false`: a new file is listed there, which a test checks); `tests/common` is what they share, the generator's maps made once among them (`common::made`) |
 | `docs/` | `map-format.md` (the map file, for people and agents who write maps); `tiles.md` (the tiles, for those who draw them); `gameplay.md` (the plan for the rules); `saves.md` (a saved game's file); `deviations.md`; `screenshots/` |
 | `reference/hexGame/` | The C++ original, for reference. **Read-only, never edit it.** Gitignored: if it is missing, `git clone https://github.com/sstanfield/hexGame reference/hexGame` |
 | `encumbered/` | The owner's private maps that are not ours to give away (one built from an existing game, for nostalgia). Gitignored: **never commit anything from it, and never copy its names, maps, numbers or pictures into the game.** The game plays them with `--map encumbered/<map>` |
@@ -106,7 +106,7 @@ cargo run -p assetgen --release                                  # draw the game
 cargo run -p assetgen --release -- --previews target/previews    # and maps drawn with the tiles
 cargo run -p mapgen --release -- batch --seeds 1..16 --size medium --out target/maps --sheet   # random maps, a contact sheet
 cargo run -p mapgen --release -- stats assets/maps/continent     # what a map measures
-FUZZ_N=300 cargo test --release --test fuzz -- --nocapture   # games of random orders, many (the tests play a few): the rules' promises held to
+FUZZ_N=300 cargo test --release --test suite fuzz:: -- --nocapture   # games of random orders, many (the tests play a few): the rules' promises held to
 cargo +1.86 check --workspace --all-targets # MSRV
 cargo run -p web -- --serve                 # the game in a browser: http://127.0.0.1:8080 (once: rustup target add wasm32-unknown-unknown)
 cargo clippy --target wasm32-unknown-unknown -p hexlords -- -D warnings   # the browser build, checked

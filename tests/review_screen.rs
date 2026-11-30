@@ -5,7 +5,7 @@
 //! the item chosen when another is taken out, a city order refused, a
 //! battle on the way of a Go to.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of, press, push_widget, shift_click, type_char};
 use hexlords::city_windows::{CITY_RALLY_ID, build_id, point_id, queue_item_id, queue_remove_id};

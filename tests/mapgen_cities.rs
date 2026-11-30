@@ -6,6 +6,7 @@
 //! reads, garrisons and all, each side's capital marked; a neutral city
 //! held by one light unit, its taxes following its walls.
 
+use crate::common;
 use hexlords::mapgen::cities::{CAPITAL_TAXES, degrees, hemmed, taxes, tier};
 use hexlords::mapgen::cleanup::{JOIN_MIN, JOIN_WATER};
 use hexlords::mapgen::config::Config;
@@ -26,7 +27,7 @@ fn config(seed: u64, size: &str) -> Config {
 fn the_cities_are_as_many_as_asked_apart_and_fairly_shared() {
     for seed in 1..=20 {
         let cfg = config(seed, "medium");
-        let made = generate(&cfg, UNITS, "units.txt").unwrap();
+        let made = common::made(seed, "medium");
         let (g, plan) = (&made.state, &made.plan);
         // As many as asked; a capital for each side, each side once.
         assert_eq!(g.cities.len(), plan.cities as usize, "seed {seed}");
@@ -76,7 +77,7 @@ fn the_cities_are_as_many_as_asked_apart_and_fairly_shared() {
 fn no_land_is_walled_off_or_left_empty() {
     for seed in 1..=20 {
         let cfg = config(seed, "medium");
-        let made = generate(&cfg, UNITS, "units.txt").unwrap();
+        let made = common::made(seed, "medium");
         let g = &made.state;
         let t = &g.terrain;
         let walk = |h: Hex| !matches!(*t.get(h), TileType::Water | TileType::Mountain);
@@ -130,8 +131,9 @@ fn no_land_is_walled_off_or_left_empty() {
 #[test]
 fn no_capital_is_hemmed_in() {
     for size in ["medium", "huge"] {
+        common::made_all(1..=20, size);
         for seed in 1..=20 {
-            let made = generate(&config(seed, size), UNITS, "units.txt").unwrap();
+            let made = common::made(seed, size);
             let capitals: Vec<Hex> = made.state.cities.iter().filter(|c| c.side != Side::Grey).map(|c| c.hex).collect();
             assert_eq!(hemmed(&capitals), 0.0, "{size} seed {seed}: {capitals:?}");
         }
@@ -297,7 +299,7 @@ fn a_neutral_holds_one_light_unit_and_a_capital_builds_the_strongest() {
     let lightest = kinds.iter().filter(|k| foot(&k.id).is_some()).map(|k| k.price).min().unwrap();
     let mut strong_builders = 0;
     for seed in 1..=6 {
-        let made = generate(&config(seed, "medium"), UNITS, "units.txt").unwrap();
+        let made = common::made(seed, "medium");
         for city in &made.state.cities {
             let builds = |id: &str| city.produce.iter().any(|(p, _)| p == id);
             if city.side != Side::Grey {
@@ -320,7 +322,7 @@ fn taxes_follow_the_walls() {
     assert_eq!([3, 4, 5, 6].map(taxes), [24, 28, 32, 40]);
     assert_eq!(taxes(6), CAPITAL_TAXES);
     for seed in 1..=3 {
-        let made = generate(&config(seed, "medium"), UNITS, "units.txt").unwrap();
+        let made = common::made(seed, "medium");
         for c in made.state.cities.iter().filter(|c| c.side != Side::Grey) {
             assert_eq!(c.income, CAPITAL_TAXES, "seed {seed}: {}", c.name);
         }

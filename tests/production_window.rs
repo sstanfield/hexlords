@@ -3,7 +3,7 @@
 //! what the next rounds bring, and its stacks, in one place; the city
 //! chosen in full beside them.
 
-mod common;
+use crate::common;
 
 use common::{assets, choose, push_widget, type_char, widget};
 use hexlords::city_windows::{self, BUILD_NOTHING_ID, CITY_DEFEND_ID, CITY_NO_RALLY_ID};

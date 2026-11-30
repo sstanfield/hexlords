@@ -6,6 +6,9 @@ edition = "2024"
 rust-version = "1.86"
 license = "Zlib"
 publish = false
+# The tests are one program, `tests/main.rs`, each file of `tests/` a module
+# of it (not a program each: one link, not eighty, and all of them at once).
+autotests = false
 
 [lib]
 path = "src/lib.rs"
@@ -13,6 +16,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "hexlords"
 path = "src/main.rs"
+
+[[test]]
+name = "suite"
+path = "tests/main.rs"
 
 # Runtime dependencies are these three and nothing else (see CLAUDE.md).
 [dependencies]

@@ -4,7 +4,7 @@
 //! in level too, and a stack with no captain that wins a hard battle may see
 //! one rise from its ranks. What the panels and the log say of it.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of, type_char, widget};
 use hexlords::game::{Game, emerge_chance};

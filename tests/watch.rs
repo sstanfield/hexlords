@@ -5,7 +5,7 @@
 //! battles they were in, the computer's attacks and, in hotseat, another
 //! person's.
 
-mod common;
+use crate::common;
 
 use common::{assets, choose, click, pixel_of, press, widget};
 use hexlords::battle_window::{BATTLE_AGAIN_ID, BATTLE_SKIP_ID, points};

@@ -3,7 +3,7 @@
 //! price of what its cities build (paid when it is done; it waits for the
 //! gold). The agent that spends within its means; what the screen shows.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, widget};
 use hexlords::agents::{Agent, Simple};

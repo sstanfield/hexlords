@@ -4,7 +4,7 @@
 //! computer attacking; and what the screen says of it (the odds, the report,
 //! the news of a battle fought while one waited).
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of, press, widget};
 use hexlords::agents::Simple;

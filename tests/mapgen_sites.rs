@@ -5,6 +5,7 @@
 //! "make sure they are distributed fairly (both) since temples are a
 //! definite boon").
 
+use crate::common;
 use hexlords::mapgen::cities::travel;
 use hexlords::mapgen::config::Config;
 use hexlords::mapgen::generate;
@@ -23,7 +24,7 @@ fn config(seed: u64, size: &str) -> Config {
 fn sites_are_as_many_as_asked_apart_and_reached() {
     for seed in 1..=20 {
         let cfg = config(seed, "medium");
-        let made = generate(&cfg, UNITS, "units.txt").unwrap();
+        let made = common::made(seed, "medium");
         let g = &made.state;
         let t = &g.terrain;
         let of = |kind: TileType| t.hexes().filter(|h| *t.get(*h) == kind).collect::<Vec<Hex>>();
@@ -54,9 +55,9 @@ fn sites_are_as_many_as_asked_apart_and_reached() {
 #[test]
 fn every_side_has_as_many_temples_and_ruins_and_a_temple_near_home() {
     for size in ["medium", "huge"] {
+        common::made_all(1..=10, size);
         for seed in 1..=10 {
-            let cfg = config(seed, size);
-            let made = generate(&cfg, UNITS, "units.txt").unwrap();
+            let made = common::made(seed, size);
             let g = &made.state;
             let t = &g.terrain;
             let capitals: Vec<Hex> = g.cities.iter().filter(|c| c.side != Side::Grey).map(|c| c.hex).collect();

@@ -4,7 +4,7 @@
 //! (made with `--headless --save`), the best of `REPLAY_RUNS` (3) runs:
 //!
 //! ```sh
-//! REPLAY_SAVES="a.save b.save" cargo test --release --test replay_speed -- --ignored --nocapture
+//! REPLAY_SAVES="a.save b.save" cargo test --release --test suite replay_speed:: -- --ignored --nocapture
 //! ```
 
 use std::time::Instant;

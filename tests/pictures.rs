@@ -5,7 +5,7 @@
 //! ours, the others' with those of theirs. None of it is the game's: the
 //! rules never see it. No window and no GPU.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

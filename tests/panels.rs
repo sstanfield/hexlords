@@ -4,7 +4,7 @@
 //! beside the map. No window and no GPU: a `Session` on the real assets, fed
 //! what the window would send.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, hover, pixel_of, widget};
 use hexlords::game::Game;

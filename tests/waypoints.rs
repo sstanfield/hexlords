@@ -6,7 +6,7 @@
 //! with a plan is sent on from where it ends (`Order::Onward`), and the
 //! screen keeps it selected to be.
 
-mod common;
+use crate::common;
 
 use hexlords::game::{Game, SelectOutcome};
 use hexlords::options_window::Options;

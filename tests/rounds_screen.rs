@@ -6,7 +6,7 @@
 //! in hotseat each person plans behind the cover, and is shown what
 //! happened.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of, press, push_widget, type_char, widget};
 use hexlords::battle_window::BATTLE_CLOSE_ID;

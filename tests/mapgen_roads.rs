@@ -8,6 +8,7 @@
 //! and every temple and ruin on foot (rivers are no wall any more: bridges
 //! cross them).
 
+use crate::common;
 use hexlords::mapgen::config::Config;
 use hexlords::mapgen::grid::{Grid, pieces};
 use hexlords::mapgen::reach::{MoveClass, ReachClass, reach};
@@ -152,7 +153,7 @@ fn clumps_join_each_capital_to_its_own_and_leave_ground_between() {
     let (mut on_road, mut core) = (Vec::new(), Vec::new());
     for seed in 1..=20 {
         let cfg = config(seed, "medium");
-        let made = generate(&cfg, UNITS, "units.txt").unwrap();
+        let made = common::made(seed, "medium");
         let map = checked(&made, seed);
         let s = Stats::of(&map);
         // Each capital is on a network of its own with some of its cities

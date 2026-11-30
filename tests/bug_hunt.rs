@@ -6,7 +6,7 @@
 //! on water or in another's city; a round of the computer's turns, an
 //! agent's view of the others' defenders, the fog in round 1.
 
-mod common;
+use crate::common;
 
 use common::{assets, click, pixel_of, press, push_widget, type_char};
 use hexlords::game::Game;

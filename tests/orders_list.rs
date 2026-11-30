@@ -4,7 +4,7 @@
 //! a garrison and if it has orders for the turn yet"; T steps through what
 //! needs orders, the Tasks window went).
 
-mod common;
+use crate::common;
 
 use common::{assets, push_widget, type_char};
 use hexlords::game::{Game, StackState, Task};

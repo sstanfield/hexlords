@@ -4,7 +4,7 @@
 //! turn says what waits, and asks first; a battle can be told in a line,
 //! and a temple can bless without asking.
 
-mod common;
+use crate::common;
 
 use common::{assets, choose, click, pixel_of, push_widget, type_char};
 use hexlords::game::Game;

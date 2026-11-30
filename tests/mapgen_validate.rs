@@ -45,7 +45,7 @@ fn small_and_medium_maps_pass_the_hard_checks_with_the_boxes_off_and_on() {
 
 /// The plan's measure of the generator (G7): 50 seeds of each size at 2, 4
 /// and 8 sides, the checkboxes off and on. Slow: run it in release,
-/// `cargo test --release --test mapgen_validate -- --ignored`. (A tiny map
+/// `cargo test --release --test suite mapgen_validate:: -- --ignored`. (A tiny map
 /// with 8 sides has a city a side and nothing between; its land cannot
 /// always be shared out fairly, and it is left out.)
 #[test]

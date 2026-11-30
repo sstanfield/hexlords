@@ -4,6 +4,7 @@
 //! over seeds and sizes, the water and the land's mix are what the config
 //! asks, and the terrain lies as the target map's does.
 
+use crate::common;
 use hexlords::mapgen::config::Config;
 use hexlords::mapgen::stats::Stats;
 use hexlords::mapgen::{check, generate, score};
@@ -79,9 +80,10 @@ fn a_checkbox_without_its_kind_of_unit_stops_the_generator() {
 /// The measures of 20 seeds of a size: each metric's values.
 fn measures(size: &str, seeds: u64) -> Vec<(String, f64, f64, Vec<f64>)> {
     let mut out: Vec<(String, f64, f64, Vec<f64>)> = Vec::new();
+    common::made_all(1..=seeds, size);
     for seed in 1..=seeds {
         let cfg = config(seed, size);
-        let map = generate(&cfg, UNITS, "units.txt").unwrap().map().unwrap();
+        let map = common::made(seed, size).map().unwrap();
         for m in score::terrain(&cfg, &Stats::of(&map)) {
             match out.iter_mut().find(|(n, _, _, _)| *n == m.name) {
                 Some((_, _, _, values)) => values.push(m.value),
@@ -135,8 +137,8 @@ fn mountain_ranges_are_thin() {
     use hexlords::mapgen::grid::steps_from;
     use hexlords::mapgen::relief::DEPTH;
     for seed in 1..=20 {
-        let g = generate(&config(seed, "medium"), UNITS, "units.txt").unwrap().state;
-        let t = &g.terrain;
+        let made = common::made(seed, "medium");
+        let (g, t) = (&made.state, &made.state.terrain);
         let depth = steps_from(g.rows(), g.cols(), t.hexes().filter(|h| *t.get(*h) != TileType::Mountain), |_| true);
         let depths: Vec<u32> =
             t.hexes().filter(|h| *t.get(*h) == TileType::Mountain).filter_map(|h| *depth.get(h)).collect();
@@ -152,7 +154,7 @@ fn mountain_ranges_are_thin() {
 #[test]
 fn rivers_run_to_water_round_the_mountains_and_stay_rivers() {
     for seed in 1..=10 {
-        let made = generate(&config(seed, "medium"), UNITS, "units.txt").unwrap();
+        let made = common::made(seed, "medium");
         let g = &made.state;
         assert!(g.rivers.len() >= 2, "seed {seed}: {} rivers", g.rivers.len());
         for river in &g.rivers {
