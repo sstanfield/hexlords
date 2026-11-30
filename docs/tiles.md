@@ -123,10 +123,12 @@ to it.
 
 ## Units
 
-A unit is drawn as a disc in its side's color, half a hex wide, with the
-picture of its kind on it (`image` in the map's `units.txt`); a stack with
-a commander shows the commander's, and the ring round the disc is silver
-for veterans and gold for elites. Another side's stack shows as a banner
+A unit is drawn as the picture of its kind (`image` in the map's
+`units.txt`), with nothing under it (the owner's word, 2026-11-30: a disc in
+the side's color "for some sets (nato for instance) is mostly covered
+clutter"; the stack's pips below it are in its side's color); a stack with
+a commander shows the commander's, and a ribbon across the picture's top
+left corner is silver for veterans and gold for elites. Another side's stack shows as a banner
 in its color with its size, not as its kind's picture. The game's
 signs are a sword (`militia.png`), a spear (`lightinfantry.png`), a shield
 (`wardens.png`), a helmet with a visor (`heavyinfantry.png`), a bow
@@ -136,11 +138,11 @@ catapult (`siegeengine.png`), a horseshoe (`lightcavalry.png`), a stirrup
 longship with shields along its side (`warship.png`), a round-bellied cog
 (`transport.png`), a feather (`hawkriders.png`) and a pair of wings
 (`wyverns.png`): light, with a dark outline, on nothing, and without a color
-of a side, since the disc has that. `riders.png`, which maps made before
+of a side, since the pips have that. `riders.png`, which maps made before
 the riders were split still name, is the horseshoe too.
 
-A unit's picture is the hex's square like a tile, **with the sign inside the
-disc**: within 0.45 of the middle, where the hex is 1 from its middle to its
+A unit's picture is the hex's square like a tile, **with the sign in the
+middle**: within 0.45 of it, where the hex is 1 from its middle to its
 points (in a 128 pixel picture, within 29 pixels of the middle sideways and
 33 up and down). Its transparent pixels have the outline's color, for the
 same reason as the roads'. A city shows its own picture, never a unit's:
@@ -149,9 +151,9 @@ five over the gate at the bottom of the tile (a stack in the field shows its
 size the same way), so keep that part of a city
 plain enough for them to show.
 
-In the panel under the map the same picture is the unit's icon, on a round
-disc: what is drawn of it is scaled to fit inside the disc's ring, wherever it
-lies in its square, so a picture of a map's own that fills its square (as
+In the panel under the map the same picture is the unit's icon, alone:
+what is drawn of it is scaled to fill the box, wherever it lies in its
+square, so a picture of a map's own that fills its square (as
 `default_unit.png` does) shows whole.
 
 ## No seams

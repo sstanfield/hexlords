@@ -213,8 +213,9 @@ has pressed it the round plays out before you, a stack fighting whoever it
 finds on its way, and your battles are played out in their window as the
 round comes to them.
 
-Your own stack is a disc in your side's color with the sign of its kind (its
-commander's, if it has one); another side's is a banner in its color with
+Your own stack is the sign of its kind (its commander's, if it has one),
+with a pip for each unit on a plate below it, in your side's color, and a
+silver or gold ribbon across its corner for a veteran or an elite; another side's is a banner in its color with
 its size. A city shows itself, not the units in it: its roofs and walls in
 its holder's color (grey for nobody's), and a pip for each unit of its
 garrison on a plate below them (a pennant for your commander). On the minimap a city is a square in its holder's color. The map

@@ -13,7 +13,7 @@
 
 use turbo_ferret::{Image, Size};
 
-use super::map_renderer::{DISC_RADIUS, ELITE_RING, RING_COLOR, VETERAN_RING, level_ring, side_color};
+use super::map_renderer::{DISC_RADIUS, DISC_RING, ELITE_RING, RING_COLOR, VETERAN_RING, side_color};
 use crate::state::Side;
 
 /// How much of the icon the drawn part of the picture spans, across its
@@ -145,7 +145,7 @@ fn disc(side: Side, size: i32) -> Image {
     let size = size.max(0);
     let n = size as usize;
     let outer = size as f32 / 2.0;
-    let (ring, width) = level_ring(1);
+    let (ring, width) = (RING_COLOR, DISC_RING);
     let inner = outer * DISC_RADIUS / (DISC_RADIUS + width);
     let [r, g, b] = side_color(side);
 

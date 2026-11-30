@@ -317,18 +317,18 @@ fn the_panels_show_a_units_level_and_blessing() {
         details.contains(&"Experience 2 (next level at 5); blessed at a temple: +1 strength".to_string()),
         "{details:?}"
     );
-    // On the screen, its slot's icon has a veteran's ring.
+    // On the screen, its slot's icon has a veteran's ribbon.
     let s = common::with_game(&assets(), Size::new(1024, 768), 96, game).unwrap();
     assert_eq!(s.stack(), ["5 \u{b7} 12/12"]);
 }
 
 #[test]
-fn the_ring_says_the_level() {
-    use hexlords::render::map_renderer::{ELITE_RING, RING_COLOR, VETERAN_RING, level_ring};
+fn the_ribbon_says_the_level() {
+    use hexlords::render::map_renderer::{ELITE_RING, VETERAN_RING, level_ribbon};
     use hexlords::render::unit_icon::unit_icon;
-    assert_eq!([1, 2, 3].map(|l| level_ring(l).0), [RING_COLOR, VETERAN_RING, ELITE_RING]);
-    // On the map the ring; on the icon, the ribbon across its top left
-    // corner, in the same color (the owner's word, 2026-11-29).
+    assert_eq!([1, 2, 3].map(level_ribbon), [None, Some(VETERAN_RING), Some(ELITE_RING)]);
+    // On the map and on the icon, the ribbon across its top left corner,
+    // in the same color (the owner's word, 2026-11-29).
     let edge = |level: u8| {
         let icon = unit_icon(None, Side::Red, level, 40);
         let i = (5 * 40 + 5) * 4;
