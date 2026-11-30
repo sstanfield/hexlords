@@ -127,8 +127,8 @@ A unit is drawn as the picture of its kind (`image` in the map's
 `units.txt`), with nothing under it (the owner's word, 2026-11-30: a disc in
 the side's color "for some sets (nato for instance) is mostly covered
 clutter"; the stack's pips below it are in its side's color); a stack with
-a commander shows the commander's, and a ribbon across the picture's top
-left corner is silver for veterans and gold for elites. Another side's stack shows as a banner
+a commander shows the commander's. The map does not mark veterans and
+elites: the panels do, with a silver or gold ribbon. Another side's stack shows as a banner
 in its color with its size, not as its kind's picture: `banner_<side>.png`
 (a pole, a cloth in the side's color, its free end cut in two), or on the
 water `ship_<side>.png` (a ship flying it), one of each for every side and

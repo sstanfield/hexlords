@@ -425,8 +425,8 @@ fn units(_game: &Game) -> Vec<HelpSection> {
                     format!(
                         "Regular, veteran, elite: each level above the first is a point of strength. A unit that \
                      lives through a battle its side won gains a point of experience, two if the odds were \
-                     below {HARD_ODDS}%; {veteran} make a veteran, {elite} elite. A silver ribbon across a \
-                     unit's corner marks a veteran, a gold one elite."
+                     below {HARD_ODDS}%; {veteran} make a veteran, {elite} elite. In the stack's boxes under \
+                     the map, a silver ribbon in a box's corner marks a veteran, a gold one elite."
                     ),
                 ),
                 (

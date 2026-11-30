@@ -214,9 +214,9 @@ finds on its way, and your battles are played out in their window as the
 round comes to them.
 
 Your own stack is the sign of its kind (its commander's, if it has one),
-with a pip for each unit on a plate below it, in your side's color, and a
-silver or gold ribbon across its corner for a veteran or an elite; another side's is a banner in its color (on the water, a ship flying it) with
-its size (on the water, a ship flying it). A city shows itself, not the units in it: its roofs and walls in
+with a pip for each unit on a plate below it, in your side's color;
+another side's is a banner in its color with its size (on the water, a
+ship flying it). A city shows itself, not the units in it: its roofs and walls in
 its holder's color (grey for nobody's), and a pip for each unit of its
 garrison on a plate below them (a pennant for your commander). On the minimap a city is a square in its holder's color. The map
 stops at its edges: the view never shows what is past them.
@@ -227,8 +227,8 @@ side's units, how likely an attack on them is to be won). Below it is the
 selected hex, the one last clicked: its terrain and road, and its units in
 the stack's order, nine places in a row (a commander and eight units), each
 the unit's picture with its strength and the movement points it has left
-(`4 · 6/10`), a silver ribbon across its corner for a veteran and a gold one
-for an elite. Pointing at one opens a box with all about it; clicking it
+(`4 · 6/10`), a silver ribbon in the box's corner for a veteran and a gold
+one for an elite (the map does not mark them). Pointing at one opens a box with all about it; clicking it
 takes it into the selection or out of it (the selected are outlined), and
 the last line is about the selected units. The map takes all the room the
 panel leaves. **Under the minimap** is the selected hex's city: its name,
@@ -321,7 +321,7 @@ battle's window Enter ends the battle and then closes it, as Close and Esc
 do. Every battle you fought, attacking or attacked, can be
 watched again from your log for a few rounds (its Watch button).
 
-Units rise in level from the battles they win: veteran (a silver ribbon across its picture's corner), then
+Units rise in level from the battles they win: veteran (a silver ribbon in the corner of its box under the map), then
 elite (gold), each a point stronger; some cities train their units, which
 come out veterans or elite. A temple blesses the units of a stack that seeks
 its blessing there (B), each unit once: +1 strength or +2 moves. Captains

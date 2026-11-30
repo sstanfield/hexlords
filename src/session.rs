@@ -2456,7 +2456,7 @@ impl Session {
     }
 
     /// The image the `i`th box of the stack shows (0: the leader's): its
-    /// name says which picture it is (`stack_bar::Icons::get`).
+    /// name says which picture it is (`stack_bar::Icons::boxed`).
     pub fn slot_image(&self, i: usize) -> ImageHandle {
         self.stack_bar.image(&self.screen.ui, i)
     }

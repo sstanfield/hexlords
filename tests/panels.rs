@@ -168,9 +168,10 @@ fn the_map_takes_all_the_room_the_panels_leave() {
                 assert!(slot.x >= slots[i - 1].right(), "{w}x{h}: slot {i}");
             }
         }
-        // The icon fills its 40 dp in the slot.
+        // The icon is 40 dp tall, in a picture as wide as the inside of the
+        // slot (its ribbon in the corner).
         let icon = rect(&s, "unit_0_icon");
-        assert_eq!((icon.w, icon.h), (dp(40), dp(40)), "{w}x{h}");
+        assert_eq!((icon.w, icon.h), (slots[1].w - dp(8), dp(40)), "{w}x{h}: {:?} {icon:?}", slots[1]);
         assert!(icon.x >= slots[1].x && icon.right() <= slots[1].right(), "{w}x{h}");
         let next = rect(&s, "next_stack");
         assert!(next.x >= slots[8].right() && next.right() <= map.right() && inside(next), "{w}x{h}: {next:?}");

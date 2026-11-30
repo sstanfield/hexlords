@@ -58,37 +58,11 @@ const NO_BORDER: [f32; 4] = [0.0, 0.0, 0.0, 2.0];
 pub const DISC_RADIUS: f32 = 0.5;
 pub const DISC_RING: f32 = 0.05;
 pub const RING_COLOR: [f32; 4] = [0.08, 0.07, 0.07, 1.0];
-/// A veteran's ribbon, and an elite unit's (or a captain's of level 2 and
-/// 3): silver and gold.
+/// A veteran's ribbon in the panels, and an elite unit's (or a captain's
+/// of level 2 and 3): silver and gold (`unit_icon::ribbon`). The map shows
+/// none.
 pub const VETERAN_RING: [f32; 4] = [0.80, 0.82, 0.86, 1.0];
 pub const ELITE_RING: [f32; 4] = [0.96, 0.76, 0.22, 1.0];
-
-/// The ribbon of a unit of a level on the map: silver for a veteran, gold
-/// for an elite unit (or a captain of level 2 and 3); none below.
-pub fn level_ribbon(level: u8) -> Option<[f32; 4]> {
-    match level {
-        0 | 1 => None,
-        2 => Some(VETERAN_RING),
-        _ => Some(ELITE_RING),
-    }
-}
-
-/// The dark edge round a level's ribbon.
-const RIBBON_EDGE: f32 = 0.04;
-
-/// The corners of a level's ribbon in the hex model, `grow` wider all
-/// round (its edge): a band across the top left corner of the unit's
-/// picture (as in the panels, `unit_icon::ribbon`), its ends cut square.
-fn ribbon(grow: f32) -> [[f32; 2]; 4] {
-    // (Between the lines y - x = NEAR and y - x = FAR, from the top of the
-    // picture's square, at EDGE, to its left side.)
-    const EDGE: f32 = 0.5;
-    const NEAR: f32 = 0.66;
-    const FAR: f32 = 0.82;
-    let at = |x: f32, y: f32| [x, y / HEX_HEIGHT_ADJUST];
-    let (e, g) = (EDGE + grow, grow);
-    [at(EDGE - NEAR + g, e), at(EDGE - FAR - g, e), at(-e, FAR - EDGE + g), at(-e, NEAR - EDGE - g)]
-}
 /// A city shows its own picture, not a unit: its garrison is a pip for each
 /// unit, in its side's color, in rows over the gate, the first unit at the
 /// left of the bottom row. `pip_at` places them; a stack in the field says
@@ -713,13 +687,9 @@ impl MapGeometry {
         }
         // The picture alone, no disc of the side's color under it (the
         // owner's word, 2026-11-30: the circle "for some sets (nato for
-        // instance) is mostly covered clutter"; the pips say whose it is);
-        // a veteran's or an elite's level a ribbon in its corner, silver or
-        // gold, as in the panels.
-        if let Some(color) = level_ribbon(unit.level) {
-            push_shape(&mut self.signs, view, center, variant, &ribbon(RIBBON_EDGE), RING_COLOR);
-            push_shape(&mut self.signs, view, center, variant, &ribbon(0.0), color);
-        }
+        // instance) is mostly covered clutter"; the pips say whose it is),
+        // and no ribbon for its level, which the panels show ("those will
+        // just be distracting and the map icon has very limited detail").
         push_size((&mut self.signs, &mut self.stack_plates), view, center, variant, units.len(), unit.side(), 1.0);
         let image = map.units().kind_of(unit).map_or(UNIT_IMAGE, |kind| kind.image.as_str());
         self.push_picture(view, (center, variant), image);
@@ -1235,26 +1205,28 @@ mod tests {
         assert!(g.signs().meshes().iter().flat_map(|m| &m.vertices).all(|v| v.color != VETERAN_RING));
     }
 
-    /// A veteran's ribbon, silver, across the top left corner of its
-    /// picture, its dark edge under it; an elite unit's gold.
+    /// A veteran's or an elite's stack on the map is drawn as a regular
+    /// one's: no ribbon (the owner's word, 2026-11-30: "You do not need to
+    /// display vet and elite markings on stacks on the map").
     #[test]
-    fn a_veterans_ribbon_is_across_its_pictures_top_left_corner() {
-        for (level, color) in [(2, VETERAN_RING), (3, ELITE_RING)] {
+    fn a_veterans_stack_is_drawn_as_a_regular_ones() {
+        let view = view_at(START);
+        let signs = |level: u8| {
             let mut game = crate::game::grassland();
             let unit = game.map.units().iter().next().map(|u| u.id()).unwrap();
             game.map.unit_mut(unit).unwrap().level = level;
-            let view = view_at(START);
             let g = geometry(&game, &view);
-            let middle = center_of(&view, START);
-            let flat: Vec<&FlatVertex> = g.signs().meshes().iter().flat_map(|m| &m.vertices).collect();
-            let ribbon: Vec<&&FlatVertex> = flat.iter().filter(|v| v.color == color).collect();
-            assert_eq!(ribbon.len(), 4, "level {level}");
-            assert!(ribbon.iter().all(|v| v.pos[0] < middle[0] && v.pos[1] > middle[1]), "top left");
-            assert!(flat.iter().filter(|v| v.color == RING_COLOR).count() >= 4, "its edge");
-            // (The edge first, under it.)
-            let first = flat.iter().position(|v| v.color == color).unwrap();
-            assert!(flat[..first].iter().any(|v| v.color == RING_COLOR));
-        }
+            let flat: Vec<[f32; 6]> = g
+                .signs()
+                .meshes()
+                .iter()
+                .flat_map(|m| &m.vertices)
+                .map(|v| [v.pos[0], v.pos[1], v.color[0], v.color[1], v.color[2], v.color[3]])
+                .collect();
+            flat
+        };
+        assert_eq!(signs(2), signs(1));
+        assert_eq!(signs(3), signs(1));
     }
 
     /// A map of grass with a road along row 10 from a city, over a river.
@@ -1777,27 +1749,6 @@ mod tests {
             black.iter().find(|h| (h[0].pos[0] - cursor[0]).abs() < 1e-4 && (h[0].pos[1] - cursor[1]).abs() < 1e-4);
         let border = on_cursor.expect("the cursor's hex is black")[0].border;
         assert_eq!([border[0], border[1], border[2]], CURSOR_BORDER);
-    }
-
-    #[test]
-    fn a_ribbon_is_cut_where_its_hex_is_cut() {
-        // A veteran in the top row of an odd column: the hex has no upper
-        // half, where the ribbon would be.
-        let mut map = Map::new(20, 20, TileType::Grass).unwrap();
-        let cost = map.acquire_move_cost(crate::state::MoveCost { grass: 1, ..Default::default() });
-        let unit = map.new_unit(Side::Green, "Edge", 0, 1, 5, cost);
-        let hex = Hex::new(0, 1);
-        map.place_unit(unit, hex).unwrap();
-        map.unit_mut(unit).unwrap().level = 2;
-        let mut view = MapView::new(20, 20, Hex::new(1, 1));
-        view.resize(819, 537);
-        let mut g = MapGeometry::new();
-        g.build(&map, &view, &Marks::plain(RANGE_OVERLAY, &|_| false, None));
-        let top = center_of(&view, hex)[1];
-        let ribbon: Vec<&FlatVertex> =
-            g.signs().meshes().iter().flat_map(|m| m.vertices.iter()).filter(|v| v.color == VETERAN_RING).collect();
-        assert_eq!(ribbon.len(), 4);
-        assert!(ribbon.iter().all(|v| v.pos[1] <= top + 1e-6), "the ribbon stays below the map's edge");
     }
 
     #[test]

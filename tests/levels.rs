@@ -317,18 +317,23 @@ fn the_panels_show_a_units_level_and_blessing() {
         details.contains(&"Experience 2 (next level at 5); blessed at a temple: +1 strength".to_string()),
         "{details:?}"
     );
-    // On the screen, its slot's icon has a veteran's ribbon.
+    // On the screen, its box's picture is as wide as the box, a veteran's
+    // ribbon in its corner (the owner's word, 2026-11-30: "move them to
+    // the corner of the button so they are less likely to overwrite the
+    // picture").
     let s = common::with_game(&assets(), Size::new(1024, 768), 96, game).unwrap();
     assert_eq!(s.stack(), ["5 \u{b7} 12/12"]);
+    let shown = (0..9).map(|i| s.slot_image(i)).find(|h| !h.name().is_empty()).unwrap();
+    assert!(shown.name().contains(" 2 false 40 in a box "), "{}", shown.name());
+    assert!(shown.size().w > 40 && shown.size().h == 40, "{:?}", shown.size());
 }
 
 #[test]
 fn the_ribbon_says_the_level() {
-    use hexlords::render::map_renderer::{ELITE_RING, VETERAN_RING, level_ribbon};
+    use hexlords::render::map_renderer::{ELITE_RING, VETERAN_RING};
     use hexlords::render::unit_icon::unit_icon;
-    assert_eq!([1, 2, 3].map(level_ribbon), [None, Some(VETERAN_RING), Some(ELITE_RING)]);
-    // On the map and on the icon, the ribbon across its top left corner,
-    // in the same color (the owner's word, 2026-11-29).
+    // On the icon, the ribbon across its top left corner (the owner's
+    // word, 2026-11-29); the map shows none (2026-11-30).
     let edge = |level: u8| {
         let icon = unit_icon(None, Side::Red, level, 40);
         let i = (5 * 40 + 5) * 4;

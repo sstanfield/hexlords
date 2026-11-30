@@ -382,14 +382,15 @@ and the rules use integers, not floats.
      its side's turn, a commander gets the moves of the fastest unit on its
      hex, if they are more than its own: a captain with riders rides
      (`Map::reset_move_points`).
-   - What shows: a unit has a ribbon across its picture's top left
-     corner, silver for a veteran (or a captain of level 2) and gold for
-     elite (level 3), on the map (no disc under it: the owner, 2026-11-30)
-     and in the panels (the icons are
-     the kind's picture alone, as large as the box lets it be; the owner's
-     word, 2026-11-29: "ditch the circle and give all the space possible to
-     the unit icon"); the
-     panels say its rank, its experience and what it needs for the next
+   - What shows: in the stack's boxes under the map a unit has a ribbon
+     across the box's top left corner, clear of its picture, silver for a
+     veteran (or a captain of level 2) and gold for elite (level 3); in the
+     other panels across its picture's corner. The map marks no level (the
+     owner, 2026-11-30: "those will just be distracting and the map icon has
+     very limited detail"), and no disc is under a unit there. The panels'
+     icons are the kind's picture alone, as large as the box lets it be
+     (the owner's word, 2026-11-29: "ditch the circle and give all the
+     space possible to the unit icon"); the panels say its rank, its experience and what it needs for the next
      level, and its blessing; the log tells of each level, blessing and
      captain. A captain's card in a battle shows its name.
 8. **The end** (decided): a side that has lost all its cities is out of the

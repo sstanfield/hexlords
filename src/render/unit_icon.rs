@@ -124,20 +124,50 @@ fn picture_only((picture, middle, scale): (&Image, [f32; 2], f32), size: i32) ->
 
 /// `icon` with a ribbon across its top left corner, outlined dark: silver
 /// for a veteran (level 2), gold for an elite (3 and up); as it was below.
-pub fn ribbon(mut icon: Image, level: u8) -> Image {
+/// Its size is the icon's height's, however wide the icon is.
+pub fn ribbon(icon: Image, level: u8) -> Image {
+    ribbon_from(icon, level, 0.14)
+}
+
+/// `icon` with a level's ribbon across its top left corner, `near` of its
+/// height from the corner (along the diagonal, the two sides together).
+fn ribbon_from(mut icon: Image, level: u8, near: f32) -> Image {
     let color = match level {
         0 | 1 => return icon,
         2 => VETERAN_RING,
         _ => ELITE_RING,
     };
     let (fill, line) = ([color[0], color[1], color[2]], [RING_COLOR[0], RING_COLOR[1], RING_COLOR[2]]);
-    let s = icon.size.w.max(1) as f32;
+    let s = icon.size.h.max(1) as f32;
     // Across the corner, between two lines at right angles to its diagonal.
     lay_over(&mut icon, |x, y| {
-        let along = (x + y) / s;
-        (0.14..=0.42).contains(&along).then(|| if (0.18..=0.38).contains(&along) { fill } else { line })
+        let along = (x + y) / s - near;
+        (0.0..=0.28).contains(&along).then(|| if (0.04..=0.24).contains(&along) { fill } else { line })
     });
     icon
+}
+
+/// The picture of a stack's box: `icon` (a unit's, of no level: no ribbon
+/// on it) in the middle of an image `width` pixels wide (as wide as the
+/// icon, if that is less), as tall as the icon, and the ribbon of `level`
+/// across that image's top left corner: in the box's corner, clear of the
+/// picture (the owner's word, 2026-11-30: "move them to the corner of the
+/// button so they are less likely to overwrite the picture").
+pub fn in_box(icon: Image, width: i32, level: u8) -> Image {
+    let (w, h) = (icon.size.w.max(0), icon.size.h.max(0));
+    let wide = width.max(w);
+    if icon.rgba.len() < (w * h * 4) as usize {
+        return icon;
+    }
+    let left = ((wide - w) / 2) as usize;
+    let mut rgba = vec![0; (wide * h * 4) as usize];
+    for (y, row) in icon.rgba.chunks_exact(w.max(1) as usize * 4).enumerate().take(h as usize) {
+        let at = (y * wide as usize + left) * 4;
+        rgba[at..at + row.len()].copy_from_slice(row);
+    }
+    // (Nearer the corner than on a square icon: the picture starts only a
+    // few pixels in when the box is narrow.)
+    ribbon_from(Image { size: Size::new(wide, h), rgba }, level, 0.06)
 }
 
 /// A disc of `side`'s color in the dark ring, `size` pixels across.
@@ -508,6 +538,35 @@ mod tests {
         for (x, y) in [(20, 20), (39, 39), (39, 0), (0, 39)] {
             assert_eq!(pixel(&veteran, x, y), pixel(&plain, x, y), "{x}, {y}");
         }
+    }
+
+    /// In a stack's box the picture is in the middle of an image as wide as
+    /// the box, and the ribbon in that image's corner, off the picture.
+    #[test]
+    fn in_a_box_the_ribbon_is_in_the_boxs_corner() {
+        let sign = assets().image("units/lightcavalry.png").unwrap();
+        let plain = unit_icon(Some(&sign), Side::Red, 1, 40);
+        let boxed = in_box(plain.clone(), 70, 2);
+        assert_eq!(boxed.size, Size::new(70, 40));
+        assert_eq!(boxed.rgba.len(), 70 * 40 * 4);
+        let rgb = |c: [f32; 4]| [byte(c[0]), byte(c[1]), byte(c[2]), 255];
+        // The ribbon, at the image's corner, left of the picture.
+        assert_eq!(pixel(&boxed, 4, 3), rgb(VETERAN_RING));
+        // Its dark edge (thinner than a pixel there: partly seen through).
+        let edge = pixel(&boxed, 6, 6);
+        assert_eq!(edge[..3], rgb(RING_COLOR)[..3]);
+        assert!(edge[3] > 200, "{edge:?}");
+        // The picture, untouched, 15 pixels in: the ribbon ends before it.
+        for y in 0..40 {
+            for x in 0..40 {
+                assert_eq!(pixel(&boxed, x + 15, y), pixel(&plain, x, y), "{x}, {y}");
+            }
+        }
+        // Beside it, nothing.
+        assert_eq!(pixel(&boxed, 69, 39)[3], 0);
+        // A regular's: the picture alone; a box narrower than the icon: the icon.
+        assert!(in_box(plain.clone(), 70, 1).rgba.chunks(4).take(15).all(|p| p[3] == 0));
+        assert_eq!(in_box(plain.clone(), 30, 1).rgba, plain.rgba);
     }
 
     /// The sidebar's side in its color, crossed out in red once it is out

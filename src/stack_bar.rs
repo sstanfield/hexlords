@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use turbo_ferret::widgets::ImageWidget;
-use turbo_ferret::{ImageHandle, LayoutParams, Point, Rect, TbId, Ui, Visibility, WidgetId};
+use turbo_ferret::{Image, ImageHandle, LayoutParams, Point, Rect, TbId, Ui, Visibility, WidgetId};
 
 use crate::render::{AssetDirs, PictureSet, unit_icon};
 use crate::state::{DEFAULT_UNIT_IMAGE, MAX_STACK, Map, Side, Unit, UnitId};
@@ -93,11 +93,14 @@ pub struct Icons {
     viewer: Option<Side>,
     /// By the key, and whether the unit is another side's.
     made: HashMap<(IconKey, bool), ImageHandle>,
+    /// The boxes' pictures, by the key, whether the unit is another side's,
+    /// and how wide (`Icons::boxed`).
+    boxed: HashMap<(IconKey, bool, i32), ImageHandle>,
 }
 
 impl Icons {
     pub fn new(assets: &Path, map_assets: Option<&Path>) -> Icons {
-        Icons { assets: AssetDirs::new(assets, map_assets), viewer: None, made: HashMap::new() }
+        Icons { assets: AssetDirs::new(assets, map_assets), viewer: None, made: HashMap::new(), boxed: HashMap::new() }
     }
 
     /// Draw the units with the set of pictures `set` (none: as the asset
@@ -106,6 +109,7 @@ impl Icons {
         if self.assets.set() != set {
             self.assets = self.assets.clone().with_set(set);
             self.made.clear();
+            self.boxed.clear();
         }
     }
 
@@ -135,18 +139,47 @@ impl Icons {
         if let Some(handle) = self.made.get(&(key.clone(), theirs)) {
             return handle.clone();
         }
-        let (image, side, level, defending) = key;
-        let picture = self.assets.image_as(image, theirs).or_else(|_| self.assets.image_as(DEFAULT_UNIT_IMAGE, theirs));
-        let size = ui.dimension_converter().dp_to_px(ICON_DP);
-        let mut icon = unit_icon(picture.as_ref().ok().map(|(picture, _)| picture), *side, *level, size);
-        if *defending {
-            icon = crate::render::unit_icon::defender_badge(icon);
-        }
-        let file = picture.map_or("no picture".to_string(), |(_, file)| file.display().to_string());
+        let (icon, file) = self.draw(ui, key, theirs, None);
+        let (_, side, level, defending) = key;
+        let size = icon.size.h;
         let name = format!("unit icon {file} {side:?} {level} {defending} {size}");
         let handle = ui.image_from_pixels(&name, icon.size, &icon.rgba);
         self.made.insert((key.clone(), theirs), handle.clone());
         handle
+    }
+
+    /// The picture of a stack's box: the icon as [`Icons::get`] draws it,
+    /// in the middle of an image `width` pixels wide, its ribbon in that
+    /// image's corner (`unit_icon::in_box`).
+    pub fn boxed(&mut self, ui: &mut Ui, key: &IconKey, width: i32) -> ImageHandle {
+        let theirs = self.theirs(key.1);
+        if let Some(handle) = self.boxed.get(&(key.clone(), theirs, width)) {
+            return handle.clone();
+        }
+        let (icon, file) = self.draw(ui, key, theirs, Some(width));
+        let (_, side, level, defending) = key;
+        let size = icon.size.h;
+        let name = format!("unit icon {file} {side:?} {level} {defending} {size} in a box {width}");
+        let handle = ui.image_from_pixels(&name, icon.size, &icon.rgba);
+        self.boxed.insert((key.clone(), theirs, width), handle.clone());
+        handle
+    }
+
+    /// The icon of `key` and the file of its picture: square, its ribbon
+    /// on it; or, `in_box` of a width, in a box's image of that width.
+    fn draw(&self, ui: &Ui, key: &IconKey, theirs: bool, in_box: Option<i32>) -> (Image, String) {
+        let (image, side, level, defending) = key;
+        let picture = self.assets.image_as(image, theirs).or_else(|_| self.assets.image_as(DEFAULT_UNIT_IMAGE, theirs));
+        let size = ui.dimension_converter().dp_to_px(ICON_DP);
+        let drawn = picture.as_ref().ok().map(|(picture, _)| picture);
+        let mut icon = unit_icon(drawn, *side, if in_box.is_some() { 1 } else { *level }, size);
+        if *defending {
+            icon = unit_icon::defender_badge(icon);
+        }
+        if let Some(width) = in_box {
+            icon = unit_icon::in_box(icon, width, *level);
+        }
+        (icon, picture.map_or("no picture".to_string(), |(_, file)| file.display().to_string()))
     }
 }
 
@@ -225,6 +258,8 @@ pub struct StackBar {
     slots: Vec<Slot>,
     tip: WidgetId,
     tip_lines: Vec<Text>,
+    /// How wide the boxes' pictures are, in pixels: the inside of a box.
+    picture_w: i32,
 }
 
 impl StackBar {
@@ -242,12 +277,12 @@ impl StackBar {
         let tip_lines = (0..TIP_LINES)
             .map(|i| Ok(Text { widget: find(ui, &format!("tip_{i}"))?, text: String::new() }))
             .collect::<Result<_, String>>()?;
-        Ok(StackBar { row, slots, tip, tip_lines })
+        Ok(StackBar { row, slots, tip, tip_lines, picture_w: 0 })
     }
 
     /// Size the boxes to fit `room` pixels across (as wide as they are
     /// meant to be, or less), in a row no wider than `max_w`.
-    pub fn size(&self, ui: &mut Ui, room: i32, max_w: i32) {
+    pub fn size(&mut self, ui: &mut Ui, room: i32, max_w: i32) {
         let dp = |ui: &Ui, dp: i32| ui.dimension_converter().dp_to_px(dp);
         let gap = dp(ui, SLOT_SPACING_DP);
         let boxes = self.slots.len() as i32;
@@ -256,11 +291,20 @@ impl StackBar {
         // (Inside the box's padding and its layout's: 8 dp each side.)
         let inside = (slot_w - dp(ui, 16)).max(0);
         let icon = dp(ui, ICON_DP).min(inside);
+        // The picture is as wide as the inside of the box, its ribbon in the
+        // corner (where the box is narrower than the icon: the icon, made
+        // smaller).
+        let picture_w = inside.max(dp(ui, ICON_DP));
+        if picture_w != self.picture_w {
+            self.picture_w = picture_w;
+            self.forget();
+        }
+        let shown_w = if inside >= dp(ui, ICON_DP) { inside } else { icon };
         for slot in &self.slots {
             let mut lp = LayoutParams::default();
             lp.set_width(slot_w);
             ui.set_layout_params(slot.button, Some(lp));
-            ui.set_layout_params(slot.icon, Some(LayoutParams::fixed(icon, icon)));
+            ui.set_layout_params(slot.icon, Some(LayoutParams::fixed(shown_w, icon)));
             // The numbers are cut short, not the box made wider, when it is
             // narrow.
             let numbers = LayoutParams { min_w: Some(0), max_w: Some(inside), ..LayoutParams::default() };
@@ -277,7 +321,8 @@ impl StackBar {
             let unit = shows.get(i).and_then(Option::as_ref);
             let key = unit.map(|u| (u.icon.clone(), icons.theirs(u.icon.1)));
             if slot.shows != key {
-                let handle = key.as_ref().map_or(ImageHandle::default(), |(key, _)| icons.get(ui, key));
+                let handle =
+                    key.as_ref().map_or(ImageHandle::default(), |(key, _)| icons.boxed(ui, key, self.picture_w));
                 ui.with_widget::<ImageWidget, _>(slot.icon, |w, cx| w.set_image(cx, handle));
                 slot.shows = key;
             }
