@@ -354,3 +354,95 @@ fn the_view_goes_to_what_is_seen_of_a_way_and_not_into_the_fog() {
     let none = hexlords::game::Sight::by_hand(&game.map, &|_| false, None, Vec::new());
     assert_eq!(hexlords::showing::view_on(&way, &none), None);
 }
+
+/// The owner (2026-11-30): "The battle screen often open before units move
+/// which is confusing. Also the results can be on the map before the battle
+/// screen finishes giving away the battle." The attackers are shown going up
+/// to the city, the battle opens there with the map as it was (its holder,
+/// its garrison), and once its window closes the winners step in.
+#[test]
+fn an_attack_goes_up_to_the_city_before_its_battle_and_the_map_keeps_the_outcome_until_it_is_over() {
+    let (mut red, mut levy) = (Vec::new(), None);
+    let bluemoor = Hex::new(5, 20);
+    let mut s = session(game(Fog::Off, "passive", |g| {
+        red = (0..3).map(|_| put(g, Side::Red, "soldiers", Hex::new(5, 15))).collect();
+        levy = Some(put(g, Side::Blue, "levy", bluemoor));
+    }));
+    let levy = levy.unwrap();
+    click_hex(&mut s, Hex::new(5, 15));
+    click_hex(&mut s, bluemoor);
+    let game = &s.screen.game;
+    assert_eq!(game.map.city_at(bluemoor).map(|c| c.side), Some(Side::Red), "the game has it taken at once");
+    assert!(game.map.units().get(levy).is_none());
+    // As it was: blue's, its levy in it.
+    let before = |s: &Session| {
+        let map = s.shown_map()?;
+        Some((map.city_at(bluemoor).map(|c| c.side), map.units().get(levy).is_some()))
+    };
+    s.frame(1000);
+    assert!(s.battle().is_none(), "no battle before they get there");
+    assert_eq!(before(&s), Some((Some(Side::Blue), true)), "the map as it was");
+    let shown = going(&s);
+    assert!(shown.len() == 1 && shown[0].0 == red && shown[0].1 == Hex::new(5, 15), "they set off: {shown:?}");
+    // There, beside the city: the battle, the map still as it was.
+    s.frame(1000 + WAY_MS + 1);
+    assert!(s.battle().is_some(), "the battle opens once they are beside it");
+    assert_eq!(going(&s), [(red.clone(), Hex::new(5, 19))], "they wait beside the city");
+    assert_eq!(before(&s), Some((Some(Side::Blue), true)));
+    let mut t = 1000 + WAY_MS + 1;
+    while s.battle().is_some_and(|b| !b.done()) && t < 120_000 {
+        t += 50;
+        s.frame(t);
+    }
+    assert_eq!(before(&s), Some((Some(Side::Blue), true)), "until its window is closed");
+    assert!(common::press(&mut s, turbo_ferret::SpecialKey::Enter));
+    s.pump();
+    // Closed: they step in, and the map is the game's.
+    t += 50;
+    s.frame(t);
+    assert_eq!(before(&s), None);
+    let shown = going(&s);
+    assert!(shown.len() == 1 && shown[0].0 == red, "they step in: {shown:?}");
+    s.frame(t + WAY_MS + 1);
+    assert!(going(&s).is_empty());
+}
+
+/// While watched, the game keeps the map as it was just before each battle
+/// (for the screen to show the battle on), given once with the events;
+/// unwatched, and in an agent's view, nothing.
+#[test]
+fn a_watched_game_keeps_the_map_as_it_was_before_each_battle() {
+    let (mut red, mut levy) = (Vec::new(), None);
+    let bluemoor = Hex::new(5, 20);
+    let mut game = game(Fog::Off, "passive", |g| {
+        red = (0..3).map(|_| put(g, Side::Red, "soldiers", Hex::new(5, 19))).collect();
+        levy = Some(put(g, Side::Blue, "levy", bluemoor));
+    });
+    let levy = levy.unwrap();
+    game.watch(true);
+    game.apply(Order::Move { units: red.clone(), to: bluemoor }).unwrap();
+    let happened = game.take_happened();
+    let record = happened.iter().find_map(|(r, e)| matches!(e, Event::Battle { .. }).then_some(*r)).flatten();
+    let maps = game.take_battle_maps();
+    assert_eq!(maps.len(), 1);
+    assert_eq!(Some(maps[0].0), record, "with its battle's record");
+    let before = &maps[0].1;
+    assert!(before.units().get(levy).is_some() && game.map.units().get(levy).is_none());
+    assert_eq!(before.city_at(bluemoor).map(|c| c.side), Some(Side::Blue));
+    assert!(game.take_battle_maps().is_empty(), "once");
+    assert!(game.view_for(Side::Red).take_battle_maps().is_empty());
+    // Not taken, they go with the next events.
+    let mut other = self::game(Fog::Off, "passive", |g| {
+        put(g, Side::Red, "soldiers", Hex::new(5, 19));
+        put(g, Side::Blue, "levy", bluemoor);
+    });
+    let attackers = other.map.units_at(Hex::new(5, 19)).to_vec();
+    other.watch(true);
+    other.apply(Order::Move { units: attackers, to: bluemoor }).unwrap();
+    other.take_happened();
+    other.take_happened();
+    assert!(other.take_battle_maps().is_empty());
+    // Unwatched: none kept.
+    other.watch(false);
+    assert!(other.take_battle_maps().is_empty());
+}

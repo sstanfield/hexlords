@@ -356,7 +356,9 @@ impl<S: Scene> App<S> {
         // The minimap's picture is drawn into its own target, before the frame's
         // pass begins.
         let sight = scene.sight();
-        self.minimap_renderer.update(ctx, &self.pipelines, (&screen.game.map, sight), &screen.mini_view, dirty);
+        // (The map as it was before a battle still to be shown, if one is.)
+        let map = scene.shown_map().unwrap_or(&screen.game.map);
+        self.minimap_renderer.update(ctx, &self.pipelines, (map, sight), &screen.mini_view, dirty);
 
         let (r, g, b, a) = CLEAR_COLOR;
         ctx.begin_pass(target, PassAction::clear_color(r, g, b, a));
@@ -374,7 +376,7 @@ impl<S: Scene> App<S> {
                 rings: &rings,
                 flash: scene.flash(),
             };
-            self.map_renderer.draw(ctx, &self.pipelines, &screen.game.map, &screen.view, &marks);
+            self.map_renderer.draw(ctx, &self.pipelines, map, &screen.view, &marks);
         }
         if set_viewport(ctx, screen.minimap_rect(), framebuffer) {
             // What production marks (rings, a line), then the battles, then

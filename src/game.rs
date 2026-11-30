@@ -754,6 +754,16 @@ pub struct Game {
     /// the history if it has one; `None` while nobody watches (without a
     /// window, nothing is kept).
     watched: Option<Vec<(Option<usize>, Event)>>,
+    /// While watched: the map as it was just before each battle of the
+    /// order being carried out (`fought`'s, in order), then with its
+    /// record; and those of the events last taken (`take_battle_maps`), for
+    /// a screen to show the battle on the map as it was (the owner's word,
+    /// 2026-11-30: "the results can be on the map before the battle screen
+    /// finishes giving away the battle"). Not the game's state: no digest,
+    /// no save.
+    before_battle: Vec<Map>,
+    battle_maps: Vec<(usize, Map)>,
+    happened_maps: Vec<(usize, Map)>,
     /// After a battle won by a stack with no commander against the odds:
     /// its side, and the hex its captain would rise on.
     emerging: Option<(Side, Hex)>,
@@ -901,6 +911,9 @@ impl Game {
             fights: Vec::new(),
             fought: Vec::new(),
             watched: None,
+            before_battle: Vec::new(),
+            battle_maps: Vec::new(),
+            happened_maps: Vec::new(),
             emerging: None,
             promoted: Vec::new(),
             setup,
@@ -1173,6 +1186,10 @@ impl Game {
             let record = self.history.len();
             if let Some(watched) = &mut self.watched {
                 watched.push((kept.then_some(record), event.clone()));
+                if matches!(event, Event::Battle { .. }) && !self.before_battle.is_empty() {
+                    let map = self.before_battle.remove(0);
+                    self.battle_maps.push((record, map));
+                }
             }
             if !kept {
                 continue;
@@ -1191,6 +1208,9 @@ impl Game {
     pub fn watch(&mut self, on: bool) {
         if on != self.watched.is_some() {
             self.watched = on.then(Vec::new);
+        }
+        if !on {
+            (self.before_battle, self.battle_maps, self.happened_maps) = (Vec::new(), Vec::new(), Vec::new());
         }
     }
 
@@ -1399,7 +1419,15 @@ impl Game {
     /// the events of each order carried out, in their order, each with its
     /// record in the history (`history`) if it has one.
     pub fn take_happened(&mut self) -> Vec<(Option<usize>, Event)> {
+        self.happened_maps = std::mem::take(&mut self.battle_maps);
         self.watched.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// The map as it was just before each battle of the events
+    /// `take_happened` gave last, with the battle's record: once (the
+    /// next `take_happened` drops what was not taken).
+    pub fn take_battle_maps(&mut self) -> Vec<(usize, Map)> {
+        std::mem::take(&mut self.happened_maps)
     }
 
     /// The battle of the history's record `record`, to be watched again, if
@@ -2799,6 +2827,10 @@ impl Game {
         // How likely the attackers were to win (asked with a chance of its
         // own: the game's is not touched).
         let odds = self.battle_odds(attackers, at).unwrap_or(100);
+        // (The map as it was, for a screen that watches.)
+        if self.watched.is_some() {
+            self.before_battle.push(self.map.clone());
+        }
         let battle = combat::fight(&a, &d, &self.setup.combat, &mut self.rng);
         // As it was, to be watched again.
         let defending: Vec<UnitId> = d.iter().map(|f| f.unit).collect();
@@ -3965,6 +3997,9 @@ impl Game {
             fights: Vec::new(),
             fought: Vec::new(),
             watched: None,
+            before_battle: Vec::new(),
+            battle_maps: Vec::new(),
+            happened_maps: Vec::new(),
             emerging: self.emerging,
             promoted: self.promoted.clone(),
             trail: mine(&self.trail),

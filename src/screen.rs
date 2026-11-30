@@ -831,6 +831,12 @@ pub trait Scene {
         crate::render::MiniMarks::default()
     }
 
+    /// The map to draw, if not the game's: in the game, the map as it was
+    /// before a battle still to be shown in its window.
+    fn shown_map(&self) -> Option<&crate::state::Map> {
+        None
+    }
+
     /// The stacks shown going from hex to hex: in the game, the moves being
     /// shown.
     fn moving(&self) -> Vec<crate::render::Moving> {

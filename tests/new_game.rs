@@ -384,16 +384,25 @@ fn the_end_waits_for_the_battle_that_ended_it_to_be_played_out() {
     let p = common::pixel_of(&s, Hex::new(5, 9));
     click(&mut s, p);
     assert_eq!(s.screen.game.winner(), Some(Side::Red));
-    // The battle plays out first.
-    assert!(s.battle().is_some_and(|b| !b.done()));
-    s.frame(0);
-    assert!(!exists(&s, GAME_OVER_ID), "not while the battle plays");
+    // The riders go up to the city, then the battle plays out first.
     let mut t = 0;
+    while s.battle().is_none() && t < 60_000 {
+        assert!(!exists(&s, GAME_OVER_ID), "not before the battle");
+        t += 100;
+        s.frame(t);
+    }
+    assert!(s.battle().is_some_and(|b| !b.done()));
+    assert!(!exists(&s, GAME_OVER_ID), "not while the battle plays");
     while s.battle().is_some_and(|b| !b.done()) && t < 60_000 {
         t += 100;
         s.frame(t);
     }
-    s.frame(t + 100);
+    // Played out and closed, the riders step into the city: then it says.
+    assert!(common::press(&mut s, turbo_ferret::SpecialKey::Enter));
+    while !exists(&s, GAME_OVER_ID) && t < 60_000 {
+        t += 100;
+        s.frame(t);
+    }
     assert!(exists(&s, GAME_OVER_ID), "once it is over");
 }
 

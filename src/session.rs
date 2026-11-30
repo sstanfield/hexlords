@@ -49,7 +49,7 @@ use crate::setup::Controller;
 use crate::showing::{Going, Now, Showing, Shown};
 use crate::stack_bar::{self, BoxShows, IconKey, Icons, StackBar};
 use crate::state::scenario::side_name;
-use crate::state::{CityId, DEFAULT_UNIT_IMAGE, Hex, MAX_QUEUE, Patrol, QueueEnd, QueueItem, Sends, Side, UnitId};
+use crate::state::{CityId, DEFAULT_UNIT_IMAGE, Hex, MAX_QUEUE, Map, Patrol, QueueEnd, QueueItem, Sends, Side, UnitId};
 use crate::temple_window::{self, TempleWindow};
 use crate::{about, guide};
 
@@ -665,6 +665,11 @@ pub struct Session {
     /// tick of it is shown again, what the person saw after it.
     round_before: Vec<(Side, Sight)>,
     replay_after: Option<Sight>,
+    /// The map as it was before each battle still to be shown, by its
+    /// record (`shown_map`); and the battle whose map the minimap was last
+    /// drawn from.
+    battle_maps: Vec<(usize, Map)>,
+    drawn_battle: Option<usize>,
     /// What is to be shown now is a tick of a round: its stacks go together.
     together: bool,
     /// The round and the side whose turn last began at its capital: a
@@ -876,6 +881,8 @@ impl Session {
             round_live: false,
             round_before: Vec::new(),
             replay_after: None,
+            battle_maps: Vec::new(),
+            drawn_battle: None,
             together: false,
             began_at_capital: None,
             replays: Vec::new(),
@@ -1227,7 +1234,7 @@ impl Session {
             self.given += 1;
             // (What the person sees is worked out once a frame: the
             // computer's moves do not open it up.)
-            let happened = self.screen.game.take_happened();
+            let happened = self.take_happened();
             self.show_happened(happened, None);
             if over {
                 self.given = 0;
@@ -1269,7 +1276,7 @@ impl Session {
             if !self.screen.game.playing_out() {
                 self.keep_replay(None);
             }
-            let happened = self.screen.game.take_happened();
+            let happened = self.take_happened();
             let sights = self.others_sights();
             self.round_shown.push((happened.clone(), sights));
             self.together = true;
@@ -1796,7 +1803,7 @@ impl Session {
     fn see(&mut self) {
         self.take_orders();
         self.keep();
-        let happened = self.screen.game.take_happened();
+        let happened = self.take_happened();
         self.see_what(happened);
     }
 
@@ -2100,6 +2107,24 @@ impl Session {
         }
     }
 
+    /// What happened since this was last asked (`Game::take_happened`),
+    /// and the map as it was before each of its battles, kept to show the
+    /// battle on (`Scene::shown_map`).
+    fn take_happened(&mut self) -> Vec<(Option<usize>, Event)> {
+        let happened = self.screen.game.take_happened();
+        self.battle_maps.extend(self.screen.game.take_battle_maps());
+        happened
+    }
+
+    /// The map as it was before the battle shown now or next, while it is
+    /// to be shown: what the screen draws, so that the battle's outcome is
+    /// not on the map before its window has played it out (the owner's
+    /// word, 2026-11-30).
+    pub fn shown_map(&self) -> Option<&Map> {
+        let next = self.showing.next_battle()?;
+        self.battle_maps.iter().find(|(record, _)| *record == next).map(|(_, map)| map)
+    }
+
     /// As `see`, with what happened (`Game::take_happened`) already taken.
     fn see_what(&mut self, happened: Vec<(Option<usize>, Event)>) {
         let game = &self.screen.game;
@@ -2185,6 +2210,9 @@ impl Session {
         if shown.iter().any(|s| matches!(s, Shown::Going(_))) {
             self.shown_sight = None;
         }
+        // An attack: up to the hex, the battle, then into it.
+        let game = &self.screen.game;
+        shown = crate::showing::approach(shown, &|record| game.fight(record).map(|f| f.at));
         // In rounds, a beat of the round that plays out: its stacks go at
         // the same time (those between two battles, together).
         if self.together {
@@ -2193,12 +2221,32 @@ impl Session {
         for shown in shown {
             self.showing.push(shown, before);
         }
+        // An order of the person's own: its battle opens now, if nothing is
+        // to be shown before it (the stack went up to the hex from beside
+        // it, or moves are not shown).
+        if self.can_act() && !self.together && self.showing.battle_first() {
+            let now = self.now;
+            self.show(now);
+        }
     }
 
     /// Show what is to be shown at `now_ms` (Options: moves shown): the
     /// stacks going (the map brought to them, when the computer plays), the
     /// land opening up as the person's go, a battle in its window.
     fn show(&mut self, now_ms: u64) {
+        self.show_now(now_ms);
+        // The maps of the battles shown are let go; the minimap is drawn
+        // again when the map it shows (a battle's, or the game's) changes.
+        let next = self.showing.next_battle();
+        self.battle_maps.retain(|(record, _)| next.is_some_and(|n| *record >= n));
+        let drawn = self.shown_map().map(|_| next.unwrap_or_default());
+        if drawn != self.drawn_battle {
+            self.drawn_battle = drawn;
+            self.screen.redraw_minimap();
+        }
+    }
+
+    fn show_now(&mut self, now_ms: u64) {
         loop {
             match self.showing.tick(now_ms) {
                 Now::Idle | Now::Going(None) | Now::Together(None) => break,
@@ -3811,10 +3859,11 @@ impl Session {
                 let game = &self.screen.game;
                 self.shown = game.selected().and_then(|id| game.map.units().get(id)).map_or(hex, |u| u.pos());
             }
-            SelectOutcome::Fought(_) => {
-                self.tell_battle(before);
-                self.after_move(hex, &sent);
-            }
+            // (The battle is shown as the computer's are: the stack goes
+            // up to the hex first, then its window opens, `show`; it once
+            // opened at once, before the stack was seen to go, the owner,
+            // 2026-11-30.)
+            SelectOutcome::Fought(_) => self.after_move(hex, &sent),
             // Onto a temple: does the stack seek its blessing? (Options: it
             // does, unasked.)
             // In rounds, a plan: nothing has moved.
@@ -5814,6 +5863,10 @@ impl Scene for Session {
     }
 
     /// The selected unit shows on its hex, over the others of its stack.
+    fn shown_map(&self) -> Option<&Map> {
+        Session::shown_map(self)
+    }
+
     fn front_unit(&self) -> Option<UnitId> {
         self.screen.game.selected()
     }
@@ -5881,7 +5934,9 @@ impl Scene for Session {
     }
 
     fn moving(&self) -> Vec<crate::render::Moving> {
-        self.showing.moving(&self.screen.game.map, &self.screen.view, self.now)
+        // (On the map drawn: a battle's, before it, if one is to be shown.)
+        let map = Session::shown_map(self).unwrap_or(&self.screen.game.map);
+        self.showing.moving(map, &self.screen.view, self.now)
     }
 }
 
