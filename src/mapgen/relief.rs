@@ -255,7 +255,10 @@ pub fn relief(g: &mut Gen, cfg: &Config, land_hexes: usize) {
         if got.abs_diff(mountains) * 400 <= land_hexes.max(1) {
             break;
         }
-        n = ((n as f64 * mountains as f64 / got.max(1) as f64).round() as usize).clamp(mountains, inland.len());
+        // (A quota past the land inland can hold: all of it, at most; the
+        // clamp's least was once more than its most, and panicked.)
+        let least = mountains.min(inland.len());
+        n = ((n as f64 * mountains as f64 / got.max(1) as f64).round() as usize).clamp(least, inland.len());
     }
     lay(g, best.1);
     let placed = g.terrain.cells().iter().filter(|t| **t == TileType::Hill).count();

@@ -199,8 +199,10 @@ pub fn parse_units(text: &str) -> Result<Vec<UnitKind>, ScenarioError> {
             match key {
                 "name" => kind.name = value.to_string(),
                 "image" => {
+                    // (Nor a drive, `C:`: on Windows a path joined to one
+                    // leaves the asset directory, as the sets' do.)
                     let bad = value.starts_with('/')
-                        || value.contains('\\')
+                        || value.contains(['\\', ':'])
                         || value.split('/').any(|part| part.is_empty() || part == "." || part == "..");
                     if bad {
                         return error(

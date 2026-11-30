@@ -196,3 +196,31 @@ fn every_layout_and_preset_makes_a_map() {
         }
     }
 }
+
+/// From the review (2026-11-30): settings the generator could not make a
+/// map of, or that made one the game cannot read, are refused when set; and
+/// a mountain share past the land inland is laid as far as it goes, with no
+/// panic.
+#[test]
+fn settings_out_of_bounds_are_refused_and_too_many_mountains_do_not_panic() {
+    let mut c = config(1, "small");
+    assert!(c.set("side_colours", "red,red").unwrap_err().contains("twice"));
+    assert!(c.set("side_colours", "red,blue").is_ok());
+    assert!(c.set("density", "0").is_err() && c.set("density", "-1").is_err());
+    assert!(c.set("max_bridge", "100000").is_err() && c.set("max_bridge", "8").is_ok());
+    assert!(c.set("city_min_gap", "4000000000").is_ok(), "capped, not refused");
+    let mut c = config(2, "small");
+    c.set("mix", "grass 0 mountain 100").unwrap();
+    c.set("attempts", "1").unwrap();
+    let _ = generate(&c, UNITS, "units.txt");
+}
+
+/// A unit's picture with a drive in its path (`C:`) is refused, as one
+/// going up out of the assets is.
+#[test]
+fn a_units_image_with_a_drive_is_refused() {
+    let terrain = format!("20\n20\n{}\n", vec!["g".repeat(20); 20].join("\n"));
+    let units = "unit a\nname A\nimage C:units/a.png\nstrength 1\nmoves 12\nenter grass 2\n";
+    let why = hexlords::state::scenario::parse(&terrain, Some(units), None).unwrap_err();
+    assert!(format!("{why:?}").contains("an image is a path inside an asset directory"), "{why:?}");
+}

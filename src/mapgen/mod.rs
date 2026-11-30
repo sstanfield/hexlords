@@ -153,12 +153,22 @@ pub fn generate(config: &Config, units: &str, template: &str) -> Result<Generate
     };
     let mut passed: Vec<Generated> = Vec::new();
     let mut failed: Option<Generated> = None;
+    // (A try whose terrain had no room for what it asked, the capitals'
+    // places, say, is a try that failed: the next seed may have it. It
+    // once ended the tries, and a batch, there.)
+    let mut unmade: Option<String> = None;
     for attempt in 0..config.attempts.max(1) {
         let mut cfg = config.clone();
         if attempt > 0 {
             cfg.seed = rng::mix(config.seed ^ rng::mix(u64::from(attempt)));
         }
-        let mut made = make(&cfg, &plan, (&kinds, units))?;
+        let mut made = match make(&cfg, &plan, (&kinds, units)) {
+            Ok(made) => made,
+            Err(why) => {
+                unmade = Some(why);
+                continue;
+            }
+        };
         made.attempts = attempt + 1;
         made.failures = validate::hard(&made);
         made.score =
@@ -174,7 +184,7 @@ pub fn generate(config: &Config, units: &str, template: &str) -> Result<Generate
     }
     let tries = passed.last().map_or(config.attempts.max(1), |m| m.attempts);
     let best = passed.into_iter().min_by(|a, b| a.score.total_cmp(&b.score)).or(failed);
-    let mut made = best.ok_or("no map was made")?;
+    let mut made = best.ok_or_else(|| unmade.unwrap_or_else(|| "no map was made".to_string()))?;
     made.attempts = made.attempts.max(1).max(if wanted > 1 { tries } else { 0 });
     Ok(made)
 }

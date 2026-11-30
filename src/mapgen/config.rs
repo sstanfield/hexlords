@@ -259,6 +259,11 @@ fn number(key: &str, value: &str) -> Result<f64, String> {
     value.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or(format!("{key}: \"{value}\" is not a number"))
 }
 
+/// The longest bridge (or pass) a config may ask for, and the widest gap
+/// between cities (more than any map is across).
+const MAX_BRIDGE: u32 = 20;
+const MAX_GAP: u32 = 600;
+
 fn whole(key: &str, value: &str) -> Result<u32, String> {
     value.parse::<u32>().map_err(|_| format!("{key}: \"{value}\" is not a whole number"))
 }
@@ -386,13 +391,24 @@ impl Config {
                 if sides.len() < 2 || sides.len() > 8 {
                     return Err(format!("{k}: from 2 to 8 sides"));
                 }
+                // (A side twice is two capitals of one side, which the game
+                // does not read.)
+                if sides.iter().enumerate().any(|(i, s)| sides[..i].contains(s)) {
+                    return Err(format!("{k}: a side named twice"));
+                }
                 self.sides = sides.len() as u8;
                 self.colours = sides;
             }
             "cities" => self.cities = Some(whole(k, value)?),
             "cities_per_side" => self.cities_per_side = whole(k, value)?,
             "density" => {
-                self.density = Some(if let Ok(n) = value.parse::<f64>() { n } else { named(k, value, &DENSITIES)? });
+                let n = if let Ok(n) = value.parse::<f64>() { n } else { named(k, value, &DENSITIES)? };
+                // (None, or less: no city's cell has room, and every try
+                // asks for more cities than there are hexes.)
+                if !(n > 0.0 && n.is_finite()) {
+                    return Err(format!("{k}: more than 0"));
+                }
+                self.density = Some(n);
             }
             "size" => {
                 self.size = Some(if let Some((r, c)) = value.split_once('x') {
@@ -432,7 +448,7 @@ impl Config {
                 let (a, b) = value.split_once("..").unwrap_or((value, value));
                 self.river_width = (whole(k, a)?, whole(k, b)?);
             }
-            "city_min_gap" => self.city_min_gap = Some(whole(k, value)?),
+            "city_min_gap" => self.city_min_gap = Some(whole(k, value)?.min(MAX_GAP)),
             "city_gap_target" => self.city_gap_target = Some(number(k, value)?),
             "coastal_cities" => self.coastal_cities = number(k, value)?,
             "edge_margin" => self.edge_margin = whole(k, value)?,
@@ -467,7 +483,16 @@ impl Config {
             "roads" => self.roads = named(k, value, &ROADS)?,
             "road_loops" => self.road_loops = number(k, value)?,
             "bridges" => self.bridges = on_off(k, value)?,
-            "max_bridge" => self.max_bridge = whole(k, value)?,
+            "max_bridge" => {
+                // (Each road search keeps a state for every hex and every
+                // length of a bridge so far: a long one is the map's size
+                // many times over.)
+                let n = whole(k, value)?;
+                if n > MAX_BRIDGE {
+                    return Err(format!("{k}: at most {MAX_BRIDGE}"));
+                }
+                self.max_bridge = n;
+            }
             "passes" => self.passes = amount(k, value)?,
             "sea_cities" => self.sea_cities = on_off(k, if value.is_empty() { "on" } else { value })?,
             "sea_city_count" => self.sea_city_count = amount(k, value)?,

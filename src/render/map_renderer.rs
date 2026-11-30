@@ -402,7 +402,19 @@ pub fn stack_image(side: Side, water: bool) -> String {
 /// True if `image` is one of the others' stacks' pictures (`stack_image`):
 /// looked for as another side's picture is.
 fn is_stack_image(image: &str) -> bool {
-    image.starts_with("units/banner_") || image.starts_with("units/ship_")
+    // (These names only: a map's own `units/ship_galley.png` is its kind's.)
+    let sides = [
+        Side::Black,
+        Side::White,
+        Side::Red,
+        Side::Green,
+        Side::Blue,
+        Side::Orange,
+        Side::Yellow,
+        Side::Purple,
+        Side::Grey,
+    ];
+    sides.iter().any(|side| [false, true].iter().any(|water| stack_image(*side, *water) == image))
 }
 
 /// The colors of a flag's number (a rally point's): dark on a light cloth,
@@ -1718,6 +1730,7 @@ mod tests {
         assert_eq!((at_all(&g, "units/ship_blue.png"), at_all(&g, "units/banner_blue.png")), (1, 1));
         assert_eq!(stack_image(Side::Grey, true), "units/ship_neutral.png");
         assert!(is_stack_image(&stack_image(Side::Red, false)) && !is_stack_image("units/militia.png"));
+        assert!(!is_stack_image("units/ship_galley.png"), "a map's own kind's picture");
     }
 
     #[test]

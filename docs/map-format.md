@@ -122,7 +122,7 @@ unit lightcavalry
 |---|---|---|
 | `unit` | The kind's id: lower-case letters, digits and `_`. `cities.txt` names it by this | (starts the record) |
 | `name` | What the player reads | the id |
-| `image` | The kind's picture, a path in an asset directory (below) | `units/default_unit.png` |
+| `image` | The kind's picture, a path in an asset directory (below): `/` between its parts, no `..`, `\` or `:` | `units/default_unit.png` |
 | `strength` | How hard it fights (`docs/gameplay.md`, "Fighting") | 1 |
 | `moves` | Its movement points each turn, at least 1 | an error: it must be given |
 | `upkeep` | What it costs each turn | 0 |

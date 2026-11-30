@@ -107,7 +107,7 @@ archipelago; cities only ships reach; the units template needs a ship).
 | `layout` | `coast` | `coast` (the sea from `sea_edges`), `continent`, `inland`, `twin` (two masses, a land bridge), `archipelago` |
 | `sea_edges` | `west,north` | for `coast` |
 | `lakes`, `rivers` | 1/1500, 1/2500 | per hex (`1/1500`) or a count |
-| `river_width` | `2..3` | a river's width, from its source to its mouth |
+| `river_width` | `2..3` | a river's width, from its source to its mouth: 1, 2 and 3 by thirds of its length, held within the range (so never more than 3) |
 | `min_island` | 30 | land pieces smaller become water |
 | `mix` | `grass 53.5 mountain 13 hill 15.5 forest 14 swamp 3 desert 0` | shares of the land, percent; grass also holds the cities and sites (the target map has 17 mountain; our thinner ranges spread about as far with 13) |
 | `feature_scale` | 1 | how big the blobs and ranges are |
