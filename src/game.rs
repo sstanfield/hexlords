@@ -3390,8 +3390,9 @@ impl Game {
             if aboard(hex) {
                 return Passage::Stop;
             }
-            let port = self.map.city_at(hex).is_none_or(|c| c.side == side);
-            if travel == Travel::Sea && !port { Passage::Blocked } else { self.known_passage(side, hex, sight) }
+            // (A ship's port: a city looked for only for a ship.)
+            let shut = travel == Travel::Sea && self.map.city_at(hex).is_some_and(|c| c.side != side);
+            if shut { Passage::Blocked } else { self.known_passage(side, hex, sight) }
         };
         // Into another side's units it sees: an attack, which costs what it
         // costs (`ATTACK_COST`) on any ground it could go onto.

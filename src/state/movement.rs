@@ -517,11 +517,18 @@ thread_local! {
 
 /// A grid of costs as large as the map, kept between searches: a cell is
 /// of this search if its mark is this search's, so nothing is cleared.
+/// It also keeps what each hex is to the one who moves (`passage`, asked
+/// once a hex in a search, not once for each of its neighbours), and the
+/// buckets of the search's queue.
 #[derive(Default)]
 struct Scratch {
     search: u32,
     mark: Vec<u32>,
     best: Vec<u32>,
+    pass_mark: Vec<u32>,
+    pass: Vec<Passage>,
+    buckets: std::collections::VecDeque<Vec<u32>>,
+    spare: Vec<Vec<u32>>,
 }
 
 impl Scratch {
@@ -530,12 +537,37 @@ impl Scratch {
         if self.mark.len() < size {
             self.mark.resize(size, 0);
             self.best.resize(size, 0);
+            self.pass_mark.resize(size, 0);
+            self.pass.resize(size, Passage::Open);
         }
         self.search = self.search.wrapping_add(1);
         if self.search == 0 {
             self.mark.fill(0);
+            self.pass_mark.fill(0);
             self.search = 1;
         }
+        while let Some(bucket) = self.buckets.pop_front() {
+            self.spare.push(bucket);
+        }
+    }
+
+    /// What `hex` (at `i`) is to the one who moves: asked of `passage` the
+    /// first time in a search.
+    fn passage(&mut self, i: usize, hex: Hex, passage: &dyn Fn(Hex) -> Passage) -> Passage {
+        if self.pass_mark[i] != self.search {
+            (self.pass_mark[i], self.pass[i]) = (self.search, passage(hex));
+        }
+        self.pass[i]
+    }
+
+    /// Queue `i` at `cost`, `base` being the cost of the first bucket.
+    fn push(&mut self, base: u32, cost: u32, i: u32) {
+        let slot = (cost - base) as usize;
+        while self.buckets.len() <= slot {
+            let bucket = self.spare.pop().unwrap_or_default();
+            self.buckets.push_back(bucket);
+        }
+        self.buckets[slot].push(i);
     }
 
     fn get(&self, i: usize) -> Option<u32> {
@@ -559,26 +591,42 @@ fn search_range(
     grid.begin(usize::from(map.rows()) * cols);
     grid.set(index(origin), 0);
     let (mut rows, mut cols_in) = ((usize::MAX, 0), (usize::MAX, 0));
-    let mut queue = BinaryHeap::from([Reverse((0u32, origin))]);
-    while let Some(Reverse((spent, hex))) = queue.pop() {
-        if grid.get(index(hex)) != Some(spent) {
+    // A bucket for each cost from the cheapest still to be looked at
+    // (`base`) on (the steps are small): each hex ends with the cheapest
+    // cost of all the ways within the limit, whatever the order a cost's
+    // hexes are looked at in, as on the binary heap it was.
+    let mut base = 0u32;
+    grid.push(base, 0, index(origin) as u32);
+    let hex_at = |i: usize| Hex::new((i / cols) as u16, (i % cols) as u16);
+    while let Some(front) = grid.buckets.front_mut() {
+        let Some(at) = front.pop() else {
+            if let Some(empty) = grid.buckets.pop_front() {
+                grid.spare.push(empty);
+            }
+            base += 1;
+            continue;
+        };
+        let (at, spent) = (at as usize, base);
+        if grid.get(at) != Some(spent) {
             continue; // a cheaper way here was found after this entry was queued
         }
-        if hex != origin && passage(hex) == Passage::Stop {
+        let hex = hex_at(at);
+        if hex != origin && grid.passage(at, hex, passage) == Passage::Stop {
             continue; // the move ends here
         }
         for next in map.neighbours(hex) {
-            if passage(next) == Passage::Blocked {
+            let i = index(next);
+            if grid.passage(i, next, passage) == Passage::Blocked {
                 continue;
             }
             let Some(step) = steps(hex, next) else { continue };
             let total = spent + u32::from(step);
-            if total <= limit && grid.get(index(next)).is_none_or(|old| total < old) {
-                grid.set(index(next), total);
+            if total <= limit && grid.get(i).is_none_or(|old| total < old) {
+                grid.set(i, total);
                 let (row, col) = (usize::from(next.row), usize::from(next.col));
                 (rows.0, rows.1) = (rows.0.min(row), rows.1.max(row));
                 (cols_in.0, cols_in.1) = (cols_in.0.min(col), cols_in.1.max(col));
-                queue.push(Reverse((total, next)));
+                grid.push(base, total, i as u32);
             }
         }
     }
