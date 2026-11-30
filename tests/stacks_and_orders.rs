@@ -380,8 +380,8 @@ fn shift_click_takes_all_but_one_and_i_flips_the_selection() {
     // I: the levy.
     type_char(&mut s, 'i');
     assert_eq!(s.screen.game.selection(), &units[2..]);
-    // I again: the soldiers.
-    type_char(&mut s, 'i');
+    // Again, from the Units menu: the soldiers.
+    common::choose(&mut s, hexlords::session::MENU_UNITS_ID, hexlords::session::INVERT_ID);
     assert_eq!(s.screen.game.selection(), &units[..2]);
     // A plain click on a box still takes it in, or leaves it out.
     push_widget(&mut s, &unit_button_id(2));

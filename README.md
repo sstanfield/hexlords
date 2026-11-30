@@ -215,7 +215,7 @@ round comes to them.
 
 Your own stack is the sign of its kind (its commander's, if it has one),
 with a pip for each unit on a plate below it, in your side's color, and a
-silver or gold ribbon across its corner for a veteran or an elite; another side's is a banner in its color with
+silver or gold ribbon across its corner for a veteran or an elite; another side's is a banner in its color (on the water, a ship flying it) with
 its size (on the water, a ship flying it). A city shows itself, not the units in it: its roofs and walls in
 its holder's color (grey for nobody's), and a pip for each unit of its
 garrison on a plate below them (a pennant for your commander). On the minimap a city is a square in its holder's color. The map
@@ -313,12 +313,15 @@ A battle is played out in a window: both stacks, a card for each unit with
 what it fights with and where its bonuses come from, and then the exchanges,
 a few a second, the two that fight lit, the one hit in red with an X, the
 dead dimmed (Skip, Watch again). A battle the others fight against you is
-shown as it happens, and the game waits until you close its window. In any
+shown as it happens, and the game waits until you close its window. An attack
+is shown going up to the hex first, the map as it was until its battle is
+shown, and then the winners step in; a battle of others' you see flashes on
+its hex. In any
 battle's window Enter ends the battle and then closes it, as Close and Esc
 do. Every battle you fought, attacking or attacked, can be
 watched again from your log for a few rounds (its Watch button).
 
-Units rise in level from the battles they win: veteran (a silver ring), then
+Units rise in level from the battles they win: veteran (a silver ribbon across its picture's corner), then
 elite (gold), each a point stronger; some cities train their units, which
 come out veterans or elite. A temple blesses the units of a stack that seeks
 its blessing there (B), each unit once: +1 strength or +2 moves. Captains
@@ -448,8 +451,8 @@ cargo run -p mapeditor -- --check assets/maps/*     # what is in these maps, and
 
 ![The map editor](docs/screenshots/editor.png)
 
-The main map and the minimap work as in the game (the pointer, the arrows, `1`
-and `2`, two fingers or the wheel, a drag with the right button, a click or a
+The main map and the minimap work as in the game (the pointer, the arrows, `-`
+and `=`, two fingers or the wheel, a drag with the right button, a click or a
 drag on the minimap). The sidebar chooses what a press on
 the map does:
 

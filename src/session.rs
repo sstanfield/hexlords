@@ -128,6 +128,8 @@ pub const LOG_ID: &str = "log";
 pub const GO_TO_ID: &str = "go_to";
 pub const BLESS_ID: &str = "seek_blessing";
 pub const DISBAND_ID: &str = "disband";
+/// The Units menu's item that flips the selection within the stack (I).
+pub const INVERT_ID: &str = "invert_selection";
 pub const DEFEND_ID: &str = "defend";
 pub const DONE_ID: &str = "done";
 pub const TASKS_ID: &str = "tasks";
@@ -2566,7 +2568,7 @@ impl Session {
                 format!("They cannot go together: {}.", game.selection_problem().unwrap_or_default())
             }
             Some(_) if game.selection().len() > 1 => format!(
-                "{} units selected: they move together (click one to leave it behind, or to take it along).",
+                "{} units selected: they move together (click one to leave it behind, or to take it along; Shift+click: all but it; I: the others).",
                 game.selection().len()
             ),
             Some(unit) => info::unit_line(map, unit),
@@ -5304,6 +5306,7 @@ impl Session {
                 .item(MARAUD_ID, "Maraud (or call back)", "U", own)
                 .item(BLESS_ID, "Seek a blessing", "B", temple)
                 .item(DISBAND_ID, "Disband...", "X", own)
+                .item(INVERT_ID, "The stack's others instead", "I", own)
                 .separator()
                 .item(RALLY_POINTS_ID, "Rally points...", "R", people)
                 .item(DESELECT_ID, "Drop the selection", "Esc", units.is_some())
@@ -5613,6 +5616,7 @@ impl Session {
                 RootCommand::Click(id) if id == TbId::new(DEFEND_ID) => self.defend_stack(),
                 RootCommand::Click(id) if id == TbId::new(BLESS_ID) => self.seek_blessing(),
                 RootCommand::Click(id) if id == TbId::new(DISBAND_ID) => self.ask_disband(),
+                RootCommand::Click(id) if id == TbId::new(INVERT_ID) => self.invert_selection(),
                 RootCommand::Click(id) if id == TbId::new(crate::disband_window::DISBAND_YES_ID) => {
                     self.disband_units();
                 }

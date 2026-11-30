@@ -382,9 +382,10 @@ and the rules use integers, not floats.
      its side's turn, a commander gets the moves of the fastest unit on its
      hex, if they are more than its own: a captain with riders rides
      (`Map::reset_move_points`).
-   - What shows: a unit's ring is silver for a veteran (or a captain of
-     level 2) and gold for elite (level 3) on the map, and its icon in the
-     panels has a ribbon of that color across its corner (the icons are
+   - What shows: a unit has a ribbon across its picture's top left
+     corner, silver for a veteran (or a captain of level 2) and gold for
+     elite (level 3), on the map (no disc under it: the owner, 2026-11-30)
+     and in the panels (the icons are
      the kind's picture alone, as large as the box lets it be; the owner's
      word, 2026-11-29: "ditch the circle and give all the space possible to
      the unit icon"); the
@@ -396,7 +397,9 @@ and the rules use integers, not floats.
    ways to win can come later: a share of the cities, a number of rounds.)
 9. **What a side sees** (built, the owner's word 2026-11-19: "you can
    only see the details of your side's units and cities"). The other
-   sides' stacks are banners in their color on the map, with a pip for each
+   sides' stacks are banners in their color on the map (on the water, ships
+   flying them: `units/banner_<side>.png`, `units/ship_<side>.png`, a
+   map's own if it has them), with a pip for each
    unit (as a city's garrison is), and their panels say how many there are
    and whose, not what; their cities show their name, holder, walls, taxes
    and how many stand in them, never what they build or where its units go.
@@ -829,7 +832,8 @@ screen"; finished games need not be kept for now.
   again and do it all again. Nothing of the state is written but a number
   that says how it stood (`Game::digest`), so that a game that comes out
   otherwise is known: the rules have changed since it was saved, and it is
-  not played on (the screen says so; the file stays until it is deleted).
+  not played on (a window says so, and which version saved it: the
+  file's `version` line, 0.11.0; the file stays until it is deleted).
   `docs/saves.md` is the file's format; `src/save.rs` reads and writes it.
 - **When it is written**: by itself. A game gets a file when it starts
   (`<map>-<n>.save`), written again each time a turn passes (a side's, in
@@ -1056,7 +1060,13 @@ thing to happen. Ideas to try, as the rules grow:
   (`agents::play_step`), the map brought to what it does; and a battle
   the person's side is in that no order of theirs told (the computer attacking them, a march or a patrol
   at a turn's end) is played out in its window, everything else waiting
-  for it, unless battles are told in a line. The window that says who won
+  for it, unless battles are told in a line. An attack is shown going up
+  to the hex beside the one it attacks, on the map as it was before the
+  battle (`Game::take_battle_maps`, `Scene::shown_map`), then its battle,
+  then the winners stepping in; an attack that lost, going up from where
+  its attackers stood (`showing::way_up`). Another side's battle the
+  person sees and is not in flashes on its hex a moment
+  (`showing::CLASH_MS`). The window that says who won
   waits for the battle that won it. Without a window nothing is kept for
   this (`Game::watch`): the headless games pay nothing. Another option
   has a stack moved onto a temple seek its blessing unasked, and says in

@@ -64,7 +64,7 @@ done
 | `bold` | The planner, fast and many: grabs the empty and weak cities first, attacks at lower odds |
 | `careful` | The planner, slow and sure: answers threats with more defenders, big armies, high odds |
 | `novice` | The planner for a beginner to beat, timid and slow: waits for sure odds and a big army, shies from where it could be caught, builds cheap, answers half a threat, keeps its stacks apart, keeps its starting army home in the opening, small garrisons, one front across the water, and no army called home when a fat stack comes |
-| `steady/turns`, `bold/turns`, `careful/turns` | The planner playing a game of rounds as it plays turns, without what is its own in rounds (below): for playing the two against each other |
+| `<style>/turns` (`steady/turns`, `bold/turns`, `careful/turns`, `novice/turns`) | The planner playing a game of rounds as it plays turns, without what is its own in rounds (below): for playing the two against each other |
 | `cmd:<program> [<argument> ...]` | A program that plays (below) |
 
 A side's turn played by an agent (`agents::play_turn`) ends with the

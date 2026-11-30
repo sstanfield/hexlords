@@ -425,8 +425,8 @@ fn units(_game: &Game) -> Vec<HelpSection> {
                     format!(
                         "Regular, veteran, elite: each level above the first is a point of strength. A unit that \
                      lives through a battle its side won gains a point of experience, two if the odds were \
-                     below {HARD_ODDS}%; {veteran} make a veteran, {elite} elite. A silver ring marks a \
-                     veteran, a gold one elite."
+                     below {HARD_ODDS}%; {veteran} make a veteran, {elite} elite. A silver ribbon across a \
+                     unit's corner marks a veteran, a gold one elite."
                     ),
                 ),
                 (
@@ -595,8 +595,9 @@ fn orders_sections(order: &str) -> Vec<HelpSection> {
             &[
                 (
                     "Moving",
-                    "Click your stack, then where it goes (or click its units under the map to take some \
-                            of them). While the whole stack can go on it stays selected, to go on a step at a \
+                    "Click your stack (all of it but those that defend, were put aside or are on their way), \
+                            then where it goes (or click its units under the map to take some of them: \
+                            Shift+click, all of it but that one; I, those not selected instead). While the whole stack can go on it stays selected, to go on a step at a \
                             time (into the fog, say): D when you are done with it, and the next stack that \
                             waits is selected, as it is once it can go no further, if you choose (Options). \
                             Onto another of your \
@@ -713,7 +714,8 @@ fn sight(game: &Game) -> Vec<HelpSection> {
             ("Your own", "Your units and cities, all of them, in full.".to_string()),
             (
                 "The others'",
-                "Another side's stack is a banner in its color, with a pip for each unit; its \
+                "Another side's stack is a banner in its color (on the water, a ship flying it), with a \
+                             pip for each unit; its \
                              panels say how many and whose, not what. Its cities show their walls, taxes and \
                              how many stand in them, never what they build."
                     .to_string(),
