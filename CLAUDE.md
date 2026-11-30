@@ -71,7 +71,7 @@ C++ to understand why something is the way it is, not to decide what to do.
 | `tools/assetgen/` | The picture generator, a workspace member with no dependencies: `terrain` (a function for each terrain's art), `noise` and `scatter` (what repeats on the hex grid), `tile` (the image, the atlas), `overlay`, `road` and `icons` (the pictures that go over a tile), `skin` (the windows' and buttons' pictures), `shapes` (colors, distances to shapes, light), `sides` (each side's name and color, held to the game's by a test), `preview` (maps drawn without the game), `png` (the writer) |
 | `assets/` | `layouts/main.tb.txt` (the game), `layouts/new_game.tb.txt` (the new game screen), `layouts/editor.tb.txt` (the editor), Turbo Badger's default skin and `skin/hexlords.tb.txt` (our changes, loaded on top), `tiles/`, `roads/`, the signs and the others' stacks' banners and ships in `units/` and the `hg_*.png` of `skin/` (what `assetgen` makes, and nothing else), `units/default_unit.png` (the C++ demo's), `maps/` (`*.map` files and map directories), `mapgen/` (the generator's presets and units template) |
 | `tests/`, `tools/*/tests/` | Headless tests of the layouts, the widgets and the interaction; of the generator against the game. The game's are one program, `tests/main.rs` (`cargo test --test suite`; one file's: `cargo test --test suite fuzz::`), each file a module of it (`autotests = false`: a new file is listed there, which a test checks); `tests/common` is what they share, the generator's maps made once among them (`common::made`) |
-| `docs/` | `map-format.md` (the map file, for people and agents who write maps); `tiles.md` (the tiles, for those who draw them); `gameplay.md` (the plan for the rules); `saves.md` (a saved game's file); `agents.md` (the computer's players, `--headless`, the text protocol); `mapgen.md` (the random map generator); `deviations.md`; `screenshots/` |
+| `docs/` | `map-format.md` (the map file, for people and agents who write maps); `tiles.md` (the tiles, for those who draw them); `gameplay.md` (the plan for the rules); `saves.md` (a saved game's file); `agents.md` (the computer's players, `--headless`, the text protocol); `mapgen.md` (the random map generator); `deviations.md`; `screenshots/` (the README's pictures, and how each is made) |
 | `reference/hexGame/` | The C++ original, for reference. **Read-only, never edit it.** Gitignored: if it is missing, `git clone https://github.com/sstanfield/hexGame reference/hexGame` |
 | `encumbered/` | The owner's private maps that are not ours to give away (one built from an existing game, for nostalgia). Gitignored: **never commit anything from it, and never copy its names, maps, numbers or pictures into the game.** The game plays them with `--map encumbered/<map>` |
 
@@ -257,6 +257,11 @@ steps are listed at the top of `src/script.rs`; `press:ID` clicks a button.
   the input, build it and look at it in a browser.
 - **Tests:** a fix comes with a test that fails without it. Anything a player
   sees gets a screenshot, and you look at the picture.
+- **A documentation review** (the owner's word, 2026-11-30) covers the
+  README as a whole, not only the lines a change touched (what the game
+  has now, its keys, its captions), and takes its screenshots again
+  (`docs/screenshots/README.md` says how each is made), looking at each;
+  as well as the help, `docs/` and this file.
 - **Commits:** on `main`, small, described by what changed and why.
 - **The version** (the owner's word, 2026-11-24): `version` in the root
   `Cargo.toml` is the game's, `0.<minor>.<patch>`, shown by About Hexlords

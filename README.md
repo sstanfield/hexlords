@@ -48,9 +48,9 @@ as they are.
 
 ## What is in it
 
-- **The game** (`cargo run`): a new game screen (the map, the mode, how
-  battles go and how much chance is in them, the gold, fog of war, who plays
-  each side), and then the game. Stacks move along the roads and fight;
+- **The game** (`cargo run`): a new game screen (the map, the mode, the
+  order of the turns, the gold, fog of war, who plays each side), and then
+  the game. Stacks move along the roads and fight;
   ships carry armies over the water and flyers go over anything; cities are
   taken, pay taxes, raise their walls and build what their holder queues up
   and can pay for; units rise in level and temples bless them. Orders can
@@ -62,8 +62,9 @@ as they are.
   last. A list says what is left to do this
   turn, one window shows the whole side's production (what every city
   builds and where it goes, what the next rounds bring, whether the gold
-  will keep paying the upkeep, and the stacks to cut it with), a log keeps your battles, which can be watched again, and what happened
-  since your last turn can be replayed. A game that is not over is kept as
+  will keep paying the upkeep, the stacks to cut it with, and when the
+  cities hold what they finish), a log keeps your battles, which can be
+  watched again, and what happened since your last turn can be replayed. A game that is not over is kept as
   it goes and played on later ([docs/saves.md](docs/saves.md)).
 - **Computer players** ([docs/agents.md](docs/agents.md)): several styles
   that play either mode, a way to play them against each other with no
@@ -72,16 +73,17 @@ as they are.
 - **Maps** in a plain text [format](docs/map-format.md), of any size and
   shape from 20 x 20 to 600 x 600: terrain, roads with bridges and mountain
   passes, the map's own kinds of unit, its cities with what they build and
-  who stands in them, and pictures of its own if it wants them. The game
-  comes with one to play on, a continent of nine cities for four sides, and
-  a small example of a terrain file.
+  who stands in them, and pictures of its own if it wants them (sets of
+  them, to choose from). The game comes with one to play on, a continent of
+  nine cities for four sides, and a small example of a terrain file; the
+  new game screen makes random ones.
 - **A [map editor](#the-map-editor)** for the terrain and the roads, the
   cities and the kinds of unit.
 - **A random map generator**, `mapgen` ([docs/mapgen.md](docs/mapgen.md)),
   which the new game screen uses for "A random map", with a ruler for any
   map.
-- **[The pictures](#the-pictures)**: the tiles, the roads, the units' signs
-  and the windows' skin are drawn by a program in the repository, so the art
+- **[The pictures](#the-pictures)**: the tiles, the roads, the units' signs,
+  the others' stacks' banners and ships and the windows' skin are drawn by a program in the repository, so the art
   is original and can be made again.
 - **[A browser build](#in-a-browser)**: the same game as WebAssembly.
 
@@ -150,9 +152,10 @@ bring in each turn (+), what your units cost (-); and, by a city's picture,
 your cities of all the map's ("9/24"). Under the map are the
 selected hex's units, a box each: the leader's (its commander) on the left,
 then one for each of the eight units a hex holds, and beside them Go to, Done
-and Next. Beside the map, under the minimap, are End turn, Undo and Replay,
-and the selected hex's city: one of yours in full (set what it builds, where
-its new units go), another's as it shows from outside.
+and Next. Beside the map, under the minimap, are End turn, Undo, Replay and
+the Turns slider; the selected hex's city in a few lines (another side's as
+it shows from outside), with Production (O) to set what one of yours
+builds; and the list of what needs orders.
 
 The help in the game (F1 or `?`) says every key, and the Help menu has the
 rules of the game in play, and About Hexlords: the version, and the commit
@@ -167,8 +170,8 @@ it was built from. The most used:
 | Esc | Close the menu or the window on top (the help first); with none open, drop the selection |
 | Undo, or Ctrl+Z (Cmd+Z) | Take back the last move, what a city was set to build, or its walls: the units are back where they were, with their points, selected. Not a battle (chance had a say), nor a move that put a side out or, with fog of war, showed something new. In rounds: the last plan, or its last leg |
 | Next, or N (Shift+N: back) | Select the nearest of your stacks that waits for orders, and look at it |
-| A unit's box under the map | Take it into the selection, or leave it out; with Shift: all of the stack but it |
-| I | The stack's units that are not selected are, and those that are, are not |
+| Click a unit's box under the map | Take that unit into the selection, or leave it out (the reach of those selected shows on the map, and the line under the boxes is about them); with Shift: all of the stack but it |
+| I | Swap the selection: the stack's units that were not selected are, and those that were are not |
 | Done, or D | Put the selected units aside for this turn: Next passes them by |
 | F | The selected units defend where they stand, turn after turn, until they are sent somewhere (F again: no longer) |
 | Go to, or G, then a hex | The selected units go there over as many turns as it takes: this turn's part now, the rest at the end of each of your turns. Shift+click (or Shift+Enter) on the way makes a stop they go by. In turns a march never attacks: if something is in the way it stops, says so in your log, and waits for orders (left alone, it tries again next turn) |
@@ -189,7 +192,6 @@ it was built from. The most used:
 | The End turn button, or Ctrl+T (Cmd+T) | The side's turn is over ("End turn (3)": three stacks or cities still wait for orders, and it asks first). The others play theirs, and the button says whose turn it waits for |
 | Start turn (the same button, when your turn has come), or Ctrl+T | When your turn comes with news for you, your log opens first: this closes it and you play. With no news your turn starts at once |
 | Point at a unit under the map | A box over it says all about the unit: its side, numbers, and what each terrain costs it to enter |
-| Click a unit under the map | Take that unit into the selection, or leave it out: the reach of those selected shows on the map, and the line under the units is about them |
 | Two fingers on a trackpad, or the mouse wheel, over the map | The map moves with the fingers (a wheel moves it up and down, and sideways with Shift) |
 | Drag with the right or the middle button | Pulls the map along with the pointer |
 | Ctrl (or Cmd) and the wheel or two fingers | Zoom in and out; what is under the pointer stays under it |
@@ -232,12 +234,12 @@ one for an elite (the map does not mark them). Pointing at one opens a box with 
 takes it into the selection or out of it (the selected are outlined), and
 the last line is about the selected units. The map takes all the room the
 panel leaves. **Under the minimap** is the selected hex's city: its name,
-its walls and taxes, its garrison, what it is building and what it can
-build.
+its holder, its walls and taxes, its garrison and what it is building
+(Production (O) opens it in full).
 
 ![A city in full in the production panel: its queue, where its new units go, the units to add (the keyboard on Archers, all about them under the boxes)](docs/screenshots/cities.png)
 
-![The production panel over the map: the cities with their filters, what each round finishes and where it goes, and the chosen city in full beside them](docs/screenshots/production.png)
+![The production panel over the map: the cities with their filters, what the next rounds finish and the gold left, the chosen city in full beside them, and under them the stacks, Stop all and the hold for all the cities](docs/screenshots/production.png)
 
 **A new game** starts on its own screen: the map (one of the game's, or a
 random map made there; the preview beside the settings can be looked over
@@ -278,7 +280,7 @@ writes it into a file where the games are kept, and again as it goes: the
 new game screen lists it to Watch. `--headless --save <file>` writes one
 without a window, and `--replay <file>` opens one (any saved game) here.
 
-![Watching the computer play, paused in round 61: Fenwyke clicked, in the sidebar and its garrison under the map; green out, crossed out](docs/screenshots/simulation.png)
+![Watching the computer play, paused in round 31: Fenwyke clicked, in the sidebar and its garrison under the map; green and yellow out, crossed out](docs/screenshots/simulation.png)
 
 **Games in progress.** A game that is not over is kept by itself, in a file:
 when it starts, each time a turn passes, when it is left for a new game and
@@ -290,8 +292,10 @@ system keeps a program's data (macOS: `~/Library/Application
 Support/Hexlords/saves`; Linux: `~/.local/share/hexlords/saves`; Windows:
 `%APPDATA%\Hexlords\saves`), or where `--saves` says. A saved game is the
 map, the setup and every order given since, which make the same game again
-([docs/saves.md](docs/saves.md)): one saved by another version of the rules
-may no longer come out the same, and then says so and is not played on.
+([docs/saves.md](docs/saves.md)), and says which version wrote it: one
+saved by another version of the rules may no longer come out the same, and
+then a window on the new game screen says so and it is not played on. A
+map that cannot be read says why in a window too, and leaves the list.
 
 **The rules in short** (in turns; [docs/gameplay.md](docs/gameplay.md) has
 them in full, and the Help menu those of the game in play). On a side's turn
@@ -335,8 +339,11 @@ then, at the city's price; without the gold, the unit waits in the city
 until there is enough. A full city keeps what stays in it waiting for room,
 but lets out what it sends elsewhere: onto the best hex beside the city on
 its way that is free (room for it, no other side's units), if there is
-one. A city's holder can raise its walls a level a turn,
-for gold; a city that is taken loses a level.
+one. A side can have its cities hold what they finish, as for gold, while
+its upkeep is a share of its taxes or more (all its cities, or each its
+own, in the production panel; never, unless it is set). A city's holder
+can raise its walls a level a turn, for gold; a city that is taken loses
+a level.
 
 ![A battle, played out](docs/screenshots/battle.png)
 
@@ -540,8 +547,9 @@ dependencies) computes them from noise and shapes. The ten terrain tiles in
 `assets/tiles`, each running on into its neighbours of the same terrain
 without a seam, and a city for each side; a road and a bridge in each of the
 14 shapes a hex's road can have, in `assets/roads`; a sign for each of the
-game's kinds of unit in `assets/units`; and the windows' and buttons'
-pictures in `assets/skin`. So the
+game's kinds of unit in `assets/units`, and the banner (on the water, a
+ship flying it) that another side's stack shows as, one for each side;
+and the windows' and buttons' pictures in `assets/skin`. So the
 art is original, it is under the game's licence and no other, and it can be
 made again at any size. [docs/tiles.md](docs/tiles.md) says how each picture
 lies in its file and how to change the art. A map can bring pictures of its
@@ -555,6 +563,7 @@ own, which are used instead of these.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace    # needs no GPU and no display
+cargo test --test suite fuzz::    # one file of the game's tests (they are one program, tests/main.rs)
 ```
 
 The repository is a Cargo workspace: the game at its root, the tools
@@ -597,6 +606,6 @@ Hexlords is under the zlib licence (`LICENSE`), as the C++ original is.
 `NOTICE` lists what it is built on and ships with: Turbo Ferret and Turbo Badger
 (zlib), Turbo Badger's default skin in `assets/skin` (public domain), miniquad
 (MIT or Apache-2.0), and the built-in font, DejaVu Sans, whose licence notice
-has to accompany every copy of the program. The tiles, the roads, the units' signs and the
-windows' pictures are made by `tools/assetgen` and are part of the game; one
+has to accompany every copy of the program. The tiles, the roads, the units' signs, the
+banners and ships, and the windows' pictures are made by `tools/assetgen` and are part of the game; one
 unit picture, `assets/units/default_unit.png`, is the C++ demo's.
