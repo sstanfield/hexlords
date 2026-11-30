@@ -744,9 +744,9 @@ pub fn order_text(game: &Game, order: &Order) -> String {
 /// `queue <row> <col> <item> [<item> ...] [repeat <from> [<times>]]` (an
 /// item `<what>x<count>[@<where>]`, where `defend`, `point<n>`,
 /// `point<n>+bless` or `<row>.<col>[,<row>.<col> ...]`; or
-/// `queue <row> <col> none`), `walls <row> <col>`, `hold <row> <col>
-/// <side|off|percent>` (or `hold all <off|percent>`), `onward <units> <row>
-/// <col>`, `undo`, `end`;
+/// `queue <row> <col> none`), `walls <row> <col>`,
+/// `hold <row> <col> <side|off|percent>` (or `hold all <off|percent>`),
+/// `onward <units> <row> <col>`, `undo`, `end`;
 /// `patrol <units> <row> <col> <row> <col> [<row> <col> ...] [attack <percent>]`
 /// (waypoints in order), `maraud <units>`, `unmaraud <units>`,
 /// `roam <units> <row> <col>`. `None`
