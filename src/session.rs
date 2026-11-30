@@ -2568,7 +2568,7 @@ impl Session {
                 format!("They cannot go together: {}.", game.selection_problem().unwrap_or_default())
             }
             Some(_) if game.selection().len() > 1 => format!(
-                "{} units selected: they move together (click one to leave it behind, or to take it along; Shift+click: all but it; I: the others).",
+                "{} units selected: they move together (click one to leave it behind or take it along; Shift: all but it).",
                 game.selection().len()
             ),
             Some(unit) => info::unit_line(map, unit),
