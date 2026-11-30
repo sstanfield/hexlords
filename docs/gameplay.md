@@ -331,8 +331,9 @@ and the rules use integers, not floats.
    side does, never, or at its own share. On a pay day, a city's unit done
    and paid for waits, as for gold, while the side's upkeep (with what its
    cities made before it that day) is at least that share of its taxes,
-   and comes out on a pay day it is below it. A city taken holds as its
-   new holder does. In the production panel: all the cities' share
+   and comes out on a pay day it is below it (with no taxes, any upkeep
+   holds it, and none does not). A city taken holds as its new holder
+   does (taken back by Undo, as it did). In the production panel: all the cities' share
    (- and +), and the city's own beside it. Not the agents' (they never
    hold).
    Still to try: gold from a city taken, a tax rate to set.

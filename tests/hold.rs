@@ -17,16 +17,19 @@ const REDHOLD: Hex = Hex::new(5, 5);
 const BLUEMOOR: Hex = Hex::new(5, 15);
 
 /// Red's Redhold (taxes 10) builds levies (a turn each, upkeep 1, price 1);
-/// `garrison` soldiers (upkeep 2 each) in it; blue's Bluemoor far off.
+/// `garrison` soldiers (upkeep 2 each) in it; red's Southwick (no taxes,
+/// nothing built) far off, and blue's Bluemoor.
 fn game(garrison: usize) -> Game {
     let mut rows = vec!["g".repeat(20); 20];
     rows[5] = "gggggcgggggggggcgggg".to_string();
+    rows[15] = "gggggcgggggggggggggg".to_string();
     let terrain = format!("20\n20\n{}\n", rows.join("\n"));
     let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nupkeep 2\nprice 10\nenter grass 2, city 1\n\
                  unit levy\nname Levy\nstrength 1\nmoves 12\nupkeep 1\nprice 1\nenter grass 2, city 1\n";
     let garrison = "garrison soldiers\n".repeat(garrison);
     let cities = format!(
-        "city 5 5\nname Redhold\nside red\nincome 10\nproduce levy 1\n{garrison}city 5 15\nname Bluemoor\nside blue\n"
+        "city 5 5\nname Redhold\nside red\nincome 10\nproduce levy 1\n{garrison}city 5 15\nname Bluemoor\nside blue\n\
+         city 15 5\nname Southwick\nside red\nincome 0\n"
     );
     let (map, warnings) = scenario::parse(&terrain, Some(units), Some(&cities)).unwrap();
     let game = Game::from_scenario(Scenario { map, assets: None, warnings });
@@ -159,4 +162,38 @@ fn the_order_is_written_and_read_back() {
     }
     assert_eq!(order_text(&game, &Order::Hold { city: None, hold: Hold::At(90) }), "hold all 90");
     assert!(parse_order(&game, "hold all sometimes").is_err());
+}
+
+/// Taken and taken back (Undo), a city holds as it did: the undo gives
+/// back all the order changed (the review, 2026-11-30: its hold was left
+/// as its taker's).
+#[test]
+fn a_city_taken_back_by_undo_holds_as_it_did() {
+    let mut game = game(0);
+    let redhold = city(&game, REDHOLD);
+    game.apply(Order::Hold { city: Some(redhold), hold: Hold::Off }).unwrap();
+    game.end_turn();
+    let kind = game.map.units().kind_named("soldiers").unwrap();
+    let blue = game.map.new_unit_of(Side::Blue, kind).unwrap();
+    game.map.place_unit(blue, Hex::new(5, 6)).unwrap();
+    // (Redhold empty, no fog: the move can be taken back.)
+    game.apply(Order::Move { units: vec![blue], to: REDHOLD }).unwrap();
+    assert_eq!(game.map.cities().get(redhold).unwrap().hold, Hold::Side);
+    game.apply(Order::Undo).unwrap();
+    let c = game.map.cities().get(redhold).unwrap();
+    assert_eq!((c.side, c.hold), (Side::Red, Hold::Off));
+}
+
+/// A side with no taxes holds what its cities finish while it has any
+/// upkeep at all, and not with none.
+#[test]
+fn with_no_taxes_any_upkeep_holds_and_none_does_not() {
+    use hexlords::state::Holds;
+    let redhold = city(&game(0), REDHOLD);
+    let holds = |upkeep| Holds { taxes: 0, upkeep, cities: vec![(redhold, 90)] };
+    assert!(!holds(0).holds(redhold, 0));
+    assert!(holds(1).holds(redhold, 1));
+    // With taxes: at the share or above.
+    let with = Holds { taxes: 10, upkeep: 0, cities: vec![(redhold, 90)] };
+    assert!(!with.holds(redhold, 8) && with.holds(redhold, 9));
 }

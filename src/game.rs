@@ -111,6 +111,7 @@ struct CityBefore {
     sends: Sends,
     queue: Queue,
     resting: bool,
+    hold: Hold,
 }
 
 impl CityBefore {
@@ -124,6 +125,7 @@ impl CityBefore {
             sends: c.sends.clone(),
             queue: c.queue.clone(),
             resting: c.resting,
+            hold: c.hold,
         }
     }
 }
@@ -1211,6 +1213,9 @@ impl Game {
             }
             self.history.push(Record { round, turn, event: event.clone() });
         }
+        // (A map kept for a battle whose event did not come: none is left
+        // to stand for the next order's.)
+        self.before_battle.clear();
     }
 
     /// Keep what happens, for a screen to show it as it happens
@@ -1869,6 +1874,7 @@ impl Game {
                         (c.side, c.building, c.progress, c.walls) =
                             (before.side, before.building, before.progress, before.walls);
                         (c.sends, c.queue, c.resting) = (before.sends, before.queue, before.resting);
+                        c.hold = before.hold;
                     }
                 }
                 for (id, from, movement) in &units {

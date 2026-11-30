@@ -141,9 +141,13 @@ pub struct Holds {
 
 impl Holds {
     /// True if `city` holds what it finished with the side's upkeep at
-    /// `upkeep`: it is at least the city's share of the taxes.
+    /// `upkeep`: it is at least the city's share of the taxes (with no
+    /// taxes, any upkeep is too much, none is not).
     pub fn holds(&self, city: CityId, upkeep: u32) -> bool {
         let Some((_, percent)) = self.cities.iter().find(|(c, _)| *c == city) else { return false };
+        if self.taxes == 0 {
+            return upkeep > 0;
+        }
         u64::from(upkeep) * 100 >= u64::from(*percent) * u64::from(self.taxes)
     }
 }
