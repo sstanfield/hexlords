@@ -670,6 +670,8 @@ pub struct Session {
     /// drawn from.
     battle_maps: Vec<(usize, Map)>,
     drawn_battle: Option<usize>,
+    /// The hex of another's battle flashing now (`Shown::Clash`).
+    clashing: Option<Hex>,
     /// What is to be shown now is a tick of a round: its stacks go together.
     together: bool,
     /// The round and the side whose turn last began at its capital: a
@@ -883,6 +885,7 @@ impl Session {
             replay_after: None,
             battle_maps: Vec::new(),
             drawn_battle: None,
+            clashing: None,
             together: false,
             began_at_capital: None,
             replays: Vec::new(),
@@ -2197,10 +2200,20 @@ impl Session {
                 }
                 // (Told in a line, with Options: the map shows where all
                 // the same.)
-                Event::Battle { attacker, defender, .. } => {
+                Event::Battle { attacker, defender, at, .. } => {
                     let theirs = watcher.is_some_and(|w| [attacker, defender].contains(&w));
-                    if let Some(record) = record.filter(|r| theirs && !told.contains(r)) {
-                        shown.push(Shown::Battle(record));
+                    let after = self.replay_after.as_ref().unwrap_or(&self.sight);
+                    let seen = before.sees(at) || after.sees(at);
+                    match record {
+                        Some(record) if theirs && !told.contains(&record) => shown.push(Shown::Battle(record)),
+                        // Another's battle it sees: its hex flashes, its
+                        // stack seen going up to it first (the owner,
+                        // 2026-11-30: "something flashes around" at the end
+                        // of a computer's turn: a stack that lost vanished
+                        // where it stood, a city taken changed color before
+                        // the stack got there).
+                        Some(record) if self.options.show_moves && seen => shown.push(Shown::Clash(record)),
+                        _ => {}
                     }
                 }
                 _ => {}
@@ -2210,9 +2223,22 @@ impl Session {
         if shown.iter().any(|s| matches!(s, Shown::Going(_))) {
             self.shown_sight = None;
         }
-        // An attack: up to the hex, the battle, then into it.
+        // An attack: up to the hex, the battle, then into it (one that lost:
+        // from where its attackers stood, on the map as it was).
         let game = &self.screen.game;
-        shown = crate::showing::approach(shown, &|record| game.fight(record).map(|f| f.at));
+        let maps = &self.battle_maps;
+        let lost = |record: usize| -> Option<Going> {
+            let fight = game.fight(record).filter(|f| !f.won)?;
+            let map = maps.iter().find(|(r, _)| *r == record).map(|(_, map)| map)?;
+            let ids: Vec<UnitId> = fight.attackers.iter().map(|c| c.unit).collect();
+            let from = ids.iter().find_map(|id| map.units().get(*id)).map(|u| u.pos())?;
+            let units: Vec<UnitId> =
+                ids.iter().copied().filter(|id| map.units().get(*id).is_some_and(|u| u.pos() == from)).collect();
+            let way = crate::showing::way_up(from, fight.at, (map.rows(), map.cols()));
+            let own = fight.attacker == seer;
+            Some(Going { units, side: fight.attacker, way, own, reach: crate::game::UNIT_SIGHT })
+        };
+        shown = crate::showing::approach(shown, &|record| game.fight(record).map(|f| f.at), &lost);
         // In rounds, a beat of the round that plays out: its stacks go at
         // the same time (those between two battles, together).
         if self.together {
@@ -2247,6 +2273,7 @@ impl Session {
     }
 
     fn show_now(&mut self, now_ms: u64) {
+        self.clashing = None;
         loop {
             match self.showing.tick(now_ms) {
                 Now::Idle | Now::Going(None) | Now::Together(None) => break,
@@ -2268,6 +2295,16 @@ impl Session {
                     if let (false, false, Some(way)) = (self.can_act(), ways.iter().any(in_view), lead) {
                         self.bring_into_view(&way);
                     }
+                    break;
+                }
+                // Another's battle: its hex flashes (in view, when the
+                // computer plays).
+                Now::Clash(record, first) => {
+                    let at = self.screen.game.fight(record).map(|f| f.at);
+                    if let (true, false, Some(at)) = (first, self.can_act(), at) {
+                        self.bring_into_view(&[at]);
+                    }
+                    self.clashing = at;
                     break;
                 }
                 Now::Battle(record, first) => {
@@ -5918,6 +5955,9 @@ impl Scene for Session {
     }
 
     fn flash(&self) -> Option<(Hex, [f32; 4])> {
+        if let Some(at) = self.clashing {
+            return Some((at, BATTLE_FLASH));
+        }
         let (at, bright) = self.battle_marked()?;
         let [r, g, b, a] = BATTLE_FLASH;
         (bright > 0.0).then_some((at, [r, g, b, a * bright]))

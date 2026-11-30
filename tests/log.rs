@@ -125,6 +125,14 @@ fn the_log_has_the_battles_you_fought_on_both_sides() {
         s.log_lines(),
         ["Round 1", "You attacked blue at Bluemoor, 1 against 4, and lost.", "    You lost 1 Levy; they lost nothing."]
     );
+    // The levy goes up to the city (the owner, 2026-11-30: a stack that
+    // lost vanished where it stood), and the battle's window opens.
+    let mut t = 0;
+    while s.battle().is_none() && t < 10_000 {
+        t += 50;
+        s.frame(t);
+    }
+    assert!(s.battle().is_some());
     // Esc: the battle's window first, then the log.
     press(&mut s, SpecialKey::Esc);
     assert!(s.battle().is_none() && !s.log_lines().is_empty());

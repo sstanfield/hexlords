@@ -52,8 +52,9 @@ pub struct Options {
     pub fast_battles: bool,
     /// Moves are shown as they happen: stacks go from hex to hex, the
     /// person's own and the others' they can see, the land opens up as
-    /// theirs go, and the computer plays an order at a time with the map on
-    /// what it does (the owner's word, 2026-11-21).
+    /// theirs go, the others' battles they see flash on their hex (the
+    /// attackers seen going up to it first), and the computer plays an order
+    /// at a time with the map on what it does (the owner's word, 2026-11-21).
     pub show_moves: bool,
     /// A stack moved onto a temple seeks its blessing without being asked.
     pub always_bless: bool,

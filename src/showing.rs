@@ -21,6 +21,9 @@ use crate::view::MapView;
 /// whole way takes at most (a long one goes faster).
 pub const STEP_MS: u64 = 120;
 pub const WAY_MS: u64 = 1500;
+/// How long a battle the person at the screen has no window for (the
+/// others' that they see) flashes on its hex.
+pub const CLASH_MS: u64 = 500;
 
 /// A stack that went: its units, its side, its way (the first hex where
 /// it was, the last where it went), and whether it is the person's at the
@@ -82,6 +85,9 @@ pub enum Shown {
     Together(Vec<Going>),
     /// The battle of the history's record: played out in its window.
     Battle(usize),
+    /// The battle of the history's record, of sides the person at the screen
+    /// is not (or told in no window): its hex flashes (`CLASH_MS`).
+    Clash(usize),
 }
 
 /// What was shown with each attack in its order (turns: the battle, then
@@ -90,26 +96,55 @@ pub enum Shown {
 /// then the winners step in (the owner's word, 2026-11-30: "The battle
 /// screen often open before units move which is confusing"). `at` says
 /// where each battle was fought, `None` for one it does not know.
-pub fn approach(shown: Vec<Shown>, at: &dyn Fn(usize) -> Option<Hex>) -> Vec<Shown> {
+/// An attack that lost has no winners going in: `lost` says how its
+/// attackers went up to the hex (from where they stood, `None` if they
+/// stood beside it).
+pub fn approach(
+    shown: Vec<Shown>,
+    at: &dyn Fn(usize) -> Option<Hex>,
+    lost: &dyn Fn(usize) -> Option<Going>,
+) -> Vec<Shown> {
     let mut out: Vec<Shown> = Vec::with_capacity(shown.len());
     let mut shown = shown.into_iter().peekable();
     while let Some(next) = shown.next() {
-        let Shown::Battle(record) = next else {
+        let (Shown::Battle(record) | Shown::Clash(record)) = next else {
             out.push(next);
             continue;
         };
-        let into = |s: &Shown| matches!(s, Shown::Going(g) if g.way.len() > 2 && at(record) == g.way.last().copied());
+        let into = |s: &Shown| matches!(s, Shown::Going(g) if g.way.len() > 1 && at(record) == g.way.last().copied());
         match shown.next_if(into) {
-            Some(Shown::Going(going)) => {
+            Some(Shown::Going(going)) if going.way.len() > 2 => {
                 let n = going.way.len();
                 let up = Going { way: going.way[..n - 1].to_vec(), ..going.clone() };
                 let step = Going { way: going.way[n - 2..].to_vec(), ..going };
-                out.extend([Shown::Going(up), Shown::Battle(record), Shown::Going(step)]);
+                out.extend([Shown::Going(up), next, Shown::Going(step)]);
             }
-            _ => out.push(Shown::Battle(record)),
+            Some(step) => out.extend([next, step]),
+            None => {
+                out.extend(lost(record).filter(|g| g.way.len() > 1).map(Shown::Going));
+                out.push(next);
+            }
         }
     }
     out
+}
+
+/// A way from `from` to beside `to` on a map of `rows` x `cols`, a hex at a
+/// time to the neighbour nearest it (the first of them in a tie): for a
+/// stack shown going up to a battle it lost, whose way the game does not
+/// keep. `[from]` if it is beside it already.
+pub fn way_up(from: Hex, to: Hex, (rows, cols): (u16, u16)) -> Vec<Hex> {
+    let mut way = vec![from];
+    let mut at = from;
+    while at.distance(to) > 1 && way.len() < 64 {
+        let Some(next) = at.neighbours(rows, cols).min_by_key(|h| h.distance(to)) else { break };
+        if next.distance(to) >= at.distance(to) {
+            break;
+        }
+        way.push(next);
+        at = next;
+    }
+    way
 }
 
 /// The ways of stacks going together, a way each.
@@ -129,6 +164,8 @@ pub enum Now {
     /// A battle, until the screen says it is over (`Showing::battle_over`);
     /// true the first time (to open its window).
     Battle(usize, bool),
+    /// Another's battle flashing on its hex; true the first time.
+    Clash(usize, bool),
 }
 
 /// The stacks a thing shown has going: one, several together, or none (a
@@ -137,7 +174,7 @@ fn goings(shown: &Shown) -> &[Going] {
     match shown {
         Shown::Going(going) => std::slice::from_ref(going),
         Shown::Together(all) => all,
-        Shown::Battle(_) => &[],
+        Shown::Battle(_) | Shown::Clash(_) => &[],
     }
 }
 
@@ -217,7 +254,7 @@ impl Showing {
     /// The moves still to be shown are where they went (the person gave an
     /// order); the battles to be shown are still to be.
     pub fn finish_moves(&mut self) {
-        self.queue.retain(|shown| matches!(shown, Shown::Battle(_)));
+        self.queue.retain(|shown| matches!(shown, Shown::Battle(_) | Shown::Clash(_)));
         if matches!(self.current, Some((Shown::Going(_) | Shown::Together(_), _))) {
             self.current = None;
         }
@@ -235,7 +272,7 @@ impl Showing {
     pub fn next_battle(&self) -> Option<usize> {
         let current = self.current.iter().map(|(shown, _)| shown);
         current.chain(&self.queue).find_map(|shown| match shown {
-            Shown::Battle(record) => Some(*record),
+            Shown::Battle(record) | Shown::Clash(record) => Some(*record),
             _ => None,
         })
     }
@@ -285,7 +322,7 @@ impl Showing {
                         self.reached.extend(going.way.iter().map(|h| (*h, going.reach)));
                     }
                     // (Up to a battle: it stays there while that is shown.)
-                    if matches!(self.queue.front(), Some(Shown::Battle(_))) {
+                    if matches!(self.queue.front(), Some(Shown::Battle(_) | Shown::Clash(_))) {
                         self.parked = Some(going.clone());
                     }
                     self.current = None;
@@ -301,6 +338,13 @@ impl Showing {
                     self.current = None;
                 }
                 Some((Shown::Battle(record), _)) => return Now::Battle(*record, started),
+                Some((Shown::Clash(record), since)) => {
+                    if now_ms.saturating_sub(*since) < CLASH_MS {
+                        return Now::Clash(*record, started);
+                    }
+                    self.current = None;
+                    self.parked = None;
+                }
             }
         }
     }
@@ -425,6 +469,43 @@ mod tests {
         Going { units, side: Side::Red, way, own: true, reach: UNIT_SIGHT }
     }
 
+    /// An attack that lost: its attackers go up to the hex from where they
+    /// stood (a way `lost` gives), then the battle, and nothing after; a
+    /// battle of others' (a clash) the same.
+    #[test]
+    fn a_lost_attack_goes_up_from_where_they_stood() {
+        let at = |_: usize| Some(Hex::new(5, 9));
+        let up = going(&[(5, 5), (5, 6), (5, 7), (5, 8)]);
+        let lost = |_: usize| Some(up.clone());
+        assert_eq!(approach(vec![Shown::Battle(3)], &at, &lost), [Shown::Going(up.clone()), Shown::Battle(3)]);
+        assert_eq!(approach(vec![Shown::Clash(3)], &at, &lost), [Shown::Going(up.clone()), Shown::Clash(3)]);
+        // From beside it: nothing before.
+        let beside = |_: usize| Some(going(&[(5, 8)]));
+        assert_eq!(approach(vec![Shown::Clash(3)], &at, &beside), [Shown::Clash(3)]);
+        // A clash flashes a while, the stack waiting by it, then goes.
+        let mut showing = Showing::default();
+        for s in approach(vec![Shown::Clash(3)], &at, &lost) {
+            showing.push(s, &Sight::all());
+        }
+        assert!(matches!(showing.tick(0), Now::Going(_)));
+        assert!(matches!(showing.tick(5_000), Now::Clash(3, true)));
+        assert!(matches!(showing.tick(5_000 + CLASH_MS / 2), Now::Clash(3, false)));
+        assert_eq!(showing.next_battle(), Some(3));
+        assert!(matches!(showing.tick(5_000 + CLASH_MS + 1), Now::Idle));
+    }
+
+    /// The way up to a battle the game kept no way of: a hex at a time,
+    /// nearer each step, to beside it.
+    #[test]
+    fn the_way_up_goes_to_beside_the_hex() {
+        let way = way_up(Hex::new(2, 2), Hex::new(10, 9), (20, 20));
+        assert_eq!(way[0], Hex::new(2, 2));
+        assert_eq!(way.last().unwrap().distance(Hex::new(10, 9)), 1);
+        assert!(way.windows(2).all(|w| w[0].distance(w[1]) == 1));
+        assert_eq!(way.len() as u32, Hex::new(2, 2).distance(Hex::new(10, 9)));
+        assert_eq!(way_up(Hex::new(5, 8), Hex::new(5, 9), (20, 20)), [Hex::new(5, 8)]);
+    }
+
     /// An attack's battle, then its winners all the way into the hex: up
     /// to the hex beside it, the battle, the last step. A battle with no
     /// winners going in, or whose stack went from beside it, as it was.
@@ -432,22 +513,22 @@ mod tests {
     fn an_attack_goes_up_to_its_battle_and_then_in() {
         let at = |_: usize| Some(Hex::new(5, 9));
         let into = going(&[(5, 5), (5, 6), (5, 7), (5, 8), (5, 9)]);
-        let shown = approach(vec![Shown::Battle(3), Shown::Going(into.clone())], &at);
+        let shown = approach(vec![Shown::Battle(3), Shown::Going(into.clone())], &at, &|_| None);
         let up = Going { way: into.way[..4].to_vec(), ..into.clone() };
         let step = Going { way: into.way[3..].to_vec(), ..into.clone() };
         assert_eq!(shown, [Shown::Going(up.clone()), Shown::Battle(3), Shown::Going(step)]);
         // From beside it: nothing before the battle.
         let beside = going(&[(5, 8), (5, 9)]);
-        let shown = approach(vec![Shown::Battle(3), Shown::Going(beside.clone())], &at);
+        let shown = approach(vec![Shown::Battle(3), Shown::Going(beside.clone())], &at, &|_| None);
         assert_eq!(shown, [Shown::Battle(3), Shown::Going(beside)]);
         // Lost (nobody goes in), or the next stack goes elsewhere.
         let elsewhere = going(&[(1, 1), (1, 2), (1, 3)]);
-        let shown = approach(vec![Shown::Battle(3), Shown::Going(elsewhere.clone())], &at);
+        let shown = approach(vec![Shown::Battle(3), Shown::Going(elsewhere.clone())], &at, &|_| None);
         assert_eq!(shown, [Shown::Battle(3), Shown::Going(elsewhere)]);
         // While the battle is shown, the stack waits where it went up to;
         // once it is over, it steps in.
         let mut showing = Showing::default();
-        for s in approach(vec![Shown::Battle(3), Shown::Going(into.clone())], &at) {
+        for s in approach(vec![Shown::Battle(3), Shown::Going(into.clone())], &at, &|_| None) {
             showing.push(s, &Sight::all());
         }
         assert_eq!(showing.next_battle(), Some(3));
@@ -462,7 +543,7 @@ mod tests {
         let showing_with = |s: &Showing| -> Vec<Hex> { s.moving(&map, &view, 10_000).iter().map(|m| m.hex).collect() };
         let mut showing2 = Showing::default();
         let into2 = Going { units: units.clone(), ..into.clone() };
-        for s in approach(vec![Shown::Battle(3), Shown::Going(into2)], &at) {
+        for s in approach(vec![Shown::Battle(3), Shown::Going(into2)], &at, &|_| None) {
             showing2.push(s, &Sight::all());
         }
         showing2.tick(0);
