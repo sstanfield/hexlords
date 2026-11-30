@@ -230,6 +230,11 @@ pub fn style(name: &str) -> Option<Style> {
 /// Over how many turns it would spend its treasury on upkeep: its cities
 /// build what its taxes keep and a share of its gold besides
 /// (`Planner::reserve`). (Played out: 6, 8 and 12 win alike, 24 less.)
+/// How many times in a turn the economy sets one city to build something
+/// before it stops for the turn (four is the most seen in games where its
+/// rules did not go round in a circle; one that does went on for ever).
+const MAX_BUILDS: usize = 5;
+
 const SPEND: u32 = 12;
 
 /// What threatens each of a side's cities (see [`threat`]).
@@ -315,6 +320,13 @@ pub struct Planner {
     explored: Vec<(UnitId, u32)>,
     /// How many units it sent home this turn (to make room for better).
     disbanded: usize,
+    /// The cities it set to build something this turn, once for each time;
+    /// and whether it gave up on its economy for the turn: two of its rules
+    /// could undo each other's choice for a city for ever (the review,
+    /// 2026-11-30: a captain for want of a commander, then a warship there,
+    /// then the captain again...), a thousand orders and no move made.
+    built: Vec<CityId>,
+    thrifty: bool,
     /// It plays a game of rounds as it plays turns (`<style>/turns`: to
     /// play the two against each other).
     turnwise: bool,
@@ -376,6 +388,8 @@ impl Planner {
             scout: None,
             explored: Vec::new(),
             disbanded: 0,
+            built: Vec::new(),
+            thrifty: false,
             turnwise: false,
             foes: None,
             memo: std::cell::RefCell::new(memo::Memo::default()),
@@ -1092,6 +1106,9 @@ impl Agent for Planner {
         // It leaves the place be for a while; the units may do something
         // else this turn.
         let Some(round) = self.turn.map(|(round, _)| round) else { return };
+        // (A swap's first half refused: no second half, given after it into
+        // a full stack, refused too, and its hex, its own army's, left be.)
+        self.swap = None;
         if let Order::Move { units, to } | Order::Toward { units, to } = order {
             self.blocked.push((*to, round + BLOCKED_ROUNDS));
             // A few times a turn: then they stay where they are till the next.
@@ -1213,6 +1230,7 @@ impl Planner {
             self.scouted.clear();
             self.explored.clear();
             self.disbanded = 0;
+            (self.built, self.thrifty) = (Vec::new(), false);
             self.blocked.retain(|(_, until)| game.turn() <= *until);
             self.left.retain(|(_, until)| game.turn() <= *until);
             let map = &game.map;
@@ -1259,8 +1277,20 @@ impl Planner {
             return order;
         }
         let sight = game.sight(side);
-        if let Some(order) = self.economy(game, side, &sight) {
-            return order;
+        // (A city set more than `MAX_BUILDS` times in a turn: its rules go
+        // round in a circle; the economy waits for the next turn.)
+        let economy = if self.thrifty { None } else { self.economy(game, side, &sight) };
+        if let Some(order) = economy {
+            match order {
+                Order::Build { city, .. } if self.built.iter().filter(|c| **c == city).count() >= MAX_BUILDS => {
+                    self.thrifty = true;
+                }
+                Order::Build { city, .. } => {
+                    self.built.push(city);
+                    return order;
+                }
+                order => return order,
+            }
         }
         let map = &game.map;
         let style = self.style;
