@@ -148,8 +148,7 @@ pub struct Marks<'a> {
     pub color: [f32; 4],
     pub marked: &'a dyn Fn(Hex) -> bool,
     /// The unit that shows on its hex whoever else stands there (the selected
-    /// one); in a city, the unit whose pip is ringed. Of every other hex the
-    /// first unit shows.
+    /// one). Of every other hex the first unit shows.
     pub front: Option<UnitId>,
     /// Whose units show what they are (their picture): the others' are
     /// banners, their size and no more. `None`: everyone's show.
@@ -611,24 +610,20 @@ impl MapGeometry {
                 for (i, (id, side)) in garrison.iter().enumerate() {
                     let Some(at) = pip_at(i, garrison.len()) else { break };
                     // (The viewer's commander in it: a pennant, to find
-                    // the cities their leaders are in. The selected
-                    // unit's pip is ringed gold inside the dark: on the
-                    // light plate a ring of its own alone would not show.)
+                    // the cities their leaders are in. No pip says which
+                    // unit is selected: the first selected one's was ringed
+                    // gold, and read as a captain where there was none (the
+                    // owner, 2026-11-30); the hex's border and the boxes
+                    // say what is selected.)
                     let leads = map.is_commander(*id) && marks.viewer.is_none_or(|viewer| viewer == *side);
-                    let selected = marks.front == Some(*id);
                     let [r, g, b] = side_color(*side);
                     let center = visible.center;
                     if leads {
-                        let edge = if selected { SELECTED_RING } else { RING_COLOR };
-                        push_shape(&mut self.leaders, view, center, variant, &pennant(at, PIP_RING), edge);
+                        push_shape(&mut self.leaders, view, center, variant, &pennant(at, PIP_RING), RING_COLOR);
                         push_shape(&mut self.leaders, view, center, variant, &pennant(at, 0.0), [r, g, b, 1.0]);
                         continue;
                     }
-                    let dark = PIP_RADIUS + if selected { 2.0 * PIP_RING } else { PIP_RING };
-                    push_disc(&mut self.discs, view, center, variant, at, dark, RING_COLOR);
-                    if selected {
-                        push_disc(&mut self.discs, view, center, variant, at, PIP_RADIUS + PIP_RING, SELECTED_RING);
-                    }
+                    push_disc(&mut self.discs, view, center, variant, at, PIP_RADIUS + PIP_RING, RING_COLOR);
                     push_disc(&mut self.discs, view, center, variant, at, PIP_RADIUS, [r, g, b, 1.0]);
                 }
             }
@@ -1460,13 +1455,13 @@ mod tests {
             assert!(x.abs() + r < 1.0 - (y.abs() + reach) / 2.0, "pip {i}");
         }
 
-        // The selected unit's pip is ringed in gold; it still shows no picture.
+        // A unit selected in it: no pip ringed gold (the owner, 2026-11-30:
+        // a gold circle on the bottom left pip, "There is no captain"), and
+        // still no picture.
         let militia = map.units_at(Hex::new(10, 5))[1];
         g.build(&map, &view, &Marks::plain(RANGE_OVERLAY, &|_| false, Some(militia)));
         let colors: Vec<[f32; 4]> = discs(&g).into_iter().map(|(_, color)| color).collect();
-        assert_eq!((count(&colors, SELECTED_RING), count(&colors, RING_COLOR)), (1, 8));
-        let gold = discs(&g).into_iter().find(|(_, color)| *color == SELECTED_RING).unwrap().0;
-        assert_eq!(gold, place(Hex::new(10, 5), pip_at(1, 2).unwrap()));
+        assert_eq!((count(&colors, SELECTED_RING), count(&colors, RING_COLOR)), (0, 8));
         assert_eq!(g.units().count(), 0);
     }
 
@@ -1625,10 +1620,10 @@ mod tests {
             pennants(&g),
             [(place(pennant(pip_at(1, 2).unwrap(), PIP_RING)[0]), RING_COLOR), (tip, solid(Side::Red))]
         );
-        // Selected, its edge is gold.
+        // Selected, it is as it was: nothing marks the selected one.
         let leader = map.units_at(Hex::new(10, 5))[1];
         g.build(&map, &view, &Marks::plain(RANGE_OVERLAY, &|_| false, Some(leader)));
-        assert_eq!(pennants(&g).iter().map(|(_, c)| *c).collect::<Vec<_>>(), [SELECTED_RING, solid(Side::Red)]);
+        assert_eq!(pennants(&g).iter().map(|(_, c)| *c).collect::<Vec<_>>(), [RING_COLOR, solid(Side::Red)]);
         // Another side's viewer is shown a banner and plain pips: nothing
         // of who leads.
         let marks = Marks { viewer: Some(Side::Blue), ..Marks::plain(RANGE_OVERLAY, &|_| false, None) };

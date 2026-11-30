@@ -5813,8 +5813,7 @@ impl Scene for Session {
         unit.map_or(&[], |u| u.patrol.as_ref().map_or(u.route.as_slice(), |p| p.stops.as_slice()))
     }
 
-    /// The selected unit shows on its hex, over the others of its stack (in a
-    /// city, its pip is ringed).
+    /// The selected unit shows on its hex, over the others of its stack.
     fn front_unit(&self) -> Option<UnitId> {
         self.screen.game.selected()
     }
