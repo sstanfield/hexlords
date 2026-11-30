@@ -65,7 +65,7 @@ pub fn hold_step(now: Option<u32>, more: bool) -> Option<u32> {
     }
 }
 
-/// A share in words: "Off", "90% of taxes".
+/// A share in words: "never", "at 90% of taxes".
 pub fn hold_words(hold: Option<u32>) -> String {
     hold.map_or("never".to_string(), |p| format!("at {p}% of taxes"))
 }

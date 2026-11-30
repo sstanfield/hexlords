@@ -446,3 +446,40 @@ fn a_watched_game_keeps_the_map_as_it_was_before_each_battle() {
     other.watch(false);
     assert!(other.take_battle_maps().is_empty());
 }
+
+/// A battle of a Go to (or a patrol, marauding) is shown as a move's is:
+/// once, after the stack goes up to it, and not again as another's battle
+/// once its window is closed (the review, 2026-11-30: it opened at once,
+/// then the stack was seen going up and the hex flashed).
+#[test]
+fn a_battle_of_marauders_is_shown_once_after_the_way_up() {
+    let (mut red, mut levy) = (Vec::new(), None);
+    let bluemoor = Hex::new(5, 20);
+    let mut s = session(game(Fog::Off, "passive", |g| {
+        red = (0..3).map(|_| put(g, Side::Red, "soldiers", Hex::new(5, 15))).collect();
+        levy = Some(put(g, Side::Blue, "levy", bluemoor));
+    }));
+    // Marauding: the computer leads them, and they take Bluemoor.
+    click_hex(&mut s, Hex::new(5, 15));
+    common::type_char(&mut s, 'u');
+    assert!(s.screen.game.map.units().get(levy.unwrap()).is_none(), "fought at once");
+    s.frame(1000);
+    assert!(s.battle().is_none(), "not before they get there");
+    s.frame(1000 + WAY_MS + 1);
+    assert!(s.battle().is_some(), "then");
+    let mut t = 1000 + WAY_MS + 1;
+    while s.battle().is_some_and(|b| !b.done()) && t < 120_000 {
+        t += 50;
+        s.frame(t);
+    }
+    assert!(common::press(&mut s, turbo_ferret::SpecialKey::Enter));
+    s.pump();
+    // Closed: they step in, and that is all (no flash, no map of before).
+    for _ in 0..10 {
+        t += 50;
+        s.frame(t);
+        assert!(s.battle().is_none() && s.shown_map().is_none(), "nothing more of it");
+        assert!(Scene::flash(&s).is_none());
+    }
+    assert!(red.iter().all(|id| s.screen.game.map.units().get(*id).is_some()));
+}

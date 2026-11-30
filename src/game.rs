@@ -562,6 +562,11 @@ impl Sight {
     }
 }
 
+/// How many maps of before a battle a watched game keeps until they are
+/// taken (`Game::take_battle_maps`): the battles past them are shown on
+/// the map as it is.
+const KEPT_BATTLE_MAPS: usize = 32;
+
 /// How many rounds a battle can be watched again for (`Game::fight`).
 pub const REPLAY_ROUNDS: u32 = 5;
 
@@ -1201,6 +1206,11 @@ impl Game {
                 if matches!(event, Event::Battle { .. }) && !self.before_battle.is_empty() {
                     let map = self.before_battle.remove(0);
                     self.battle_maps.push((record, map));
+                    // (Not taken, the oldest go: a map's copy for each
+                    // battle of a long round would grow without end.)
+                    if self.battle_maps.len() > KEPT_BATTLE_MAPS {
+                        self.battle_maps.remove(0);
+                    }
                 }
             }
             if !kept {

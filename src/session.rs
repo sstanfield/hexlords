@@ -647,9 +647,6 @@ pub struct Session {
     /// the next is handed over (`turn_passed`).
     given: usize,
     pass_due: bool,
-    /// The battles told by the order that fought them (`tell_battle`), not
-    /// to be told again.
-    told: Vec<usize>,
     /// In rounds: the ways the person's stacks take as the round plays out,
     /// as things stand (outlined on the map), and what they were worked out
     /// for (the map's revision, whose they are).
@@ -880,7 +877,6 @@ impl Session {
             shown_sight: None,
             given: 0,
             pass_due: false,
-            told: Vec::new(),
             plans: Vec::new(),
             own_way: Vec::new(),
             plans_of: None,
@@ -2168,7 +2164,6 @@ impl Session {
     /// told (unless battles are told in a line). `before`: what the person
     /// knew before it, if it has changed.
     fn show_happened(&mut self, happened: Vec<(Option<usize>, Event)>, before: Option<Sight>) {
-        let told = std::mem::take(&mut self.told);
         if happened.is_empty() || self.cover.is_some() {
             return;
         }
@@ -2212,7 +2207,7 @@ impl Session {
                     let after = self.replay_after.as_ref().unwrap_or(&self.sight);
                     let seen = before.sees(at) || after.sees(at);
                     match record {
-                        Some(record) if theirs && !told.contains(&record) => shown.push(Shown::Battle(record)),
+                        Some(record) if theirs => shown.push(Shown::Battle(record)),
                         // Another's battle it sees: its hex flashes, its
                         // stack seen going up to it first (the owner,
                         // 2026-11-30: "something flashes around" at the end
@@ -2234,8 +2229,10 @@ impl Session {
         // from where its attackers stood, on the map as it was).
         let game = &self.screen.game;
         let maps = &self.battle_maps;
+        let show_moves = self.options.show_moves;
         let lost = |record: usize| -> Option<Going> {
-            let fight = game.fight(record).filter(|f| !f.won)?;
+            // (Moves not shown: nobody is seen going up to it.)
+            let fight = game.fight(record).filter(|f| !f.won && show_moves)?;
             let map = maps.iter().find(|(r, _)| *r == record).map(|(_, map)| map)?;
             let ids: Vec<UnitId> = fight.attackers.iter().map(|c| c.unit).collect();
             let from = ids.iter().find_map(|id| map.units().get(*id)).map(|u| u.pos())?;
@@ -2665,7 +2662,9 @@ impl Session {
                 game.gold(viewer).to_string(),
                 format!("+{}", game.income(viewer)),
                 format!("-{}", game.upkeep(viewer)),
-                info::cities_held(&game.map, viewer),
+                // (As the map drawn says: not a city lost in a battle still
+                // to be shown.)
+                info::cities_held(Session::shown_map(self).unwrap_or(&game.map), viewer),
             ]
         };
         for (line, text) in self.treasury.iter_mut().zip(&gold) {
@@ -3184,10 +3183,7 @@ impl Session {
             CityOrder::RaiseWalls(id) => {
                 self.city_order(Order::Walls { city: id });
             }
-            CityOrder::Hold(id, hold) => {
-                self.order_given();
-                self.city_order(Order::Hold { city: Some(id), hold });
-            }
+            CityOrder::Hold(id, hold) => self.city_order(Order::Hold { city: Some(id), hold }),
             CityOrder::GoTo(id) => {
                 if let Some(pos) = self.screen.game.map.cities().get(id).map(|city| city.pos) {
                     self.screen.game.set_cursor(pos);
@@ -3875,7 +3871,6 @@ impl Session {
             }
         }
         self.close_mission_ask();
-        let before = self.screen.game.history().len();
         let sent = self.screen.game.selection().to_vec();
         // (Where a stack selected to be sent on has its plan's end: a click
         // there is no order, and the panels stay about the stack.)
@@ -3890,8 +3885,7 @@ impl Session {
             // Beyond their reach: sent there (Go to). The cursor follows
             // them, or the next stack is selected.
             SelectOutcome::Sent(_) => {
-                // (One met on the way, unseen, is a battle: told.)
-                self.tell_battle(before);
+                // (One met on the way, unseen, is a battle: shown, `show`.)
                 if self.screen.game.rounds() {
                     self.notice =
                         Some("Planned: they set off as the round plays out (Ctrl+Z: not after all).".to_string());
@@ -3970,21 +3964,6 @@ impl Session {
                 self.after_move(hex, &sent);
             }
             _ => {}
-        }
-    }
-
-    /// The first battle in the history since it was `before` long, if there
-    /// was one: played out in its window; or told in a line (Options).
-    fn tell_battle(&mut self, before: usize) {
-        let history = self.screen.game.history();
-        let battle = (before..history.len()).find(|i| matches!(history[*i].event, Event::Battle { .. }));
-        if let Some(record) = battle {
-            self.told.push(record);
-            if self.options.quick_battles {
-                self.flash_battle(record);
-            } else {
-                self.open_battle(record);
-            }
         }
     }
 
@@ -4546,7 +4525,6 @@ impl Session {
         self.drop_pick();
         self.order_given();
         self.patrol_odds = attack;
-        let before = self.screen.game.history().len();
         match self.screen.game.apply(Order::Patrol { units: units.clone(), waypoints, attack }) {
             Ok(_) => {
                 // The cursor follows them; nothing stays selected (or the
@@ -4554,7 +4532,6 @@ impl Session {
                 let game = &self.screen.game;
                 let at = units.iter().find_map(|id| game.map.units().get(*id)).map(|u| u.pos());
                 self.screen.game.deselect();
-                self.tell_battle(before);
                 if let Some(at) = at {
                     self.screen.game.set_cursor(at);
                     self.shown = at;
@@ -4605,9 +4582,7 @@ impl Session {
             self.screen.game.refresh();
             return;
         }
-        let before = self.screen.game.history().len();
         crate::marauder::lead(&mut self.screen.game, &units);
-        self.tell_battle(before);
         let game = &self.screen.game;
         let at = units.iter().find_map(|id| game.map.units().get(*id)).map(|u| u.pos()).or(here);
         if let Some(at) = at {
@@ -4665,7 +4640,6 @@ impl Session {
         }
         self.order_given();
         let units = self.screen.game.selection().to_vec();
-        let before = self.screen.game.history().len();
         // A marauder that fought goes on (as a patrol does, by the rules).
         let game = &self.screen.game;
         let marauders: Vec<UnitId> = units
@@ -4678,7 +4652,6 @@ impl Session {
             return;
         }
         crate::marauder::lead(&mut self.screen.game, &marauders);
-        self.tell_battle(before);
         self.go_on(here);
     }
 
@@ -4699,12 +4672,10 @@ impl Session {
         match pick {
             Pick::GoTo => {
                 let units = self.screen.game.selection().to_vec();
-                let before = self.screen.game.history().len();
                 let via: Vec<Hex> = self.onward_stops().into_iter().chain(self.stops.iter().copied()).collect();
                 match self.screen.game.apply(Order::GoTo { units: units.clone(), to: hex, via }) {
                     Ok(_) => {
                         self.stops.clear();
-                        self.tell_battle(before);
                         // The cursor follows them; nothing stays selected
                         // (or the next stack is, if the person said so).
                         let game = &self.screen.game;
@@ -5890,8 +5861,6 @@ impl Scene for Session {
         game.can_move_to(hex) && !game.selected().is_some_and(|id| self.showing.goes(id))
     }
 
-    /// The stops picked so far (Go to, or a city's rally point), or else
-    /// the route of the selected unit, if it is on one.
     /// The person's rally points.
     fn flags(&self) -> &[(Hex, u8)] {
         &self.flags
@@ -5919,11 +5888,12 @@ impl Scene for Session {
         unit.map_or(&[], |u| u.patrol.as_ref().map_or(u.route.as_slice(), |p| p.stops.as_slice()))
     }
 
-    /// The selected unit shows on its hex, over the others of its stack.
+    /// The map as it was before a battle still to be shown, if one is.
     fn shown_map(&self) -> Option<&Map> {
         Session::shown_map(self)
     }
 
+    /// The selected unit shows on its hex, over the others of its stack.
     fn front_unit(&self) -> Option<UnitId> {
         self.screen.game.selected()
     }

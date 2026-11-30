@@ -619,9 +619,14 @@ impl NewGame {
                 let heading = format!("The map {} cannot be played.", map_name(&path));
                 self.alert("Not a map to play", &heading, &short_paths(&e, &path), Some(path.clone()));
                 let shown = self.chosen.and_then(|c| self.maps.get(c).cloned());
+                let was_chosen = shown.as_ref() == Some(&path);
                 self.maps.remove(i);
                 self.unplayable.push(path);
                 self.chosen = shown.and_then(|c| self.maps.iter().position(|m| *m == c));
+                // (The one chosen, read again and now not a map: nothing is.)
+                if was_chosen {
+                    self.unchoose();
+                }
             }
         }
         self.rebuild();
