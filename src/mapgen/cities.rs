@@ -211,7 +211,10 @@ pub fn cities(g: &mut Gen, cfg: &Config, plan: &Plan, kinds: &[UnitKind]) -> Res
 struct CapitalPlaces {
     kept: Vec<Hex>,
     grids: Vec<Vec<u32>>,
-    land: Vec<usize>,
+    /// Each place's travel costs to the land the shares are counted on (a
+    /// sample of it), in one order: what a set is weighed on, read straight through (not a hex at a time from
+    /// every grid).
+    on_land: Vec<Vec<u32>>,
     /// The piece of land (on foot) each place is on, when the capitals are
     /// to be one to an island (`by_sea`, and islands enough).
     island: Option<Vec<usize>>,
@@ -281,7 +284,8 @@ fn capital_places(g: &Gen, cfg: &Config, plan: &Plan, rng: &mut Rng) -> Option<C
     let most = isles.iter().copied().max().unwrap_or(0);
     let big_isles = isles.iter().filter(|n| **n * 3 >= most).count();
     let island = (g.by_sea && big_isles >= sides).then(|| kept.iter().map(|h| isle.get(*h).unwrap_or(0)).collect());
-    Some(CapitalPlaces { kept, grids, land, island })
+    let on_land = grids.iter().map(|grid| land.iter().map(|i| grid[*i]).collect()).collect();
+    Some(CapitalPlaces { kept, grids, on_land, island })
 }
 
 /// The capitals: of the places a capital may be (`capital_places`), the
@@ -294,8 +298,7 @@ fn pick_capitals(g: &Gen, cfg: &Config, places: &CapitalPlaces, rng: &mut Rng) -
     let t = &g.terrain;
     let sides = usize::from(cfg.sides);
     let [_, _, land_limit, enemy_limit, _, _] = limits(cfg.fairness).unwrap_or([0.0, 0.0, 1.3, 1.3, 0.0, 0.0]);
-    let CapitalPlaces { kept, grids, land, island } = places;
-    let land = land.as_slice();
+    let CapitalPlaces { kept, grids, on_land, island } = places;
     // Two capitals on one island, when each could have its own.
     let shared = |set: &[usize]| -> f64 {
         let Some(island) = island else { return 0.0 };
@@ -338,12 +341,20 @@ fn pick_capitals(g: &Gen, cfg: &Config, places: &CapitalPlaces, rng: &mut Rng) -
         let farthest = nearest.iter().copied().fold(0.0, f64::max);
         let mut cells = vec![0usize; set.len()];
         let (mut total, mut counted) = (0u64, 0u64);
-        for idx in land {
-            if let Some((k, c)) = owner(set, *idx) {
-                cells[k] += 1;
-                total += u64::from(c);
-                counted += 1;
+        // (Each land hex's owner, as `owner` says: the cheapest, then the
+        // first of the set; a capital at a time, its costs in a row.)
+        let mut nearest: Vec<(u32, usize)> = vec![(u32::MAX, 0); on_land.first().map_or(0, Vec::len)];
+        for (k, s) in set.iter().enumerate() {
+            for (best, c) in nearest.iter_mut().zip(&on_land[*s]) {
+                if *c < best.0 {
+                    *best = (*c, k);
+                }
             }
+        }
+        for (c, k) in nearest.into_iter().filter(|(c, _)| *c != u32::MAX) {
+            cells[k] += 1;
+            total += u64::from(c);
+            counted += 1;
         }
         let mean = total as f64 / counted.max(1) as f64;
         let (most, least) = (*cells.iter().max().unwrap_or(&1), (*cells.iter().min().unwrap_or(&1)).max(1));

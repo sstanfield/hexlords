@@ -154,35 +154,65 @@ pub fn cheapest_from(
     sources: &[(Hex, u32)],
     step: impl Fn(Hex, Hex) -> Option<u32>,
 ) -> (Grid<Option<u32>>, Grid<Option<usize>>) {
-    let mut cost: Grid<Option<u32>> = Grid::new(rows, cols, None);
-    let mut owner: Grid<Option<usize>> = Grid::new(rows, cols, None);
-    let mut queue = BinaryHeap::new();
+    // (Worked out on plain numbers, `NONE` for none, and made a grid at the
+    // end: it is most of the time a huge map takes.)
+    const NONE: u32 = u32::MAX;
+    let n = usize::from(rows) * usize::from(cols);
+    let index = |hex: Hex| usize::from(hex.row) * usize::from(cols) + usize::from(hex.col);
+    let mut cost: Vec<u32> = vec![NONE; n];
+    let mut owner: Vec<u32> = vec![NONE; n];
+    // A bucket for each cost from the cheapest still to be looked at
+    // (`base`) on: the prices are small, so there are few, and taking the
+    // next is no search (a binary heap's pops were most of the time). The
+    // order within a cost does not matter: every hex is looked at after all
+    // the cheaper ones, and once more whenever a source of a lower index
+    // reaches it at its cost, so each ends with its cheapest cost and the
+    // lowest source that has it, as with the heap.
+    type Bucket = Vec<(u32, u32)>;
+    fn push((buckets, spare): (&mut VecDeque<Bucket>, &mut Vec<Bucket>), base: u32, at: u32, entry: (u32, u32)) {
+        let slot = (at - base) as usize;
+        while buckets.len() <= slot {
+            buckets.push_back(spare.pop().unwrap_or_default());
+        }
+        buckets[slot].push(entry);
+    }
+    let mut buckets: VecDeque<Bucket> = VecDeque::new();
+    let mut spare: Vec<Bucket> = Vec::new();
+    let inside = |hex: &Hex| hex.row < rows && hex.col < cols;
+    let mut base = sources.iter().filter(|(hex, _)| inside(hex)).map(|(_, s)| *s).min().unwrap_or(0);
     for (i, (hex, start)) in sources.iter().enumerate() {
-        if cost.contains(*hex) && cost.get(*hex).is_none_or(|c| *start < c) {
-            cost.set(*hex, Some(*start));
-            owner.set(*hex, Some(i));
-            queue.push(Reverse((*start, cost.index(*hex), i)));
+        let at = index(*hex);
+        if inside(hex) && (cost[at] == NONE || *start < cost[at]) {
+            (cost[at], owner[at]) = (*start, i as u32);
+            push((&mut buckets, &mut spare), base, *start, (at as u32, i as u32));
         }
     }
-    while let Some(Reverse((spent, at, from))) = queue.pop() {
-        let hex = cost.hex(at);
-        if *cost.get(hex) != Some(spent) || *owner.get(hex) != Some(from) {
+    while let Some(front) = buckets.front_mut() {
+        let Some((at, from)) = front.pop() else {
+            if let Some(empty) = buckets.pop_front() {
+                spare.push(empty);
+            }
+            base += 1;
+            continue;
+        };
+        let (at, spent) = (at as usize, base);
+        if cost[at] != spent || owner[at] != from {
             continue;
         }
+        let hex = hex_of(cols, at);
         for next in hex.neighbours(rows, cols) {
             let Some(price) = step(hex, next) else { continue };
-            let total = spent + price;
-            let better = match *cost.get(next) {
-                None => true,
-                Some(old) => total < old || (total == old && owner.get(next).is_some_and(|o| from < o)),
-            };
-            if better {
-                cost.set(next, Some(total));
-                owner.set(next, Some(from));
-                queue.push(Reverse((total, cost.index(next), from)));
+            let (total, to) = (spent + price, index(next));
+            let old = cost[to];
+            if old == NONE || total < old || (total == old && from < owner[to]) {
+                (cost[to], owner[to]) = (total, from);
+                push((&mut buckets, &mut spare), base, total, (to as u32, from));
             }
         }
     }
+    let some = |c: u32| (c != NONE).then_some(c);
+    let cost = Grid { rows, cols, cells: cost.into_iter().map(some).collect() };
+    let owner = Grid { rows, cols, cells: owner.into_iter().map(|o| some(o).map(|o| o as usize)).collect() };
     (cost, owner)
 }
 
@@ -282,6 +312,79 @@ pub fn median(values: &[u32]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `cheapest_from` as it was, on a binary heap: what the bucket queue
+    /// must give, hex for hex.
+    fn by_heap(
+        rows: u16,
+        cols: u16,
+        sources: &[(Hex, u32)],
+        step: impl Fn(Hex, Hex) -> Option<u32>,
+    ) -> (Grid<Option<u32>>, Grid<Option<usize>>) {
+        let mut cost: Grid<Option<u32>> = Grid::new(rows, cols, None);
+        let mut owner: Grid<Option<usize>> = Grid::new(rows, cols, None);
+        let mut queue = BinaryHeap::new();
+        for (i, (hex, start)) in sources.iter().enumerate() {
+            if cost.contains(*hex) && cost.get(*hex).is_none_or(|c| *start < c) {
+                cost.set(*hex, Some(*start));
+                owner.set(*hex, Some(i));
+                queue.push(Reverse((*start, cost.index(*hex), i)));
+            }
+        }
+        while let Some(Reverse((spent, at, from))) = queue.pop() {
+            let hex = cost.hex(at);
+            if *cost.get(hex) != Some(spent) || *owner.get(hex) != Some(from) {
+                continue;
+            }
+            for next in hex.neighbours(rows, cols) {
+                let Some(price) = step(hex, next) else { continue };
+                let total = spent + price;
+                let better = match *cost.get(next) {
+                    None => true,
+                    Some(old) => total < old || (total == old && owner.get(next).is_some_and(|o| from < o)),
+                };
+                if better {
+                    cost.set(next, Some(total));
+                    owner.set(next, Some(from));
+                    queue.push(Reverse((total, cost.index(next), from)));
+                }
+            }
+        }
+        (cost, owner)
+    }
+
+    /// The bucket queue finds what the heap found: each hex's cheapest cost
+    /// and the lowest source that has it (ties everywhere, with prices of
+    /// 1 and 2; steps that cost nothing; walls; sources that start dear,
+    /// twice on a hex, or off the map).
+    #[test]
+    fn the_cheapest_costs_and_owners_are_the_heaps() {
+        let mut rng = crate::mapgen::rng::Rng::stream(7, "cheapest");
+        for round in 0..200u32 {
+            let (rows, cols) = (1 + rng.below(30) as u16, 1 + rng.below(30) as u16);
+            let prices: Vec<Option<u32>> = (0..usize::from(rows) * usize::from(cols))
+                .map(|_| match rng.below(10) {
+                    0 => None,
+                    1 if round % 3 == 0 => Some(0),
+                    n => Some(1 + n as u32 % 3 * if round % 2 == 0 { 1 } else { 7 }),
+                })
+                .collect();
+            let mut sources: Vec<(Hex, u32)> = (0..1 + rng.below(6))
+                .map(|_| {
+                    (
+                        Hex::new(rng.below(u64::from(rows)) as u16, rng.below(u64::from(cols)) as u16),
+                        rng.below(9) as u32,
+                    )
+                })
+                .collect();
+            if round % 5 == 0 {
+                sources.push((Hex::new(rows, 0), 0));
+                sources.push(sources[0]);
+            }
+            let step = |_: Hex, to: Hex| prices[usize::from(to.row) * usize::from(cols) + usize::from(to.col)];
+            assert_eq!(cheapest_from(rows, cols, &sources, step), by_heap(rows, cols, &sources, step), "round {round}");
+        }
+    }
 
     #[test]
     fn the_hexes_near_one_are_those_the_whole_map_has_near_it() {
