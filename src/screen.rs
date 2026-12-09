@@ -832,7 +832,10 @@ pub trait Scene {
     }
 
     /// The map to draw, if not the game's: in the game, the map as it was
-    /// before a battle still to be shown in its window.
+    /// before a battle still to be shown in its window, the cities taken
+    /// still to be shown taken held as they were. (A scene that runs others,
+    /// the shell, passes every one of these on: the window draws what it is
+    /// given.)
     fn shown_map(&self) -> Option<&crate::state::Map> {
         None
     }

@@ -18,7 +18,7 @@ use hexlords::session::{BEGIN_TURN_ID, END_TURN_ID, GAME_OVER_ID, Session};
 use hexlords::setup::{Fog, Setup};
 use hexlords::showing::{STEP_MS, WAY_MS};
 use hexlords::state::scenario::{self, Scenario};
-use hexlords::state::{Hex, Side, UnitId};
+use hexlords::state::{Hex, Side, TileType, UnitId};
 use turbo_ferret::Size;
 
 const REDHOLD: Hex = Hex::new(5, 5);
@@ -397,14 +397,18 @@ fn an_attack_goes_up_to_the_city_before_its_battle_and_the_map_keeps_the_outcome
     assert_eq!(before(&s), Some((Some(Side::Blue), true)), "until its window is closed");
     assert!(common::press(&mut s, turbo_ferret::SpecialKey::Enter));
     s.pump();
-    // Closed: they step in, and the map is the game's.
+    // Closed: they step in, the levy gone, the city blue's until they are
+    // in it (the owner, 2026-12-09: a city took its new holder's color
+    // before the stack that took it got there).
     t += 50;
     s.frame(t);
-    assert_eq!(before(&s), None);
+    assert_eq!(before(&s), Some((Some(Side::Blue), false)));
     let shown = going(&s);
     assert!(shown.len() == 1 && shown[0].0 == red, "they step in: {shown:?}");
+    // In: the map is the game's.
     s.frame(t + WAY_MS + 1);
     assert!(going(&s).is_empty());
+    assert_eq!(before(&s), None);
 }
 
 /// While watched, the game keeps the map as it was just before each battle
@@ -426,7 +430,9 @@ fn a_watched_game_keeps_the_map_as_it_was_before_each_battle() {
     let maps = game.take_battle_maps();
     assert_eq!(maps.len(), 1);
     assert_eq!(Some(maps[0].0), record, "with its battle's record");
-    let before = &maps[0].1;
+    // With the way they took to it.
+    assert_eq!(maps[0].1.ways, [vec![Hex::new(5, 19), bluemoor]]);
+    let before = &maps[0].1.map;
     assert!(before.units().get(levy).is_some() && game.map.units().get(levy).is_none());
     assert_eq!(before.city_at(bluemoor).map(|c| c.side), Some(Side::Blue));
     assert!(game.take_battle_maps().is_empty(), "once");
@@ -474,12 +480,198 @@ fn a_battle_of_marauders_is_shown_once_after_the_way_up() {
     }
     assert!(common::press(&mut s, turbo_ferret::SpecialKey::Enter));
     s.pump();
-    // Closed: they step in, and that is all (no flash, no map of before).
+    // Closed: they step in, and that is all (no flash, no map of before
+    // the battle: the levy is gone; Bluemoor blue's until they are in it).
+    let levy = levy.unwrap();
     for _ in 0..10 {
         t += 50;
         s.frame(t);
-        assert!(s.battle().is_none() && s.shown_map().is_none(), "nothing more of it");
+        assert!(s.battle().is_none() && s.shown_map().is_none_or(|m| m.units().get(levy).is_none()));
         assert!(Scene::flash(&s).is_none());
     }
+    assert!(s.shown_map().is_none(), "in it: the game's map");
     assert!(red.iter().all(|id| s.screen.game.map.units().get(*id).is_some()));
+}
+
+/// The window runs the game in a shell (`Shell`, a scene over the new game
+/// screen and the game), and draws the map the shell gives it: the map as
+/// it was before the battle still to be shown, as the game's session gives
+/// it. The shell gave none (the owner, 2026-12-09: a stack that attacked out
+/// of a city and lost "does not move on the map at all", and the city took
+/// its new holder's color before the attackers got there): the window drew
+/// the game's map, where the attackers were dead, so nothing went up to the
+/// battle.
+#[test]
+fn the_window_draws_the_map_before_the_battle_and_the_losers_going_up_to_it() {
+    let mut levy = None;
+    let mut s = session(game(Fog::Off, "passive", |g| {
+        levy = Some(put(g, Side::Red, "levy", REDHOLD));
+        for _ in 0..3 {
+            put(g, Side::Blue, "soldiers", Hex::new(5, 9));
+        }
+    }));
+    let levy = levy.unwrap();
+    // Out of Redhold, against three soldiers: it loses.
+    click_hex(&mut s, REDHOLD);
+    click_hex(&mut s, Hex::new(5, 9));
+    assert!(s.screen.game.map.units().get(levy).is_none(), "dead at once in the game");
+    let mut shell = hexlords::shell::Shell::playing(&common::assets(), s);
+    shell.frame(1000);
+    shell.frame(1000 + 2 * STEP_MS);
+    let map = Scene::shown_map(&shell).expect("the map as it was before the battle");
+    assert!(map.units().get(levy).is_some(), "the levy on it");
+    assert_eq!(map.units_at(Hex::new(5, 9)).len(), 3, "and the soldiers it attacks");
+    let moving = Scene::moving(&shell);
+    assert!(moving.iter().any(|m| m.units.contains(&levy) && m.hex != REDHOLD), "going up: {moving:?}");
+}
+
+/// An empty city taken by moving in keeps its holder's color while the
+/// stack that takes it is shown going there (the owner, 2026-12-09: "It
+/// changes a neutral city's color before the attacking army takes it").
+#[test]
+fn a_city_taken_keeps_its_color_until_the_stack_is_shown_in_it() {
+    let bluemoor = Hex::new(5, 20);
+    let mut red = None;
+    let mut s = session(game(Fog::Off, "passive", |g| red = Some(put(g, Side::Red, "soldiers", Hex::new(5, 15)))));
+    click_hex(&mut s, Hex::new(5, 15));
+    click_hex(&mut s, bluemoor);
+    assert_eq!(s.screen.game.map.city_at(bluemoor).map(|c| c.side), Some(Side::Red), "taken at once in the game");
+    let holder = |s: &Session| s.shown_map().and_then(|m| m.city_at(bluemoor)).map(|c| c.side);
+    s.frame(1000);
+    assert_eq!(holder(&s), Some(Side::Blue), "blue's while they set off");
+    s.frame(1000 + 2 * STEP_MS);
+    assert!(going(&s).iter().any(|(units, _)| units.contains(&red.unwrap())));
+    assert_eq!(holder(&s), Some(Side::Blue), "and on their way");
+    s.frame(1000 + WAY_MS + 1);
+    assert!(going(&s).is_empty());
+    assert_eq!(s.shown_map().map(|_| ()), None, "there: the game's map, the city red's");
+}
+
+/// 30 x 30 grass with a lake down column 17 from the top to row 8; red's
+/// Redhold, blue's Bluemoor; levies go far (40 hexes of grass).
+fn lake(place: impl FnOnce(&mut Game)) -> Game {
+    let mut rows = vec!["g".repeat(30); 30];
+    for row in rows.iter_mut().take(9) {
+        row.replace_range(17..18, "w");
+    }
+    rows[5].replace_range(5..6, "c");
+    rows[25].replace_range(25..26, "c");
+    let terrain = format!("30\n30\n{}\n", rows.join("\n"));
+    let units = "unit soldiers\nname Soldiers\nstrength 3\nmoves 12\nenter grass 2, city 1\n\
+                 unit levy\nname Levy\nstrength 1\nmoves 80\nenter grass 2, city 1\n";
+    let cities = "city 5 5\nname Redhold\nside red\n\ncity 25 25\nname Bluemoor\nside blue\n";
+    let (map, warnings) = scenario::parse(&terrain, Some(units), Some(cities)).unwrap();
+    let mut game = Game::from_scenario(Scenario { map, assets: None, warnings });
+    place(&mut game);
+    let mut setup = Setup::solo(&game.map, Some(Side::Red), "passive");
+    setup.set_players("blue=passive").unwrap();
+    setup.combat.chance = 0;
+    game.with_setup(setup)
+}
+
+/// The hexes a unit is shown on, frame by frame, until a battle opens.
+fn shown_on_until_the_battle(s: &mut Session, unit: UnitId, mut t: u64) -> Vec<Hex> {
+    let mut hexes = Vec::new();
+    while s.battle().is_none() && t < 20_000 {
+        t += 16;
+        s.frame(t);
+        for (units, hex) in going(s) {
+            if units.contains(&unit) && hexes.last() != Some(&hex) {
+                hexes.push(hex);
+            }
+        }
+    }
+    hexes
+}
+
+/// An attack that lost is shown going up to the battle by the way it took,
+/// around the lake, not straight over it (the owner, 2026-12-09: "I think I
+/// saw a boat move overland"; a lost attack was shown going a hex at a time
+/// straight at the hex, over water and mountains alike).
+#[test]
+fn a_lost_attack_goes_up_by_the_way_it_took() {
+    let mut levy = None;
+    let mut s = session(lake(|g| {
+        levy = Some(put(g, Side::Red, "levy", Hex::new(5, 15)));
+        for _ in 0..3 {
+            put(g, Side::Blue, "soldiers", Hex::new(5, 19));
+        }
+    }));
+    let levy = levy.unwrap();
+    click_hex(&mut s, Hex::new(5, 15));
+    click_hex(&mut s, Hex::new(5, 19));
+    assert!(s.screen.game.map.units().get(levy).is_none(), "it lost");
+    let hexes = shown_on_until_the_battle(&mut s, levy, 1000);
+    assert!(s.battle().is_some());
+    assert!(hexes.len() > 4, "{hexes:?}");
+    let map = &s.screen.game.map;
+    assert!(hexes.iter().all(|h| map.tile(*h).unwrap().kind != TileType::Water), "never on the lake: {hexes:?}");
+    assert_eq!(hexes.last().unwrap().distance(Hex::new(5, 19)), 1, "beside it");
+}
+
+/// Units that went and then died in what was shown at once (a march into
+/// a battle it lost) are shown going (the owner, 2026-12-09: a stack that
+/// lost "does not move on the map at all"; its move was dropped for its
+/// units were gone).
+#[test]
+fn a_stack_that_went_and_then_lost_is_shown_going() {
+    let mut levy = None;
+    let mut s = session(game(Fog::Off, "passive", |g| {
+        levy = Some(put(g, Side::Red, "levy", Hex::new(10, 10)));
+        for _ in 0..3 {
+            put(g, Side::Blue, "soldiers", Hex::new(10, 15));
+        }
+    }));
+    let levy = levy.unwrap();
+    // Both orders seen at once, as a turn's marches are.
+    s.screen.game.apply(Order::Move { units: vec![levy], to: Hex::new(10, 14) }).unwrap();
+    s.screen.game.apply(Order::Move { units: vec![levy], to: Hex::new(10, 15) }).unwrap();
+    assert!(s.screen.game.map.units().get(levy).is_none(), "it lost");
+    let hexes = shown_on_until_the_battle(&mut s, levy, 1000);
+    assert_eq!(hexes.first(), Some(&Hex::new(10, 10)), "from where it was: {hexes:?}");
+    assert_eq!(hexes.last(), Some(&Hex::new(10, 14)), "to beside the battle");
+}
+
+/// Attackers sent from several hexes each go their own way, all of them up
+/// to the hex before the battle and in after it (the others went in after
+/// the battle, the first stack alone going up to it; and each but the
+/// first's way was one step straight from where it was).
+#[test]
+fn attackers_from_several_hexes_go_up_together_by_their_own_ways() {
+    let (mut a, mut b) = (None, None);
+    let bluemoor = Hex::new(5, 20);
+    let mut game = game(Fog::Off, "passive", |g| {
+        a = Some(put(g, Side::Red, "soldiers", Hex::new(5, 16)));
+        b = Some(put(g, Side::Red, "soldiers", Hex::new(8, 19)));
+        put(g, Side::Blue, "levy", bluemoor);
+    });
+    let (a, b) = (a.unwrap(), b.unwrap());
+    game.watch(true);
+    game.apply(Order::Move { units: vec![a, b], to: bluemoor }).unwrap();
+    for (_, event) in game.take_happened() {
+        if let Event::Moved { way, .. } = event {
+            assert!(way.windows(2).all(|w| w[0].distance(w[1]) == 1), "a hex at a time: {way:?}");
+        }
+    }
+    let mut s = session(self::game(Fog::Off, "passive", |g| {
+        let a2 = put(g, Side::Red, "soldiers", Hex::new(5, 16));
+        let b2 = put(g, Side::Red, "soldiers", Hex::new(8, 19));
+        put(g, Side::Blue, "levy", bluemoor);
+        assert_eq!((a2, b2), (a, b));
+    }));
+    s.screen.game.apply(Order::Move { units: vec![a, b], to: bluemoor }).unwrap();
+    let mut t = 1000;
+    let mut both = false;
+    while s.battle().is_none() && t < 20_000 {
+        t += 16;
+        s.frame(t);
+        let shown = going(&s);
+        both |= [a, b].iter().all(|u| shown.iter().any(|(units, _)| units.contains(u)));
+    }
+    assert!(both, "both on their way at once");
+    let shown = going(&s);
+    for (unit, from) in [(a, Hex::new(5, 16)), (b, Hex::new(8, 19))] {
+        let at = shown.iter().find(|(units, _)| units.contains(&unit)).map(|(_, hex)| *hex);
+        assert!(at.is_some_and(|h| h != from && h.distance(bluemoor) == 1), "{unit:?} beside it: {shown:?}");
+    }
 }

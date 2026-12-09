@@ -1065,7 +1065,10 @@ thing to happen. Ideas to try, as the rules grow:
   to the hex beside the one it attacks, on the map as it was before the
   battle (`Game::take_battle_maps`, `Scene::shown_map`), then its battle,
   then the winners stepping in; an attack that lost, going up from where
-  its attackers stood (`showing::way_up`). Another side's battle the
+  its attackers stood by the way they took (`BeforeBattle::ways`). Stacks
+  sent from several hexes go up together and step in together. A city
+  taken keeps its holder's color until the stack that took it is shown
+  in it (`Shown::Taken`). Another side's battle the
   person sees and is not in flashes on its hex a moment
   (`showing::CLASH_MS`). The window that says who won
   waits for the battle that won it. Without a window nothing is kept for

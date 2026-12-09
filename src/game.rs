@@ -562,6 +562,16 @@ impl Sight {
     }
 }
 
+/// The map as it was just before a battle, and the ways the attackers took
+/// up to it (each from where some of them stood, to the hex: in turns they
+/// fight from there and the winners go in after), kept while a game is
+/// watched for a screen to show the battle on (`Game::take_battle_maps`).
+#[derive(Clone, Debug)]
+pub struct BeforeBattle {
+    pub map: Map,
+    pub ways: Vec<Vec<Hex>>,
+}
+
 /// How many maps of before a battle a watched game keeps until they are
 /// taken (`Game::take_battle_maps`): the battles past them are shown on
 /// the map as it is.
@@ -773,9 +783,9 @@ pub struct Game {
     /// 2026-11-30: "the results can be on the map before the battle screen
     /// finishes giving away the battle"). Not the game's state: no digest,
     /// no save.
-    before_battle: Vec<Map>,
-    battle_maps: Vec<(usize, Map)>,
-    happened_maps: Vec<(usize, Map)>,
+    before_battle: Vec<BeforeBattle>,
+    battle_maps: Vec<(usize, BeforeBattle)>,
+    happened_maps: Vec<(usize, BeforeBattle)>,
     /// After a battle won by a stack with no commander against the odds:
     /// its side, and the hex its captain would rise on.
     emerging: Option<(Side, Hex)>,
@@ -1459,7 +1469,7 @@ impl Game {
     /// The map as it was just before each battle of the events
     /// `take_happened` gave last, with the battle's record: once (the
     /// next `take_happened` drops what was not taken).
-    pub fn take_battle_maps(&mut self) -> Vec<(usize, Map)> {
+    pub fn take_battle_maps(&mut self) -> Vec<(usize, BeforeBattle)> {
         std::mem::take(&mut self.happened_maps)
     }
 
@@ -2120,7 +2130,7 @@ impl Game {
             self.see_along(side, way, reach);
         }
         if battled {
-            let (won, battle) = self.battle(side, &ids, to);
+            let (won, battle) = self.battle(side, &ids, to, &ways);
             events.push(battle);
             events.append(&mut self.promoted);
             if !won {
@@ -2148,9 +2158,13 @@ impl Game {
         let mut arrived = Vec::new();
         // The way they went, as the first of them went it (straight from
         // where each was, if that is not it).
-        let way_of = |from: Hex| match ways.first() {
-            Some(way) if way.first() == Some(&from) && way.last() == Some(&to) => way.clone(),
-            _ => vec![from, to],
+        // (Each from where it was, the way that set off from there: those
+        // sent from another hex than the first's went straight, several
+        // hexes in a step, over land or water whatever they were, the
+        // owner, 2026-12-09.)
+        let way_of = |from: Hex| {
+            let way = ways.iter().find(|way| way.first() == Some(&from) && way.last() == Some(&to));
+            way.cloned().unwrap_or_else(|| vec![from, to])
         };
         for (id, from, cost) in going {
             // After a battle, those that do not fit stay where they were.
@@ -2880,7 +2894,8 @@ impl Game {
 
     /// `side`'s units attack whoever is on `at`: they fight with the game's
     /// chance; the dead go. Returns whether the attackers won, and the event.
-    fn battle(&mut self, side: Side, attackers: &[UnitId], at: Hex) -> (bool, Event) {
+    /// (`ways`: the ways they took to it, for a screen that watches.)
+    fn battle(&mut self, side: Side, attackers: &[UnitId], at: Hex, ways: &[Vec<Hex>]) -> (bool, Event) {
         let (a, d) = self.fighters(attackers, at);
         let defender = self.map.units_at(at).first().map_or(Side::Grey, |id| id.side);
         let attacking: Vec<UnitId> = a.iter().map(|f| f.unit).collect();
@@ -2889,7 +2904,14 @@ impl Game {
         let odds = self.battle_odds(attackers, at).unwrap_or(100);
         // (The map as it was, for a screen that watches.)
         if self.watched.is_some() {
-            self.before_battle.push(self.map.clone());
+            // (A way for each hex they set off from.)
+            let mut each: Vec<Vec<Hex>> = Vec::new();
+            for way in ways {
+                if !each.iter().any(|w| w.first() == way.first()) {
+                    each.push(way.clone());
+                }
+            }
+            self.before_battle.push(BeforeBattle { map: self.map.clone(), ways: each });
         }
         let battle = combat::fight(&a, &d, &self.setup.combat, &mut self.rng);
         // As it was, to be watched again.

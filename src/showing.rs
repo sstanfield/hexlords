@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 
 use crate::game::Sight;
 use crate::render::Moving;
-use crate::state::{Hex, Map, Side, UnitId};
+use crate::state::{CityId, Hex, Map, Side, UnitId};
 use crate::view::MapView;
 
 /// How long a stack takes from one hex to the next, in ms; and how long a
@@ -88,6 +88,14 @@ pub enum Shown {
     /// The battle of the history's record, of sides the person at the screen
     /// is not (or told in no window): its hex flashes (`CLASH_MS`).
     Clash(usize),
+    /// A city taken from `from`, at this point of what is shown: until then
+    /// it is shown as `from`'s (the owner, 2026-12-09: a neutral city took
+    /// its new holder's color before the stack that took it got there).
+    /// Takes no time.
+    Taken {
+        city: CityId,
+        from: Side,
+    },
 }
 
 /// What was shown with each attack in its order (turns: the battle, then
@@ -96,13 +104,15 @@ pub enum Shown {
 /// then the winners step in (the owner's word, 2026-11-30: "The battle
 /// screen often open before units move which is confusing"). `at` says
 /// where each battle was fought, `None` for one it does not know.
+/// Attackers sent from several hexes go up together and step in together
+/// (the others went in after the battle, the first alone going up to it).
 /// An attack that lost has no winners going in: `lost` says how its
-/// attackers went up to the hex (from where they stood, `None` if they
-/// stood beside it).
+/// attackers went up to the hex (from where they stood; none if they stood
+/// beside it).
 pub fn approach(
     shown: Vec<Shown>,
     at: &dyn Fn(usize) -> Option<Hex>,
-    lost: &dyn Fn(usize) -> Option<Going>,
+    lost: &dyn Fn(usize) -> Vec<Going>,
 ) -> Vec<Shown> {
     let mut out: Vec<Shown> = Vec::with_capacity(shown.len());
     let mut shown = shown.into_iter().peekable();
@@ -112,21 +122,31 @@ pub fn approach(
             continue;
         };
         let into = |s: &Shown| matches!(s, Shown::Going(g) if g.way.len() > 1 && at(record) == g.way.last().copied());
-        match shown.next_if(into) {
-            Some(Shown::Going(going)) if going.way.len() > 2 => {
-                let n = going.way.len();
-                let up = Going { way: going.way[..n - 1].to_vec(), ..going.clone() };
-                let step = Going { way: going.way[n - 2..].to_vec(), ..going };
-                out.extend([Shown::Going(up), next, Shown::Going(step)]);
-            }
-            Some(step) => out.extend([next, step]),
-            None => {
-                out.extend(lost(record).filter(|g| g.way.len() > 1).map(Shown::Going));
-                out.push(next);
-            }
+        let mut ins: Vec<Going> = Vec::new();
+        while let Some(Shown::Going(going)) = shown.next_if(into) {
+            ins.push(going);
         }
+        let ups: Vec<Going> = if ins.is_empty() {
+            lost(record).into_iter().filter(|g| g.way.len() > 1).collect()
+        } else {
+            let up = |g: &Going| Going { way: g.way[..g.way.len() - 1].to_vec(), ..g.clone() };
+            ins.iter().filter(|g| g.way.len() > 2).map(up).collect()
+        };
+        let steps = ins.into_iter().map(|g| Going { way: g.way[g.way.len() - 2..].to_vec(), ..g });
+        out.extend(at_once(ups));
+        out.push(next);
+        out.extend(at_once(steps.collect()));
     }
     out
+}
+
+/// Stacks shown going at the same time: none, one, or several together.
+fn at_once(mut goings: Vec<Going>) -> Option<Shown> {
+    match goings.len() {
+        0 => None,
+        1 => goings.pop().map(Shown::Going),
+        _ => Some(Shown::Together(goings)),
+    }
 }
 
 /// A way from `from` to beside `to` on a map of `rows` x `cols`, a hex at a
@@ -174,7 +194,7 @@ fn goings(shown: &Shown) -> &[Going] {
     match shown {
         Shown::Going(going) => std::slice::from_ref(going),
         Shown::Together(all) => all,
-        Shown::Battle(_) | Shown::Clash(_) => &[],
+        Shown::Battle(_) | Shown::Clash(_) | Shown::Taken { .. } => &[],
     }
 }
 
@@ -187,15 +207,23 @@ fn goings(shown: &Shown) -> &[Going] {
 /// altogether goes after.
 pub fn beats(shown: Vec<Shown>) -> Vec<Shown> {
     let mut beats: Vec<Shown> = Vec::new();
+    // (A city taken in a beat changes hands once the beat has been shown.)
+    let mut taken: Vec<Shown> = Vec::new();
     for next in shown {
         let going = match next {
             Shown::Going(going) => going,
+            Shown::Taken { .. } => {
+                taken.push(next);
+                continue;
+            }
             other => {
+                beats.append(&mut taken);
                 beats.push(other);
                 continue;
             }
         };
         let Some(Shown::Together(all)) = beats.last_mut() else {
+            beats.append(&mut taken);
             beats.push(Shown::Together(vec![going]));
             continue;
         };
@@ -211,11 +239,13 @@ pub fn beats(shown: Vec<Shown>) -> Vec<Shown> {
                 all.push(Going { way, ..going });
             }
             None if all.iter().any(|g| g.units.iter().any(|u| going.units.contains(u))) => {
+                beats.append(&mut taken);
                 beats.push(Shown::Together(vec![going]));
             }
             None => all.push(going),
         }
     }
+    beats.append(&mut taken);
     beats
 }
 
@@ -229,9 +259,9 @@ pub struct Showing {
     /// and the hexes their stacks shown so far have been to.
     before: Option<Sight>,
     reached: Vec<(Hex, u32)>,
-    /// A stack that went up to a battle shown next (`approach`): it stays
-    /// where it got to while the battle is in its window.
-    parked: Option<Going>,
+    /// The stacks that went up to a battle shown next (`approach`): they
+    /// stay where they got to while the battle is in its window.
+    parked: Vec<Going>,
 }
 
 impl Showing {
@@ -260,7 +290,7 @@ impl Showing {
         }
         self.before = None;
         self.reached.clear();
-        self.parked = None;
+        self.parked.clear();
     }
 
     /// True if the next thing to show is a battle (nothing shown now).
@@ -275,6 +305,21 @@ impl Showing {
             Shown::Battle(record) | Shown::Clash(record) => Some(*record),
             _ => None,
         })
+    }
+
+    /// The cities taken whose taking is still to be shown, each with who
+    /// held it until then (the first of them, taken more than once).
+    pub fn taking(&self) -> Vec<(CityId, Side)> {
+        let current = self.current.iter().map(|(shown, _)| shown);
+        let mut taking: Vec<(CityId, Side)> = Vec::new();
+        for shown in current.chain(&self.queue) {
+            if let Shown::Taken { city, from } = shown
+                && !taking.iter().any(|(c, _)| c == city)
+            {
+                taking.push((*city, *from));
+            }
+        }
+        taking
     }
 
     /// True if `unit` is shown going, or is still to be.
@@ -295,7 +340,7 @@ impl Showing {
         self.current = None;
         self.before = None;
         self.reached.clear();
-        self.parked = None;
+        self.parked.clear();
     }
 
     /// What is shown at `now_ms`: a stack that has got where it went makes
@@ -323,7 +368,7 @@ impl Showing {
                     }
                     // (Up to a battle: it stays there while that is shown.)
                     if matches!(self.queue.front(), Some(Shown::Battle(_) | Shown::Clash(_))) {
-                        self.parked = Some(going.clone());
+                        self.parked = vec![going.clone()];
                     }
                     self.current = None;
                 }
@@ -335,15 +380,19 @@ impl Showing {
                     }
                     let own = all.iter().filter(|g| g.own).flat_map(|g| g.way.iter().map(|h| (*h, g.reach)));
                     self.reached.extend(own);
+                    if matches!(self.queue.front(), Some(Shown::Battle(_) | Shown::Clash(_))) {
+                        self.parked = all.clone();
+                    }
                     self.current = None;
                 }
                 Some((Shown::Battle(record), _)) => return Now::Battle(*record, started),
+                Some((Shown::Taken { .. }, _)) => self.current = None,
                 Some((Shown::Clash(record), since)) => {
                     if now_ms.saturating_sub(*since) < CLASH_MS {
                         return Now::Clash(*record, started);
                     }
                     self.current = None;
-                    self.parked = None;
+                    self.parked.clear();
                 }
             }
         }
@@ -353,7 +402,7 @@ impl Showing {
     pub fn battle_over(&mut self) {
         if matches!(self.current, Some((Shown::Battle(_), _))) {
             self.current = None;
-            self.parked = None;
+            self.parked.clear();
         }
     }
 
@@ -363,8 +412,8 @@ impl Showing {
     pub fn moving(&self, map: &Map, view: &MapView, now_ms: u64) -> Vec<Moving> {
         let mut drawn: Vec<UnitId> = Vec::new();
         let mut out = Vec::new();
-        // A stack that went up to the battle shown now, where it got to.
-        if let Some(going) = &self.parked {
+        // The stacks that went up to the battle shown now, where they got to.
+        for going in &self.parked {
             let units: Vec<UnitId> = going.units.iter().copied().filter(|id| map.units().get(*id).is_some()).collect();
             if let (Some(hex), false) = (going.way.last().copied(), units.is_empty()) {
                 drawn.extend(units.iter().copied());
@@ -476,11 +525,11 @@ mod tests {
     fn a_lost_attack_goes_up_from_where_they_stood() {
         let at = |_: usize| Some(Hex::new(5, 9));
         let up = going(&[(5, 5), (5, 6), (5, 7), (5, 8)]);
-        let lost = |_: usize| Some(up.clone());
+        let lost = |_: usize| vec![up.clone()];
         assert_eq!(approach(vec![Shown::Battle(3)], &at, &lost), [Shown::Going(up.clone()), Shown::Battle(3)]);
         assert_eq!(approach(vec![Shown::Clash(3)], &at, &lost), [Shown::Going(up.clone()), Shown::Clash(3)]);
         // From beside it: nothing before.
-        let beside = |_: usize| Some(going(&[(5, 8)]));
+        let beside = |_: usize| vec![going(&[(5, 8)])];
         assert_eq!(approach(vec![Shown::Clash(3)], &at, &beside), [Shown::Clash(3)]);
         // A clash flashes a while, the stack waiting by it, then goes.
         let mut showing = Showing::default();
@@ -513,22 +562,22 @@ mod tests {
     fn an_attack_goes_up_to_its_battle_and_then_in() {
         let at = |_: usize| Some(Hex::new(5, 9));
         let into = going(&[(5, 5), (5, 6), (5, 7), (5, 8), (5, 9)]);
-        let shown = approach(vec![Shown::Battle(3), Shown::Going(into.clone())], &at, &|_| None);
+        let shown = approach(vec![Shown::Battle(3), Shown::Going(into.clone())], &at, &|_| Vec::new());
         let up = Going { way: into.way[..4].to_vec(), ..into.clone() };
         let step = Going { way: into.way[3..].to_vec(), ..into.clone() };
         assert_eq!(shown, [Shown::Going(up.clone()), Shown::Battle(3), Shown::Going(step)]);
         // From beside it: nothing before the battle.
         let beside = going(&[(5, 8), (5, 9)]);
-        let shown = approach(vec![Shown::Battle(3), Shown::Going(beside.clone())], &at, &|_| None);
+        let shown = approach(vec![Shown::Battle(3), Shown::Going(beside.clone())], &at, &|_| Vec::new());
         assert_eq!(shown, [Shown::Battle(3), Shown::Going(beside)]);
         // Lost (nobody goes in), or the next stack goes elsewhere.
         let elsewhere = going(&[(1, 1), (1, 2), (1, 3)]);
-        let shown = approach(vec![Shown::Battle(3), Shown::Going(elsewhere.clone())], &at, &|_| None);
+        let shown = approach(vec![Shown::Battle(3), Shown::Going(elsewhere.clone())], &at, &|_| Vec::new());
         assert_eq!(shown, [Shown::Battle(3), Shown::Going(elsewhere)]);
         // While the battle is shown, the stack waits where it went up to;
         // once it is over, it steps in.
         let mut showing = Showing::default();
-        for s in approach(vec![Shown::Battle(3), Shown::Going(into.clone())], &at, &|_| None) {
+        for s in approach(vec![Shown::Battle(3), Shown::Going(into.clone())], &at, &|_| Vec::new()) {
             showing.push(s, &Sight::all());
         }
         assert_eq!(showing.next_battle(), Some(3));
@@ -543,7 +592,7 @@ mod tests {
         let showing_with = |s: &Showing| -> Vec<Hex> { s.moving(&map, &view, 10_000).iter().map(|m| m.hex).collect() };
         let mut showing2 = Showing::default();
         let into2 = Going { units: units.clone(), ..into.clone() };
-        for s in approach(vec![Shown::Battle(3), Shown::Going(into2)], &at, &|_| None) {
+        for s in approach(vec![Shown::Battle(3), Shown::Going(into2)], &at, &|_| Vec::new()) {
             showing2.push(s, &Sight::all());
         }
         showing2.tick(0);
@@ -689,6 +738,41 @@ mod tests {
 
     fn goings_of(shown: Shown) -> Vec<Going> {
         goings(&shown).to_vec()
+    }
+
+    /// A city taken is shown taken once what came before it has been shown;
+    /// in a beat of a round, once the beat has.
+    #[test]
+    fn a_city_is_shown_taken_after_the_stack_that_took_it() {
+        let (city, other) = (CityId(2), CityId(3));
+        let mut showing = Showing::default();
+        showing.push(Shown::Going(going(&[(5, 5), (5, 6)])), &Sight::all());
+        showing.push(Shown::Taken { city, from: Side::Grey }, &Sight::all());
+        showing.push(Shown::Taken { city, from: Side::Blue }, &Sight::all());
+        showing.push(Shown::Taken { city: other, from: Side::Green }, &Sight::all());
+        assert_eq!(showing.taking(), [(city, Side::Grey), (other, Side::Green)], "the first holder of each");
+        showing.tick(1000);
+        assert_eq!(showing.taking().len(), 2, "while the stack goes");
+        assert_eq!(showing.tick(1000 + STEP_MS), Now::Idle, "taking takes no time");
+        assert!(showing.taking().is_empty() && showing.is_idle());
+        // Moves finished by an order: taken.
+        showing.push(Shown::Going(going(&[(5, 5), (5, 6)])), &Sight::all());
+        showing.push(Shown::Taken { city, from: Side::Grey }, &Sight::all());
+        showing.finish_moves();
+        assert!(showing.taking().is_empty());
+        // A beat: after its stacks, all of them.
+        let taken = Shown::Taken { city, from: Side::Grey };
+        let shown = beats(vec![
+            Shown::Going(going(&[(5, 5), (5, 6)])),
+            taken.clone(),
+            Shown::Going(Going {
+                units: vec![UnitId { side: Side::Red, index: 1, generation: 0 }],
+                ..going(&[(9, 9), (9, 10)])
+            }),
+        ]);
+        assert_eq!(shown.len(), 2);
+        assert!(matches!(&shown[0], Shown::Together(all) if all.len() == 2));
+        assert_eq!(shown[1], taken);
     }
 
     #[test]

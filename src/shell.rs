@@ -428,6 +428,14 @@ impl Scene for Shell {
         self.scene().moving()
     }
 
+    // (Not forwarded, the window drew the game's map while a battle was
+    // still to be shown: a stack that lost was not seen going up to it, the
+    // dead were gone and a city taken had its new holder's color before
+    // the attackers got there, the owner's word, 2026-12-09.)
+    fn shown_map(&self) -> Option<&crate::state::Map> {
+        self.scene().shown_map()
+    }
+
     fn confirm_quit(&mut self) -> bool {
         self.scene_mut().confirm_quit()
     }
