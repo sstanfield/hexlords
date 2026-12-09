@@ -400,7 +400,9 @@ and the rules use integers, not floats.
    only see the details of your side's units and cities"). The other
    sides' stacks are banners in their color on the map (on the water, ships
    flying them: `units/banner_<side>.png`, `units/ship_<side>.png`, a
-   map's own if it has them), with a pip for each
+   map's own if it has them; a stack of flyers alone over the water flies
+   the banner, the owner 2026-12-09; one seen last under the fog is a
+   ship there), with a pip for each
    unit (as a city's garrison is), and their panels say how many there are
    and whose, not what; their cities show their name, holder, walls, taxes
    and how many stand in them, never what they build or where its units go.
@@ -1068,7 +1070,9 @@ thing to happen. Ideas to try, as the rules grow:
   its attackers stood by the way they took (`BeforeBattle::ways`). Stacks
   sent from several hexes go up together and step in together. A city
   taken keeps its holder's color until the stack that took it is shown
-  in it (`Shown::Taken`). Another side's battle the
+  in it (`Shown::Taken`); till then the menu bar's taxes, upkeep and
+  cities, the sidebar's hex and city, and the army are of that map too.
+  Another side's battle the
   person sees and is not in flashes on its hex a moment
   (`showing::CLASH_MS`). The window that says who won
   waits for the battle that won it. Without a window nothing is kept for

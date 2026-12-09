@@ -231,6 +231,17 @@ pub struct Ghost {
     pub round: u32,
 }
 
+/// What a side's cities bring in a turn on `map` ([`Game::income`]; the
+/// screen asks it of the map it shows, before a battle still to be shown).
+pub fn income_on(map: &Map, side: Side) -> u32 {
+    map.cities().iter().filter(|c| c.side == side).map(|c| c.income).sum()
+}
+
+/// What a side's units cost a turn on `map` ([`Game::upkeep`]).
+pub fn upkeep_on(map: &Map, side: Side) -> u32 {
+    map.units().of_side(side).filter(|u| map.contains(u.pos())).map(|u| u.upkeep).sum()
+}
+
 /// What a unit is doing about a standing order, for an undo: its route,
 /// whether it has stalled, has moved this turn, defends, was put aside; its
 /// patrol, whether it marauds, whether it fought on either; whether its
@@ -4220,13 +4231,12 @@ impl Game {
 
     /// What a side's cities bring in a turn: its taxes.
     pub fn income(&self, side: Side) -> u32 {
-        self.map.cities().iter().filter(|c| c.side == side).map(|c| c.income).sum()
+        income_on(&self.map, side)
     }
 
     /// What a side's units cost a turn.
     pub fn upkeep(&self, side: Side) -> u32 {
-        let map = &self.map;
-        map.units().of_side(side).filter(|u| map.contains(u.pos())).map(|u| u.upkeep).sum()
+        upkeep_on(&self.map, side)
     }
 
     /// At what share of its taxes in upkeep (in percent) `side`'s cities

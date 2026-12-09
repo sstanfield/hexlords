@@ -25,7 +25,7 @@ for when it is done; a side that has lost its cities is out (a game nobody plays
 can; a person can go back to their own turns as they saw them). Orders can
 last (a stack sent far goes over turns, a city sends what it builds), a
 stack can be put aside for the turn, and a list says what is left to do; a
-side sees the others' stacks only as banners with their size (on the water, ships), and fog of
+side sees the others' stacks only as banners with their size (on the water, ships; flyers alone over it, banners), and fog of
 war is a choice made with the game: off, on, or total, where land never
 seen is black and shut until explored (`Game::sight`, `Sight`).
 **`docs/gameplay.md` is the plan for the rules**: two modes (turns one side

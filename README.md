@@ -218,7 +218,7 @@ round comes to them.
 Your own stack is the sign of its kind (its commander's, if it has one),
 with a pip for each unit on a plate below it, in your side's color;
 another side's is a banner in its color with its size (on the water, a
-ship flying it). A city shows itself, not the units in it: its roofs and walls in
+ship flying it, unless the stack is flyers alone). A city shows itself, not the units in it: its roofs and walls in
 its holder's color (grey for nobody's), and a pip for each unit of its
 garrison on a plate below them (a pennant for your commander). On the minimap a city is a square in its holder's color. The map
 stops at its edges: the view never shows what is past them.

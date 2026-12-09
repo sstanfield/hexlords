@@ -675,3 +675,47 @@ fn attackers_from_several_hexes_go_up_together_by_their_own_ways() {
         assert!(at.is_some_and(|h| h != from && h.distance(bluemoor) == 1), "{unit:?} beside it: {shown:?}");
     }
 }
+
+/// What the menu bar and the sidebar say of a battle the computer fights
+/// against the person waits for it to be shown, as the map does (the
+/// owner, 2026-12-09: they gave away its outcome while the stack was
+/// still going up to it): the taxes and the upkeep, the cities held, the
+/// city in the sidebar, the army.
+#[test]
+fn the_treasury_and_the_sidebar_keep_a_battles_outcome_until_it_is_shown() {
+    let mut s = session(game(Fog::Off, "simple", |g| {
+        for _ in 0..3 {
+            put(g, Side::Blue, "soldiers", Hex::new(5, 9));
+        }
+    }));
+    let says = |s: &Session, name: &str| s.screen.ui.text(common::widget(s, name)).unwrap_or("").to_string();
+    let told = |s: &Session| {
+        let bar = ["gold", "gold_in", "gold_out", "cities_held"].map(|name| says(s, name));
+        (bar, s.hex_title().to_string(), s.orders_rows().to_vec())
+    };
+    click_hex(&mut s, REDHOLD);
+    let before = told(&s);
+    s.end_turn();
+    let mut t = 0;
+    while s.battle().is_none() && t < 60_000 {
+        t += 50;
+        s.frame(t);
+    }
+    assert!(s.battle().is_some(), "the battle's window opened");
+    assert_eq!(s.screen.game.map.city_at(REDHOLD).map(|c| c.side), Some(Side::Blue), "taken in the game");
+    assert_eq!(told(&s), before, "as before it, while it is played out");
+    while s.battle().is_some_and(|b| !b.done()) && t < 120_000 {
+        t += 50;
+        s.frame(t);
+    }
+    assert_eq!(told(&s), before, "until its window is closed");
+    assert!(common::press(&mut s, turbo_ferret::SpecialKey::Enter));
+    s.pump();
+    for _ in 0..40 {
+        t += 50;
+        s.frame(t);
+    }
+    let after = told(&s);
+    assert_ne!(after.0[1..], before.0[1..], "then lost: {after:?}");
+    assert_ne!((&after.1, &after.2), (&before.1, &before.2));
+}

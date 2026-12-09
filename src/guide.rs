@@ -714,7 +714,8 @@ fn sight(game: &Game) -> Vec<HelpSection> {
             ("Your own", "Your units and cities, all of them, in full.".to_string()),
             (
                 "The others'",
-                "Another side's stack is a banner in its color (on the water, a ship flying it), with a \
+                "Another side's stack is a banner in its color (on the water, a ship flying it, unless it is \
+                             flyers alone), with a \
                              pip for each unit; its \
                              panels say how many and whose, not what. Its cities show their walls, taxes and \
                              how many stand in them, never what they build."

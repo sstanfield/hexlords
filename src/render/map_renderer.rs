@@ -27,7 +27,7 @@ use super::shaders::{FlatVertex, HexVertex, Pipelines};
 use super::textures::{AssetDirs, Sampling};
 use crate::game::{Ghost, SEE_ALL, Sight};
 use crate::state::scenario::side_name;
-use crate::state::{DEFAULT_UNIT_IMAGE, Hex, Map, Side, TileType, UnitId};
+use crate::state::{DEFAULT_UNIT_IMAGE, Hex, Map, Side, TileType, Travel, UnitId};
 use crate::view::{HEX_HEIGHT_ADJUST, MapView};
 
 /// The border of the hex under the cursor. C++: drawHex (`isSelected`)
@@ -624,7 +624,8 @@ impl MapGeometry {
             }
             if !seen {
                 // What was seen there last, under the fog: a ghost of its banner
-                // (in a city, of its garrison's pips).
+                // (in a city, of its garrison's pips; on the water a ship,
+                // flyers or not: a ghost keeps how many, not what).
                 if let Some(&Ghost { side, count, .. }) = marks.sight.ghost_at(hex) {
                     if tile.kind != TileType::City {
                         let water = map.open_water(hex);
@@ -682,9 +683,10 @@ impl MapGeometry {
         if marks.viewer.is_some_and(|v| v != unit.side()) {
             // Another side's stack: its banner (a ship flying it, on the
             // water: where it is drawn, not where it went, or a stack going
-            // aboard was a ship sailing over the land to it, the owner,
-            // 2026-12-09), and how many there are.
-            let water = map.open_water(hex);
+            // aboard was a ship sailing over the land to it; and only with a
+            // ship among them: flyers alone over the water fly the banner,
+            // the owner, 2026-12-09), and how many there are.
+            let water = map.open_water(hex) && units.iter().any(|id| map.travel(*id) == Travel::Sea);
             self.push_picture(view, (center, variant), &stack_image(unit.side(), water));
             push_size((&mut self.signs, &mut self.stack_plates), view, center, variant, units.len(), unit.side(), 1.0);
             return;
@@ -1279,6 +1281,11 @@ mod tests {
                          unit b\nimage units/lightcavalry.png\nmoves 5\nenter grass 1\n\
                          unit c\nmoves 5\nenter grass 1\n";
 
+    /// A land unit, a ship and a flyer, for the stacks on the water.
+    const AFLOAT: &str = "unit a\nimage units/militia.png\nmoves 5\nenter grass 1\n\
+                          unit ship\nmoves 5\ntravels sea\ncarries 4\nenter water 1\n\
+                          unit wing\nmoves 5\ntravels air\nenter grass 1, water 1\n";
+
     /// The discs' middles and colors, the ring of each before it.
     fn discs(g: &MapGeometry) -> Vec<([f32; 2], [f32; 4])> {
         let discs = g.discs().meshes().iter().flat_map(|m| m.vertices.chunks(DISC_CORNERS + 1));
@@ -1691,9 +1698,9 @@ mod tests {
         let mut rows = vec!["g".repeat(20); 20];
         rows[10] = "gggggggWwwwwgggggggg".to_string();
         let terrain = format!("20\n20\n{}\n", rows.join("\n"));
-        let (mut map, _) = crate::state::scenario::parse(&terrain, Some(KINDS), None).unwrap();
-        let kind = map.units().kind_named("a").unwrap();
-        for hex in [Hex::new(10, 7), Hex::new(10, 9)] {
+        let (mut map, _) = crate::state::scenario::parse(&terrain, Some(AFLOAT), None).unwrap();
+        let (a, ship) = (map.units().kind_named("a").unwrap(), map.units().kind_named("ship").unwrap());
+        for (hex, kind) in [(Hex::new(10, 7), a), (Hex::new(10, 9), ship), (Hex::new(10, 9), a)] {
             let unit = map.new_unit_of(Side::Blue, kind).unwrap();
             map.place_unit(unit, hex).unwrap();
         }
@@ -1709,6 +1716,44 @@ mod tests {
         assert!(!is_stack_image("units/ship_galley.png"), "a map's own kind's picture");
     }
 
+    /// Flyers alone over the water fly their banner; with a ship among them
+    /// the stack is a ship (the owner, 2026-12-09: "if the stack contains
+    /// any ships then show the icon as a ship but if it is only flyers you
+    /// can show it as flyers"), standing or going.
+    #[test]
+    fn the_others_flyers_over_the_water_are_banners_unless_a_ship_is_with_them() {
+        let mut rows = vec!["g".repeat(20); 20];
+        rows[10] = "ggggggwwwwwwgggggggg".to_string();
+        let terrain = format!("20\n20\n{}\n", rows.join("\n"));
+        let (mut map, _) = crate::state::scenario::parse(&terrain, Some(AFLOAT), None).unwrap();
+        let (ship, wing) = (map.units().kind_named("ship").unwrap(), map.units().kind_named("wing").unwrap());
+        let mut put = |hex, kind| {
+            let unit = map.new_unit_of(Side::Blue, kind).unwrap();
+            map.place_unit(unit, hex).unwrap();
+            unit
+        };
+        let flying = [put(Hex::new(10, 7), wing), put(Hex::new(10, 7), wing)];
+        let afloat = vec![put(Hex::new(10, 10), wing), put(Hex::new(10, 10), ship)];
+        assert!(map.open_water(Hex::new(10, 7)) && map.open_water(Hex::new(10, 10)));
+        let mut view = MapView::new(20, 20, Hex::new(10, 8));
+        view.resize(819, 537);
+        let mut g = MapGeometry::new();
+        let marks = Marks { viewer: Some(Side::Red), ..Marks::plain(RANGE_OVERLAY, &|_| false, None) };
+        g.build(&map, &view, &marks);
+        assert_eq!((at_all(&g, "units/ship_blue.png"), at_all(&g, "units/banner_blue.png")), (1, 1));
+        // The flyers going over the water: their banner (the ship stays).
+        let over = Hex::new(10, 8);
+        let moving = [Moving { units: flying.to_vec(), at: view.hex_center(over), hex: over }];
+        let marks = Marks { viewer: Some(Side::Red), moving: &moving, ..Marks::plain(RANGE_OVERLAY, &|_| false, None) };
+        g.build(&map, &view, &marks);
+        assert_eq!((at_all(&g, "units/ship_blue.png"), at_all(&g, "units/banner_blue.png")), (1, 1));
+        // A flyer going with a ship: a ship (the flyers stay where they are).
+        let moving = [Moving { units: afloat, at: view.hex_center(over), hex: over }];
+        let marks = Marks { viewer: Some(Side::Red), moving: &moving, ..Marks::plain(RANGE_OVERLAY, &|_| false, None) };
+        g.build(&map, &view, &marks);
+        assert_eq!((at_all(&g, "units/ship_blue.png"), at_all(&g, "units/banner_blue.png")), (1, 1));
+    }
+
     /// Another side's stack shown going is a ship or its banner by the hex
     /// it is drawn on, not the one it went to (the owner, 2026-12-09: "I
     /// think I saw a boat move overland", a stack going aboard a ship).
@@ -1717,20 +1762,26 @@ mod tests {
         let mut rows = vec!["g".repeat(20); 20];
         rows[10] = "gggggggggwwwgggggggg".to_string();
         let terrain = format!("20\n20\n{}\n", rows.join("\n"));
-        let (mut map, _) = crate::state::scenario::parse(&terrain, Some(KINDS), None).unwrap();
-        let kind = map.units().kind_named("a").unwrap();
-        let unit = map.new_unit_of(Side::Blue, kind).unwrap();
-        // Aboard, at sea; shown still on the land it went from.
-        map.place_unit(unit, Hex::new(10, 10)).unwrap();
+        let (mut map, _) = crate::state::scenario::parse(&terrain, Some(AFLOAT), None).unwrap();
+        let (a, ship) = (map.units().kind_named("a").unwrap(), map.units().kind_named("ship").unwrap());
+        // A ship with a land unit aboard, at sea; shown still on the land
+        // (its port) it went from.
+        let units: Vec<UnitId> = [ship, a]
+            .map(|kind| {
+                let unit = map.new_unit_of(Side::Blue, kind).unwrap();
+                map.place_unit(unit, Hex::new(10, 10)).unwrap();
+                unit
+            })
+            .to_vec();
         let mut view = MapView::new(20, 20, Hex::new(10, 8));
         view.resize(819, 537);
         let land = Hex::new(10, 6);
-        let moving = [Moving { units: vec![unit], at: view.hex_center(land), hex: land }];
+        let moving = [Moving { units: units.clone(), at: view.hex_center(land), hex: land }];
         let mut g = MapGeometry::new();
         let marks = Marks { viewer: Some(Side::Red), moving: &moving, ..Marks::plain(RANGE_OVERLAY, &|_| false, None) };
         g.build(&map, &view, &marks);
         assert_eq!((at_all(&g, "units/ship_blue.png"), at_all(&g, "units/banner_blue.png")), (0, 1), "on the land");
-        let moving = [Moving { units: vec![unit], at: view.hex_center(Hex::new(10, 10)), hex: Hex::new(10, 10) }];
+        let moving = [Moving { units, at: view.hex_center(Hex::new(10, 10)), hex: Hex::new(10, 10) }];
         let marks = Marks { viewer: Some(Side::Red), moving: &moving, ..Marks::plain(RANGE_OVERLAY, &|_| false, None) };
         g.build(&map, &view, &marks);
         assert_eq!((at_all(&g, "units/ship_blue.png"), at_all(&g, "units/banner_blue.png")), (1, 0), "on the water");

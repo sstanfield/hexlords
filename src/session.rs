@@ -2544,8 +2544,11 @@ impl Session {
         self.plan_ways();
         let game = &self.screen.game;
         let map = &game.map;
+        // (What the sidebar says of the hex shown, and of its city, as the
+        // map drawn has them: not a battle's outcome before it is shown.)
+        let drawn = Session::shown_map(self).unwrap_or(map);
         let status = info::cursor_line_for(game, &self.sight);
-        let title = info::hex_title_for(map, self.shown, &self.sight);
+        let title = info::hex_title_for(drawn, self.shown, &self.sight);
         // The units of the selected hex in their boxes: each one's icon and
         // numbers, and which of them are selected.
         let ids = self.boxes();
@@ -2671,10 +2674,10 @@ impl Session {
         };
         // (A city on land never seen is not known to be there.)
         // (Brief: what it can build is production's, O.)
-        let city = map
+        let city = drawn
             .city_at(self.shown)
             .filter(|c| self.sight.knows(c.pos))
-            .map_or(Vec::new(), |city| info::city_brief(map, city, info::Known::of(city, self.seer(), &self.sight)));
+            .map_or(Vec::new(), |city| info::city_brief(drawn, city, info::Known::of(city, self.seer(), &self.sight)));
 
         self.status.set(&mut self.screen, &status);
         self.hex_title.set(&mut self.screen, &title);
@@ -2694,8 +2697,9 @@ impl Session {
             set_visibility(&mut self.screen, line.widget, shown);
         }
         let viewer = self.viewer();
+        let drawn = Session::shown_map(self).unwrap_or(&self.screen.game.map);
         let own = self.people_in_play()
-            && self.screen.game.map.city_at(self.shown).is_some_and(|c| c.side == viewer && viewer != Side::Grey);
+            && drawn.city_at(self.shown).is_some_and(|c| c.side == viewer && viewer != Side::Grey);
         set_visibility(&mut self.screen, self.city_details, if own { Visibility::Visible } else { Visibility::Gone });
         self.refresh_orders();
         // The button says whose turn it ends (on a map without sides,
@@ -2735,14 +2739,16 @@ impl Session {
         let gold = if viewer == Side::Grey {
             [String::new(), String::new(), String::new(), String::new()]
         } else {
+            // (What comes in and goes out, and the cities, as the map drawn
+            // says: not a city lost or a stack fallen in a battle still to
+            // be shown. The gold moves only on pay day.)
             let game = &self.screen.game;
+            let drawn = Session::shown_map(self).unwrap_or(&game.map);
             [
                 game.gold(viewer).to_string(),
-                format!("+{}", game.income(viewer)),
-                format!("-{}", game.upkeep(viewer)),
-                // (As the map drawn says: not a city lost in a battle still
-                // to be shown.)
-                info::cities_held(Session::shown_map(self).unwrap_or(&game.map), viewer),
+                format!("+{}", crate::game::income_on(drawn, viewer)),
+                format!("-{}", crate::game::upkeep_on(drawn, viewer)),
+                info::cities_held(drawn, viewer),
             ]
         };
         for (line, text) in self.treasury.iter_mut().zip(&gold) {
@@ -2918,7 +2924,10 @@ impl Session {
         let given = self.orders_given;
         let short = self.upkeep_short(side).is_some();
         let key = (game.map.revision(), side, game.turn(), game.player(), game.playing_out(), (given, short), width);
-        if self.orders_key == Some(key) {
+        // (Not while the map drawn is from before a battle still to be
+        // shown: the army would lose a stack that falls in it first.)
+        let before_battle = self.orders_key.is_some() && Session::shown_map(self).is_some();
+        if self.orders_key == Some(key) || before_battle {
             self.size_orders();
             return;
         }
