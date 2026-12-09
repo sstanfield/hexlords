@@ -808,3 +808,77 @@ fn an_empty_city_taken_is_shown_as_a_battle_its_holder_lost() {
     }
     assert!(going(&s).iter().any(|(_, h)| *h == redfar) || s.shown_map().is_none(), "it steps in");
 }
+
+/// Blue's orders, given in its turn before the screen sees them: what
+/// happened in them is shown as the computer's turn.
+fn blues_turn(s: &mut Session, orders: &[Order]) {
+    s.end_turn();
+    assert_eq!(s.screen.game.player(), Side::Blue);
+    for order in orders {
+        s.screen.game.apply(order.clone()).unwrap();
+    }
+}
+
+/// While an empty city taken flashes, the map drawn is the one from before
+/// the battle after it, not the game's, which has that battle's outcome
+/// (the review, 2026-12-09); the minimap's cross for it comes when it
+/// flashes, not while the stack is still on its way.
+#[test]
+fn an_empty_city_taken_before_a_battle_keeps_the_battles_outcome_hidden() {
+    let redfar = Hex::new(25, 25);
+    let (mut takers, mut blue, mut levy) = (Vec::new(), Vec::new(), None);
+    let mut s = session(game(Fog::Off, "passive", |g| {
+        takers = vec![put(g, Side::Blue, "soldiers", Hex::new(25, 21))];
+        blue = (0..3).map(|_| put(g, Side::Blue, "soldiers", Hex::new(12, 10))).collect();
+        levy = Some(put(g, Side::Red, "levy", Hex::new(12, 12)));
+    }));
+    let levy = levy.unwrap();
+    blues_turn(
+        &mut s,
+        &[Order::Move { units: takers.clone(), to: redfar }, Order::Move { units: blue.clone(), to: Hex::new(12, 12) }],
+    );
+    assert!(s.screen.game.map.units().get(levy).is_none(), "the levy fell");
+    let mut t = 0;
+    let mut crossed_early = false;
+    let mut flashed = false;
+    while !flashed && t < 20_000 {
+        t += 16;
+        s.frame(t);
+        flashed = Scene::flash(&s).is_some_and(|(hex, _)| hex == redfar);
+        crossed_early |= !flashed && Scene::battles(&s).iter().any(|(h, _)| *h == redfar);
+    }
+    assert!(flashed, "Redfar flashes");
+    assert!(!crossed_early, "no cross before it flashes");
+    assert!(Scene::battles(&s).iter().any(|(h, _)| *h == redfar), "a cross once it does");
+    assert!(s.shown_map().is_some_and(|m| m.units().get(levy).is_some()), "the levy still there");
+}
+
+/// The stack that took an empty city and went on is shown going up to it,
+/// the flash, then in and on (the review, 2026-12-09: who took it was
+/// looked for in the city, and the flash came before it set off).
+#[test]
+fn a_stack_that_took_an_empty_city_and_went_on_goes_up_to_it_first() {
+    let redfar = Hex::new(25, 25);
+    let from = Hex::new(25, 22);
+    let mut takers = Vec::new();
+    let mut s = session(game(Fog::Off, "passive", |g| {
+        takers = vec![put(g, Side::Blue, "levy", from)];
+    }));
+    blues_turn(
+        &mut s,
+        &[
+            Order::Move { units: takers.clone(), to: redfar },
+            Order::Move { units: takers.clone(), to: Hex::new(25, 28) },
+        ],
+    );
+    let mut t = 0;
+    let mut flashed = None;
+    while flashed.is_none() && t < 20_000 {
+        t += 16;
+        s.frame(t);
+        flashed = Scene::flash(&s).filter(|(hex, _)| *hex == redfar).map(|_| going(&s));
+    }
+    let shown = flashed.expect("Redfar flashes");
+    let at = shown.iter().find(|(units, _)| units.contains(&takers[0])).map(|(_, hex)| *hex);
+    assert!(at.is_some_and(|h| h != from && h.distance(redfar) == 1), "beside it: {shown:?}");
+}

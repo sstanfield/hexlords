@@ -32,17 +32,18 @@ pub const BATTLE_CLOSE_ID: &str = "battle_close";
 /// fast; at the pace a player gets at first, twice as long), short or long
 /// (the owner, 2026-12-09: "Sometimes combat resolves faster than other
 /// times"; a garrison overrun in two exchanges was over in under three
-/// seconds, a long fight took four times as long). Only a battle of one or
-/// two exchanges is shorter, each as slow as can be.
+/// seconds, a long fight took four times as long). Only a battle of five
+/// exchanges or fewer is shorter, each as slow as can be. (No battle has
+/// more than 36: 9 units a side, 2 hits each, a hit an exchange at least.)
 const START_MS: u64 = 700;
 const SLOWEST_MS: u64 = 1000;
 const FASTEST_MS: u64 = 100;
 const BATTLE_MS: u64 = 6000;
 /// How long each of `exchanges` shows, in ms (`fast`: Options, battles
-/// played out fast): the battle's time shared among them and the wait
-/// before the first.
+/// played out fast): the battle's time shared among them (the first shows
+/// after a wait as long, or `START_MS`).
 fn pace(exchanges: usize, fast: bool) -> u64 {
-    let n = exchanges as u64 + 1;
+    let n = exchanges.max(1) as u64;
     let slow = if fast { 1 } else { 2 };
     (BATTLE_MS / n).clamp(FASTEST_MS, SLOWEST_MS) * slow
 }
@@ -558,18 +559,20 @@ mod tests {
     use crate::state::Side;
 
     /// A battle takes about as long, short or long (the owner, 2026-12-09:
-    /// "Sometimes combat resolves faster than other times"): from three
-    /// exchanges to sixty, at the pace a player gets at first, 8 to 13
-    /// seconds; fast, half that.
+    /// "Sometimes combat resolves faster than other times"): from six
+    /// exchanges to the most there can be, at the pace a player gets at
+    /// first, 11 to 13 seconds to its last; fast, about half. Fewer, each as
+    /// slow as can be: two seconds.
     #[test]
     fn a_battle_takes_about_as_long_whatever_its_length() {
-        let length = |n: usize, fast| START_MS.max(pace(n, fast)) + pace(n, fast) * n as u64;
-        for n in 3..=60 {
-            assert!((8_000..=13_000).contains(&length(n, false)), "{n} exchanges: {} ms", length(n, false));
-            assert!((4_000..=7_000).contains(&length(n, true)), "{n} exchanges, fast: {} ms", length(n, true));
+        // (The first after the wait, each after the one before.)
+        let length = |n: usize, fast| START_MS.max(pace(n, fast)) + pace(n, fast) * (n as u64 - 1);
+        for n in 6..=36 {
+            assert!((11_000..=13_000).contains(&length(n, false)), "{n} exchanges: {} ms", length(n, false));
+            assert!((5_500..=7_000).contains(&length(n, true)), "{n} exchanges, fast: {} ms", length(n, true));
         }
-        // Two (a garrison overrun): as slow as each can be.
-        assert_eq!(length(2, false), 6_000);
+        // Two (a garrison overrun), four: as slow as each can be.
+        assert_eq!((length(2, false), length(4, false)), (4_000, 8_000));
     }
 
     /// Each side's stripe is in its color, as its units' discs on the map

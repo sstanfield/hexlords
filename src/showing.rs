@@ -364,6 +364,17 @@ impl Showing {
         })
     }
 
+    /// The records of the battles still to be shown (or shown now), in
+    /// their order: those of an empty city taken among them.
+    pub fn battles_ahead(&self) -> Vec<usize> {
+        let current = self.current.iter().map(|(shown, _)| shown);
+        let records = current.chain(&self.queue).filter_map(|shown| match shown {
+            Shown::Battle(record) | Shown::Clash(record) => Some(*record),
+            _ => None,
+        });
+        records.collect()
+    }
+
     /// The cities taken whose taking is still to be shown, each as it was
     /// until then (the first time, taken more than once).
     pub fn taking(&self) -> Vec<Taking> {
