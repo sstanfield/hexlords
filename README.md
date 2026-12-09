@@ -314,14 +314,18 @@ last side left wins; when the last person is out, the computer plays on to
 the end.
 
 A battle is played out in a window: both stacks, a card for each unit with
-what it fights with and where its bonuses come from, and then the exchanges,
-a few a second, the two that fight lit, the one hit in red with an X, the
+what it fights with and where its bonuses come from, and then the exchanges
+(a battle takes about as long to watch however many there are), the two
+that fight lit, the one hit in red with an X, the
 dead dimmed (Skip, Watch again). A battle the others fight against you is
 shown as it happens, and the game waits until you close its window. An attack
-is shown going up to the hex first (one that lost too), the map as it was
+is shown going up to the hex first (all its attackers, those who will fall
+too, won or lost), the map as it was
 until its battle is shown, and then the winners step in, a city they take
 turning their color once they are in it; a battle of others' you see
-flashes on its hex. In any
+flashes on its hex. An empty city another side takes is shown as a battle
+its holder lost: the stack goes up beside it, the hex flashes, then it goes
+in (and if the city was yours, the minimap marks it as a battle). In any
 battle's window Enter ends the battle and then closes it, as Close and Esc
 do. Every battle you fought, attacking or attacked, can be
 watched again from your log for a few rounds (its Watch button).

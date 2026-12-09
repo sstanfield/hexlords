@@ -754,8 +754,9 @@ changed.
   before the game goes on. The **minimap** marks each battle the person
   was in since they last ended a turn (what their log has as new: in
   rounds, the round that played out) with an orange cross, bigger while
-  the battle is being shown; in the replay, those fought up to where it
-  has got to. In the **stack's boxes** under the map a selected unit's
+  the battle is being shown, and each of their cities taken empty (a
+  battle they lost, the owner 2026-12-09); in the replay, those fought up
+  to where it has got to. In the **stack's boxes** under the map a selected unit's
   box is lighter, inside a thick line of the selected hex's green (told
   by its weight, not its color alone), and the others' numbers are grey;
   the box of a unit that is not on the hex yet (in rounds: one sent to
@@ -1066,8 +1067,13 @@ thing to happen. Ideas to try, as the rules grow:
   for it, unless battles are told in a line. An attack is shown going up
   to the hex beside the one it attacks, on the map as it was before the
   battle (`Game::take_battle_maps`, `Scene::shown_map`), then its battle,
-  then the winners stepping in; an attack that lost, going up from where
-  its attackers stood by the way they took (`BeforeBattle::ways`). Stacks
+  then the winners stepping in; the attackers go up from where they
+  stood by the way they took (`BeforeBattle::ways`), all of them, those
+  to fall in it too (none stays behind to give it away), won or lost.
+  An empty city another side takes is shown so too, as a battle its
+  holder lost: up beside it, its hex flashing, then in. A battle's window
+  takes about as long, short or long (a garrison overrun in two blows is
+  no quicker to watch than a long fight, bar a little). Stacks
   sent from several hexes go up together and step in together. A city
   taken keeps its holder's color until the stack that took it is shown
   in it (`Shown::Taken`); till then the menu bar's taxes, upkeep and

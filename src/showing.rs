@@ -114,13 +114,16 @@ pub type Taking = (CityId, Side, Option<u32>);
 /// went into the hex after it, by an order of its own, goes as it went).
 /// Attackers sent from several hexes go up together and step in together
 /// (the others went in after the battle, the first alone going up to it).
-/// An attack that lost has no winners going in: `lost` says how its
-/// attackers went up to the hex (from where they stood; none if they stood
-/// beside it).
+/// `up` says how the attackers went up to the hex, all of them, from where
+/// they stood, those who fell in it too (none if they stood beside it):
+/// those who won and those who lost alike, or the ones to fall stayed
+/// behind, a clue to how it went (the owner, 2026-12-09); an attack that
+/// lost has no winners going in. Without it (nothing kept from before the
+/// battle), the winners' own ways up.
 pub fn approach(
     shown: Vec<Shown>,
     at: &dyn Fn(usize) -> Option<(Hex, Vec<UnitId>)>,
-    lost: &dyn Fn(usize) -> Vec<Going>,
+    up: &dyn Fn(usize) -> Vec<Going>,
 ) -> Vec<Shown> {
     let mut out: Vec<Shown> = Vec::with_capacity(shown.len());
     let mut shown = shown.into_iter().peekable();
@@ -140,11 +143,12 @@ pub fn approach(
         while let Some(Shown::Going(going)) = shown.next_if(into) {
             ins.push(going);
         }
-        let ups: Vec<Going> = if ins.is_empty() {
-            lost(record).into_iter().filter(|g| g.way.len() > 1).collect()
-        } else {
+        let all = up(record);
+        let ups: Vec<Going> = if all.is_empty() {
             let up = |g: &Going| Going { way: g.way[..g.way.len() - 1].to_vec(), ..g.clone() };
             ins.iter().filter(|g| g.way.len() > 2).map(up).collect()
+        } else {
+            all.into_iter().filter(|g| g.way.len() > 1).collect()
         };
         let steps = ins.into_iter().map(|g| Going { way: g.way[g.way.len() - 2..].to_vec(), ..g });
         out.extend(at_once(ups));
@@ -669,6 +673,14 @@ mod tests {
         let lost = |_: usize| vec![up.clone()];
         let shown = approach(vec![Shown::Battle(3), Shown::Going(other.clone())], &at, &lost);
         assert_eq!(shown, [Shown::Going(up.clone()), Shown::Battle(3), Shown::Going(other)]);
+        // Won, with attackers who fell: all of them go up (as `up` says),
+        // the winners alone step in.
+        let fell = UnitId { side: Side::Red, index: 9, generation: 0 };
+        let all = Going { units: vec![into.units[0], fell], ..up.clone() };
+        let ups = |_: usize| vec![all.clone()];
+        let shown = approach(vec![Shown::Battle(3), Shown::Going(into.clone())], &at, &ups);
+        let step = Going { way: into.way[3..].to_vec(), ..into.clone() };
+        assert_eq!(shown, [Shown::Going(all.clone()), Shown::Battle(3), Shown::Going(step)]);
         // While the battle is shown, the stack waits where it went up to;
         // once it is over, it steps in.
         let mut showing = Showing::default();

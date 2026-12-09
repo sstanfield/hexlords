@@ -29,11 +29,24 @@ pub const BATTLE_CLOSE_ID: &str = "battle_close";
 
 /// How long before the first exchange shows, and how long each shows at
 /// most and at least, in ms: a battle takes about [`BATTLE_MS`] (played
-/// fast; at the pace a player gets at first, twice as long).
+/// fast; at the pace a player gets at first, twice as long), short or long
+/// (the owner, 2026-12-09: "Sometimes combat resolves faster than other
+/// times"; a garrison overrun in two exchanges was over in under three
+/// seconds, a long fight took four times as long). Only a battle of one or
+/// two exchanges is shorter, each as slow as can be.
 const START_MS: u64 = 700;
-const SLOWEST_MS: u64 = 450;
-const FASTEST_MS: u64 = 150;
+const SLOWEST_MS: u64 = 1000;
+const FASTEST_MS: u64 = 100;
 const BATTLE_MS: u64 = 6000;
+/// How long each of `exchanges` shows, in ms (`fast`: Options, battles
+/// played out fast): the battle's time shared among them and the wait
+/// before the first.
+fn pace(exchanges: usize, fast: bool) -> u64 {
+    let n = exchanges as u64 + 1;
+    let slow = if fast { 1 } else { 2 };
+    (BATTLE_MS / n).clamp(FASTEST_MS, SLOWEST_MS) * slow
+}
+
 /// A card's width, its icon's size, and the space between things, in dp.
 const CARD_DP: i32 = 76;
 const ICON_DP: i32 = 48;
@@ -249,9 +262,7 @@ impl BattleWindow {
         build::button(ui, buttons, BATTLE_AGAIN_ID, "Watch again");
         build::button(ui, buttons, BATTLE_CLOSE_ID, "Close");
 
-        let n = fight.trace.len().max(1) as u64;
-        let slow = if fast { 1 } else { 2 };
-        let pace = (BATTLE_MS / n).clamp(FASTEST_MS, SLOWEST_MS) * slow;
+        let pace = pace(fight.trace.len(), fast);
         let hits = wounds(fight);
         let mut window = BattleWindow {
             parts,
@@ -542,9 +553,24 @@ fn card(ui: &mut Ui, row: WidgetId, id: &str, unit: &Combatant, icon: ImageHandl
 
 #[cfg(test)]
 mod tests {
-    use super::stripe_skin;
+    use super::{START_MS, pace, stripe_skin};
     use crate::render::side_color;
     use crate::state::Side;
+
+    /// A battle takes about as long, short or long (the owner, 2026-12-09:
+    /// "Sometimes combat resolves faster than other times"): from three
+    /// exchanges to sixty, at the pace a player gets at first, 8 to 13
+    /// seconds; fast, half that.
+    #[test]
+    fn a_battle_takes_about_as_long_whatever_its_length() {
+        let length = |n: usize, fast| START_MS.max(pace(n, fast)) + pace(n, fast) * n as u64;
+        for n in 3..=60 {
+            assert!((8_000..=13_000).contains(&length(n, false)), "{n} exchanges: {} ms", length(n, false));
+            assert!((4_000..=7_000).contains(&length(n, true)), "{n} exchanges, fast: {} ms", length(n, true));
+        }
+        // Two (a garrison overrun): as slow as each can be.
+        assert_eq!(length(2, false), 6_000);
+    }
 
     /// Each side's stripe is in its color, as its units' discs on the map
     /// (`side_color`): the skin file says it, and this test holds the two

@@ -127,7 +127,7 @@ fn an_attack_is_played_out_in_the_battles_window() {
     s.frame(0);
     s.frame(300);
     assert_eq!(s.battle().unwrap().progress().0, 0, "a moment first");
-    s.frame(1000);
+    s.frame(2000);
     assert_eq!(s.battle().unwrap().progress().0, 1);
     let [fought, fate] = s.battle().unwrap().status(&s.screen.ui);
     assert!(fought.starts_with("Red's ") && fought.contains(" against blue's "), "{fought}");
@@ -135,13 +135,14 @@ fn an_attack_is_played_out_in_the_battles_window() {
     let hits: u32 = s.battle().unwrap().hits().iter().flatten().sum();
     assert_eq!(hits, 1, "one hit, on one card");
     // All of it, then how it went (at the pace a player gets at first,
-    // half the fast one: an exchange in a second at most).
-    let mut t = 1000;
+    // half the fast one: an exchange in two seconds at most, the battle
+    // about twelve however many there are).
+    let mut t = 2000;
     while !s.battle().unwrap().done() {
-        t += 1000;
+        t += 2000;
         s.frame(t);
     }
-    assert!(t < 1000 + 1000 * n as u64 + 1000);
+    assert!(t < 2000 + 2000 * n as u64 + 2000);
     let record = battle_record(&s.screen.game);
     let outcome = info::battle_outcome(&s.screen.game, record, Side::Red);
     assert_eq!(s.battle().unwrap().outcome(&s.screen.ui), outcome);

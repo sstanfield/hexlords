@@ -726,3 +726,85 @@ fn the_treasury_and_the_sidebar_keep_a_battles_outcome_until_it_is_shown() {
     assert_ne!(after.0[1..], before.0[1..], "then lost: {after:?}");
     assert_ne!((&after.1, &after.2), (&before.1, &before.2));
 }
+
+/// Attackers who fall in a battle their side wins go up to it with the
+/// others, and only the others step in (the owner, 2026-12-09: "Dead units
+/// seem to get left behind but are in the fight. It looks weird and is a
+/// clue to the battle before it resolves").
+#[test]
+fn attackers_who_fall_in_a_battle_won_go_up_to_it_with_the_others() {
+    let bluemoor = Hex::new(5, 20);
+    let from = Hex::new(5, 15);
+    // (A seed by which red wins and loses some: the battle has chance.)
+    let made = (0..200).find_map(|seed| {
+        let mut red = Vec::new();
+        let mut game = game(Fog::Off, "passive", |g| {
+            red = (0..4).map(|_| put(g, Side::Red, "levy", from)).collect();
+            for _ in 0..2 {
+                put(g, Side::Blue, "levy", bluemoor);
+            }
+        });
+        let mut setup = game.setup().clone();
+        (setup.seed, setup.combat.chance) = (seed, 5);
+        game = game.with_setup(setup);
+        let mut probe = game.clone();
+        probe.apply(Order::Move { units: red.clone(), to: bluemoor }).ok()?;
+        let fell: Vec<UnitId> = red.iter().copied().filter(|id| probe.map.units().get(*id).is_none()).collect();
+        let won = probe.map.city_at(bluemoor).is_some_and(|c| c.side == Side::Red);
+        (won && !fell.is_empty()).then_some((game, red, fell))
+    });
+    let (game, red, fell) = made.expect("a seed where red wins and some fall");
+    let mut s = session(game);
+    s.screen.game.apply(Order::Move { units: red.clone(), to: bluemoor }).unwrap();
+    let mut t = 1000;
+    let mut seen_going = Vec::new();
+    while s.battle().is_none() && t < 20_000 {
+        t += 16;
+        s.frame(t);
+        for (units, hex) in going(&s) {
+            seen_going.extend(fell.iter().filter(|id| units.contains(id)).map(|id| (*id, hex)));
+        }
+    }
+    assert!(s.battle().is_some(), "the battle");
+    for id in &fell {
+        let hexes: Vec<Hex> = seen_going.iter().filter(|(u, _)| u == id).map(|(_, h)| *h).collect();
+        assert!(hexes.contains(&from) && hexes.last().is_some_and(|h| h.distance(bluemoor) == 1), "{id:?}: {hexes:?}");
+    }
+    // Waiting beside it, all four, while it is fought.
+    let beside: Vec<UnitId> = going(&s).into_iter().flat_map(|(units, _)| units).collect();
+    assert!(red.iter().all(|id| beside.contains(id)), "{beside:?}");
+}
+
+/// An empty city another side takes is shown as a battle its holder lost
+/// (the owner, 2026-12-09: "If someone takes an empty city it should still
+/// show with an X and act like a loosing battle"): the stack goes up
+/// beside it, its hex flashes, the city still its holder's, and the
+/// minimap marks it with a battle's cross.
+#[test]
+fn an_empty_city_taken_is_shown_as_a_battle_its_holder_lost() {
+    let redfar = Hex::new(25, 25);
+    let mut s = session(game(Fog::Off, "simple", |g| {
+        put(g, Side::Blue, "soldiers", Hex::new(25, 21));
+    }));
+    assert!(s.screen.game.map.units_at(redfar).is_empty(), "empty");
+    s.end_turn();
+    let mut t = 0;
+    let mut flashed = None;
+    while flashed.is_none() && t < 60_000 {
+        t += 50;
+        s.frame(t);
+        flashed = Scene::flash(&s).filter(|(hex, _)| *hex == redfar).map(|_| going(&s));
+    }
+    let shown = flashed.expect("its hex flashes");
+    assert_eq!(s.screen.game.map.city_at(redfar).map(|c| c.side), Some(Side::Blue), "taken in the game");
+    assert!(shown.iter().any(|(_, h)| h.distance(redfar) == 1), "the stack waits beside it: {shown:?}");
+    assert_eq!(s.shown_map().and_then(|m| m.city_at(redfar)).map(|c| c.side), Some(Side::Red), "red's until then");
+    assert!(Scene::battles(&s).iter().any(|(h, _)| *h == redfar), "a cross on the minimap");
+    // Then in.
+    let mut t2 = t;
+    while !going(&s).iter().any(|(_, h)| *h == redfar) && t2 < t + 10_000 {
+        t2 += 16;
+        s.frame(t2);
+    }
+    assert!(going(&s).iter().any(|(_, h)| *h == redfar) || s.shown_map().is_none(), "it steps in");
+}

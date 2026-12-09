@@ -2228,6 +2228,9 @@ impl Session {
         // the battle that put them out).
         let watcher = if self.persons_turn() { Some(self.screen.game.player()) } else { self.person_here() };
         let mut shown: Vec<Shown> = Vec::new();
+        // (Where battles were fought in it: a city taken there was taken in
+        // a battle.)
+        let mut fought: Vec<Hex> = Vec::new();
         for (record, event) in happened {
             match event {
                 Event::Moved { unit, way, .. } if self.options.show_moves && way.len() > 1 => {
@@ -2251,6 +2254,7 @@ impl Session {
                 // (Told in a line, with Options: the map shows where all
                 // the same.)
                 Event::Battle { attacker, defender, at, .. } => {
+                    fought.push(at);
                     let theirs = watcher.is_some_and(|w| [attacker, defender].contains(&w));
                     let after = self.replay_after.as_ref().unwrap_or(&self.sight);
                     let seen = before.sees(at) || after.sees(at);
@@ -2268,7 +2272,23 @@ impl Session {
                 }
                 // A city taken: its holder's color once the stack that took
                 // it is shown there.
-                Event::Taken { city, from, walls, .. } if self.options.show_moves => {
+                Event::Taken { city, from, by, walls } if self.options.show_moves => {
+                    // An empty city another side took, its stack seen going
+                    // in: shown as a battle its holder lost, the stack up
+                    // beside it, its hex flashing, then in (the owner,
+                    // 2026-12-09: "If someone takes an empty city it should
+                    // still show with an X and act like a loosing battle";
+                    // the X: `Scene::battles`).
+                    let pos = self.screen.game.map.cities().get(city).map(|c| c.pos);
+                    let went_in =
+                        |s: Option<&Shown>| matches!(s, Some(Shown::Going(g)) if g.way.last() == pos.as_ref());
+                    if let (Some(record), Some(pos)) = (record, pos)
+                        && by != seer
+                        && !fought.contains(&pos)
+                        && went_in(shown.last())
+                    {
+                        shown.insert(shown.len() - 1, Shown::Clash(record));
+                    }
                     // (Its walls fell a level: as they were.)
                     shown.push(Shown::Taken { city, from, walls: walls.map(|w| w + 1) });
                 }
@@ -2279,14 +2299,15 @@ impl Session {
         if shown.iter().any(|s| matches!(s, Shown::Going(_))) {
             self.shown_sight = None;
         }
-        // An attack: up to the hex, the battle, then into it (one that lost:
-        // from where its attackers stood, on the map as it was).
+        // An attack: up to the hex from where its attackers stood (all of
+        // them, those to fall in it too, on the map as it was), the battle,
+        // then the winners into it.
         let game = &self.screen.game;
         let maps = &self.battle_maps;
         let show_moves = self.options.show_moves;
-        let lost = |record: usize| -> Vec<Going> {
+        let up = |record: usize| -> Vec<Going> {
             // (Moves not shown: nobody is seen going up to it.)
-            let Some(fight) = game.fight(record).filter(|f| !f.won && show_moves) else { return Vec::new() };
+            let Some(fight) = game.fight(record).filter(|_| show_moves) else { return Vec::new() };
             let Some((_, before)) = maps.iter().find(|(r, _)| *r == record) else { return Vec::new() };
             let map = &before.map;
             let ids: Vec<UnitId> = fight.attackers.iter().map(|c| c.unit).collect();
@@ -2317,8 +2338,12 @@ impl Session {
                 })
                 .collect()
         };
-        let at = |record: usize| game.fight(record).map(|f| (f.at, f.attackers.iter().map(|c| c.unit).collect()));
-        shown = crate::showing::approach(shown, &at, &lost);
+        // (An empty city taken: those who went into it.)
+        let at = |record: usize| match game.fight(record) {
+            Some(f) => Some((f.at, f.attackers.iter().map(|c| c.unit).collect())),
+            None => taken_at(game, record).map(|pos| (pos, game.map.units_at(pos).to_vec())),
+        };
+        shown = crate::showing::approach(shown, &at, &up);
         shown = crate::showing::drawable(shown, &|id| game.map.units().get(id).is_some());
         // In rounds, a beat of the round that plays out: its stacks go at
         // the same time (those between two battles, together).
@@ -2385,7 +2410,8 @@ impl Session {
                 // Another's battle: its hex flashes (in view, when the
                 // computer plays).
                 Now::Clash(record, first) => {
-                    let at = self.screen.game.fight(record).map(|f| f.at);
+                    let game = &self.screen.game;
+                    let at = game.fight(record).map(|f| f.at).or_else(|| taken_at(game, record));
                     if let (true, false, Some(at)) = (first, self.can_act(), at) {
                         self.bring_into_view(&[at]);
                     }
@@ -6029,11 +6055,19 @@ impl Scene for Session {
         let mut battles: Vec<(Hex, f32)> = Vec::new();
         if let Some(side) = Scene::viewer(self) {
             for record in game.history().iter().skip(self.seen_by(side)) {
-                if let Event::Battle { at, attacker, defender, .. } = &record.event {
-                    let shown = now.is_some_and(|(hex, _)| hex == *at);
-                    if (*attacker == side || *defender == side) && !shown && !battles.iter().any(|(b, _)| b == at) {
-                        battles.push((*at, 0.0));
-                    }
+                // (A city of theirs taken empty: a battle they lost, the
+                // owner, 2026-12-09.)
+                let (at, theirs) = match &record.event {
+                    Event::Battle { at, attacker, defender, .. } => (*at, *attacker == side || *defender == side),
+                    Event::Taken { city, from, .. } => match game.map.cities().get(*city) {
+                        Some(city) => (city.pos, *from == side),
+                        None => continue,
+                    },
+                    _ => continue,
+                };
+                let shown = now.is_some_and(|(hex, _)| hex == at);
+                if theirs && !shown && !battles.iter().any(|(b, _)| *b == at) {
+                    battles.push((at, 0.0));
                 }
             }
         }
@@ -6064,6 +6098,15 @@ impl Scene for Session {
         // (On the map drawn: a battle's, before it, if one is to be shown.)
         let map = Session::shown_map(self).unwrap_or(&self.screen.game.map);
         self.showing.moving(map, &self.screen.view, self.now)
+    }
+}
+
+/// Where the city of a record of the history that says a city was taken
+/// is (an empty city taken, shown as a battle).
+fn taken_at(game: &Game, record: usize) -> Option<Hex> {
+    match game.history().get(record).map(|r| &r.event) {
+        Some(Event::Taken { city, .. }) => game.map.cities().get(*city).map(|c| c.pos),
+        _ => None,
     }
 }
 
