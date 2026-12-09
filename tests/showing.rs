@@ -800,13 +800,36 @@ fn an_empty_city_taken_is_shown_as_a_battle_its_holder_lost() {
     assert!(shown.iter().any(|(_, h)| h.distance(redfar) == 1), "the stack waits beside it: {shown:?}");
     assert_eq!(s.shown_map().and_then(|m| m.city_at(redfar)).map(|c| c.side), Some(Side::Red), "red's until then");
     assert!(Scene::battles(&s).iter().any(|(h, _)| *h == redfar), "a cross on the minimap");
-    // Then in.
-    let mut t2 = t;
-    while !going(&s).iter().any(|(_, h)| *h == redfar) && t2 < t + 10_000 {
-        t2 += 16;
-        s.frame(t2);
+    // Then in, blue's turn over: on red's, the cross is still there (the
+    // owner, 2026-12-09: "I left a city empty and an enemy unit took it
+    // but if I was not paying attention I might miss it ... did not show
+    // an X on the minimap on my turn").
+    while (s.screen.game.player() != Side::Red || s.shown_map().is_some()) && t < 60_000 {
+        t += 50;
+        s.frame(t);
     }
-    assert!(going(&s).iter().any(|(_, h)| *h == redfar) || s.shown_map().is_none(), "it steps in");
+    assert_eq!(s.screen.game.player(), Side::Red, "red's turn again");
+    assert!(Scene::battles(&s).iter().any(|(h, _)| *h == redfar), "the cross, on red's turn");
+}
+
+/// With moves not shown, a city of the person's taken empty is marked on
+/// the minimap as well, on their turn.
+#[test]
+fn an_empty_city_taken_is_marked_with_moves_not_shown() {
+    let redfar = Hex::new(25, 25);
+    let game = game(Fog::Off, "simple", |g| {
+        put(g, Side::Blue, "soldiers", Hex::new(25, 21));
+    });
+    let options = Options { show_moves: false, ..Options::manual() };
+    let mut s = Session::with_options(&assets(), Size::new(1024, 768), 96, game, options).unwrap();
+    s.end_turn();
+    let mut t = 0;
+    while s.screen.game.player() != Side::Red && t < 60_000 {
+        t += 50;
+        s.frame(t);
+    }
+    assert_eq!(s.screen.game.map.city_at(redfar).map(|c| c.side), Some(Side::Blue), "taken");
+    assert!(Scene::battles(&s).iter().any(|(h, _)| *h == redfar), "the cross, on red's turn");
 }
 
 /// Blue's orders, given in its turn before the screen sees them: what
