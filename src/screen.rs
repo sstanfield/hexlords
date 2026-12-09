@@ -669,9 +669,14 @@ impl MapScreen {
         for MiniMapCommand::Goto(p, size) in commands {
             // The main map looks at the hex that was pointed at, and the cursor
             // goes there too, so that the keys carry on from it.
+            // (The view's middle at the point pointed at, not at its hex's
+            // middle: a drag moves it smoothly.)
             if let Some(hex) = self.mini_view.pick_pixel(p.x, p.y, size.w, size.h) {
                 self.game.set_cursor(hex);
-                self.view.center_on(hex);
+                match self.mini_view.grid_pixel(p.x, p.y, size.w, size.h) {
+                    Some([x, y]) => self.view.set_middle(x, y),
+                    None => self.view.center_on(hex),
+                }
                 self.minimap_pick = Some(hex);
             }
         }

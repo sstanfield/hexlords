@@ -107,6 +107,26 @@ impl MiniMapView {
         Some(self.pick((x as f32 + 0.5 - half_w) / half_w, -(y as f32 + 0.5 - half_h) / half_h))
     }
 
+    /// The point of the map's grid (as `MapView::middle` gives one) under a
+    /// pixel of a `w` x `h` widget, as `pick_pixel`; a point beside the map
+    /// is the nearest on its edge. `None` if the widget has no size. (Where
+    /// the main view goes as the minimap is dragged: to the hex the pointer
+    /// was nearest, the view went by whole hexes, half a hex up and down
+    /// from one column to the next, the owner, 2026-12-09: "Dragging around
+    /// the minimap is janky on the main map".)
+    pub fn grid_pixel(&self, x: i32, y: i32, w: i32, h: i32) -> Option<[f32; 2]> {
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let (half_w, half_h) = (w as f32 / 2.0, h as f32 / 2.0);
+        let (rel_x, rel_y) = ((x as f32 + 0.5 - half_w) / half_w, -(y as f32 + 0.5 - half_h) / half_h);
+        let [mx, my] = self.middle();
+        let (last_col, last_row) = (f32::from(self.cols - 1), f32::from(self.rows - 1));
+        let gx = (rel_x / self.wf + mx).clamp(-0.5, 1.5 * last_col + 0.5);
+        let gy = (rel_y / self.hf + my).clamp(-2.0 * last_row, 1.0);
+        Some([gx, gy])
+    }
+
     /// Where the map is on the widget: `[left, bottom, right, top]` in
     /// normalized device coordinates (the rest of the widget is margin).
     pub fn map_rect(&self) -> [f32; 4] {

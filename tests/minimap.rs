@@ -76,7 +76,10 @@ fn a_drag_on_the_minimap_scrolls_the_map() {
         s.screen.ui.pointer_move(p, Modifiers::NONE);
         s.pump();
         assert!(near(s.screen.view.center(), target), "{} is not near {target}", s.screen.view.center());
-        assert_eq!(s.screen.game.map.cursor, s.screen.view.center());
+        // The cursor is the hex the middle of the view is in.
+        let [x, y] = s.screen.view.middle();
+        let cursor = s.screen.game.map.cursor;
+        assert_eq!(hexlords::view::hex_at(x, y), (i32::from(cursor.row), i32::from(cursor.col)));
     }
 
     // The drag goes on outside the minimap, over the main map even: the view
@@ -201,4 +204,30 @@ fn the_marker_follows_the_minimap_click() {
     // The click was inside what the marker now covers.
     let [x, y] = s.screen.mini_view.to_ndc(s.screen.mini_view.hex_center(Hex::new(20, 80)));
     assert!(l1 < x && x < r1 && b1 < y && y < t1);
+}
+
+/// A drag across the minimap moves the main map smoothly: as the pointer
+/// goes right a pixel at a time, the view goes right with it and neither up
+/// nor down (the owner, 2026-12-09: "Dragging around the minimap is janky on
+/// the main map": the view went to the middle of the hex pointed at, by
+/// whole hexes, and half a hex up or down from one column to the next).
+#[test]
+fn a_drag_across_the_minimap_moves_the_map_smoothly() {
+    let mut s = session();
+    let from = s.screen.minimap_pixel(Hex::new(50, 20));
+    s.screen.ui.pointer_move(from, Modifiers::NONE);
+    s.screen.ui.pointer_down(from, 1, Modifiers::NONE);
+    s.pump();
+    let mut last = s.screen.view.middle();
+    for dx in 1..60 {
+        let p = Point::new(from.x + dx, from.y);
+        s.screen.ui.pointer_move(p, Modifiers::NONE);
+        s.pump();
+        let now = s.screen.view.middle();
+        assert!(now[0] > last[0], "right with the pointer at {dx}: {last:?} to {now:?}");
+        assert!(now[0] - last[0] < 1.5, "less than a column a pixel: {last:?} to {now:?}");
+        assert!((now[1] - last[1]).abs() < 1e-3, "neither up nor down at {dx}: {last:?} to {now:?}");
+        last = now;
+    }
+    s.screen.ui.pointer_up(Point::new(from.x + 60, from.y), Modifiers::NONE);
 }
