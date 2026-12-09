@@ -1059,7 +1059,8 @@ thing to happen. Ideas to try, as the rules grow:
   `showing::WAY_MS` at most), the person's own and the others' where the
   person sees them, each its own option (`show_own_moves`, `show_moves`:
   the owner's word 2026-12-09, "Not watching the computers move should
-  be seperate from not animating your moves"; both on at first), the
+  be seperate from not animating your moves"; both on at first; what is
+  played again (Replay) shows them all the same), the
   land opening up as the person's own go (a stack
   kept selected after its move has its reach marked once it is shown
   where it went, not before: nor into land it has yet to be shown to

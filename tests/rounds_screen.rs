@@ -489,3 +489,43 @@ fn the_selected_stack_and_its_orders_stand_out_and_v_shows_them_alone() {
     assert!(!s.options().own_orders_only);
     assert_eq!(Scene::outlined(&s).len(), 7);
 }
+
+/// With one's own moves not shown and the others' watched, what the
+/// person's stacks see where they went is seen while the others' moves of
+/// the same tick are shown (the review, 2026-12-09: the land opened only
+/// as their stacks were shown going, and with those not shown it stayed
+/// as it was before the tick).
+#[test]
+fn ones_own_moves_not_shown_still_open_the_land_while_the_others_go() {
+    let (mut a, mut levy) = (None, None);
+    let mut game = game("passive", |g| {
+        a = Some(put(g, Side::Red, "soldiers", Hex::new(10, 5)));
+        levy = Some(put(g, Side::Blue, "levy", Hex::new(11, 7)));
+    });
+    let (a, levy) = (a.unwrap(), levy.unwrap());
+    let mut setup = game.setup().clone();
+    setup.fog = Fog::On;
+    game = game.with_setup(setup);
+    let options = Options { show_moves: true, show_own_moves: false, ..Options::manual() };
+    let mut s = Session::with_options(&assets(), Size::new(1024, 768), 96, game, options).unwrap();
+    click_hex(&mut s, Hex::new(10, 5));
+    click_hex(&mut s, Hex::new(10, 11));
+    s.end_turn();
+    assert_eq!(s.screen.game.player(), Side::Blue);
+    s.screen.game.apply(hexlords::orders::Order::Move { units: vec![levy], to: Hex::new(11, 13) }).unwrap();
+    let (mut t, mut shown, mut blind) = (0, 0, Vec::new());
+    while t < 20_000 && !(s.screen.game.turn() == 2 && !s.screen.game.playing_out()) {
+        t += 16;
+        s.frame(t);
+        if Scene::moving(&s).iter().any(|m| m.units.contains(&levy)) {
+            shown += 1;
+            let at = pos(&s, a);
+            let sight = Scene::sight(&s);
+            let (rows, cols) = (s.screen.game.map.rows(), s.screen.game.map.cols());
+            let around = (0..rows).flat_map(|r| (0..cols).map(move |c| Hex::new(r, c)));
+            blind.extend(around.filter(|h| h.distance(at) <= 2 && !sight.sees(*h)).map(|h| (at, h)));
+        }
+    }
+    assert!(shown > 0, "the levy was shown going: {:?} {:?}", pos(&s, levy), pos(&s, a));
+    assert!(blind.is_empty(), "not seen around the soldiers: {:?}", &blind[..blind.len().min(4)]);
+}

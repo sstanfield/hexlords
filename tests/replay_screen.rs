@@ -231,3 +231,30 @@ fn the_others_turns_can_be_gone_back_into() {
     assert!(moved && !s.in_the_past());
     assert_eq!(pos(&s, a), Some(second));
 }
+
+/// What is played again is shown going whatever the Options say (the
+/// review, 2026-12-09: with the others' moves not watched, to be quicker,
+/// Replay showed nothing going either).
+#[test]
+fn replay_shows_the_moves_with_the_options_off() {
+    let mut a = None;
+    let game = game(Mode::Turns, |g| {
+        a = Some(put(g, Side::Red, "soldiers", Hex::new(10, 5)));
+        put(g, Side::Blue, "levy", Hex::new(20, 20));
+    });
+    let a = a.unwrap();
+    let mut s = Session::with_options(&assets(), Size::new(1024, 768), 96, game, Options::manual()).unwrap();
+    s.screen.game.apply(Order::GoTo { units: vec![a], to: Hex::new(10, 20), via: Vec::new() }).unwrap();
+    s.end_turn();
+    frames(&mut s, 0, 60_000, 20, |s| s.screen.game.turn() == 2 && button(s).starts_with("End"));
+    s.end_turn();
+    frames(&mut s, 60_000, 120_000, 20, |s| s.screen.game.turn() == 3 && button(s).starts_with("End"));
+    assert!(s.replay_at().is_some(), "kept");
+    push_widget(&mut s, REPLAY_ID);
+    let mut moved = false;
+    frames(&mut s, 200_000, 260_000, 20, |s| {
+        moved |= Scene::moving(s).iter().any(|m| m.units.contains(&a));
+        !s.in_the_past()
+    });
+    assert!(moved, "the march shown going");
+}

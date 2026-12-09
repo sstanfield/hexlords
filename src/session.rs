@@ -643,7 +643,8 @@ pub struct Session {
     patrol_odds: Option<u32>,
     /// The turn (round and side) whose marauders the computer has led.
     marauded: Option<(u32, Side)>,
-    /// What the screen shows happening (Options: moves shown), the time of
+    /// What the screen shows happening (Options: moves shown, one's own and
+    /// the others'), the time of
     /// the last frame, and what the person is shown to know meanwhile (how
     /// many hexes their stacks had been to when it was worked out).
     showing: Showing,
@@ -1239,7 +1240,7 @@ impl Session {
     }
 
     /// The computer plays the turn of the side whose turn it is an order at
-    /// a time (Options: moves shown), until one of them is to be shown, or
+    /// a time (Options: the others' moves watched), until one of them is to be shown, or
     /// the turn is over (handed over once what it did has been shown).
     fn play_steps(&mut self, now_ms: u64) {
         let side = self.screen.game.player();
@@ -2237,6 +2238,7 @@ impl Session {
         // the battle that put them out).
         let watcher = if self.persons_turn() { Some(self.screen.game.player()) } else { self.person_here() };
         let mut shown: Vec<Shown> = Vec::new();
+        let mut own_unshown = false;
         // (Who went where in it, shown or not.)
         let arrived: Vec<(UnitId, Hex)> = happened
             .iter()
@@ -2252,7 +2254,13 @@ impl Session {
         let mut takers: Vec<(usize, Vec<UnitId>)> = Vec::new();
         for (record, event) in happened {
             match event {
-                Event::Moved { unit, way, .. } if way.len() > 1 && self.shows_moves_of(unit.side) => {
+                // (The person's own not shown, the others' watched: the land
+                // their stacks came to see is seen from the start of what is
+                // shown, the review, 2026-12-09.)
+                Event::Moved { unit, way, .. } if way.len() > 1 && !self.shows_moves_of(unit.side) => {
+                    own_unshown |= unit.side == seer && seer != Side::Grey;
+                }
+                Event::Moved { unit, way, .. } if way.len() > 1 => {
                     // (Its side from its id: one that went and then died in
                     // the same order, a march into a battle it lost, is gone
                     // from the game's map, and was not seen going at all,
@@ -2379,6 +2387,7 @@ impl Session {
         if self.together {
             shown = crate::showing::beats(shown);
         }
+        let before = if own_unshown { &self.sight } else { before };
         for shown in shown {
             self.showing.push(shown, before);
         }
@@ -2395,8 +2404,14 @@ impl Session {
     }
 
     /// Whether `side`'s stacks are shown going (Options): the person's own
-    /// (their moves shown), or the others' (watched).
+    /// (their moves shown), or the others' (watched); all of them in the
+    /// past, played again.
     fn shows_moves_of(&self, side: Side) -> bool {
+        // (What happened played again is there to be watched, whatever the
+        // Options: the review, 2026-12-09.)
+        if self.past.is_some() {
+            return true;
+        }
         let seer = self.seer();
         match side == seer && seer != Side::Grey {
             true => self.options.show_own_moves,
@@ -2404,7 +2419,8 @@ impl Session {
         }
     }
 
-    /// Show what is to be shown at `now_ms` (Options: moves shown): the
+    /// Show what is to be shown at `now_ms` (Options: moves shown, one's
+    /// own and the others'): the
     /// stacks going (the map brought to them, when the computer plays), the
     /// land opening up as the person's go, a battle in its window.
     fn show(&mut self, now_ms: u64) {

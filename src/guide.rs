@@ -576,8 +576,10 @@ fn orders_sections(order: &str) -> Vec<HelpSection> {
                     "Options",
                     "The Game menu's Options: whether the next stack that waits is selected by itself \
                      (as a turn starts, and once the stack you moved can go no further), whether a \
-                     battle is told in a line or played out (and how fast), whether moves are shown \
-                     as they happen (the computer's an order at a time, the map on what it does), \
+                     battle is told in a line or played out (and how fast), whether your stacks are \
+                     shown moving hex by hex, and, apart, whether the other sides' moves are watched \
+                     as they happen (the computer's an order at a time, the map on what it does; \
+                     Replay shows them all the same), \
                      whether a temple asks, whether End turn asks while something waits for orders, and in \
                      rounds whether the map outlines the selected stack's orders only (V)."
                         .to_string(),
