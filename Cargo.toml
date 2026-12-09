@@ -1,7 +1,7 @@
 [package]
 name = "hexlords"
 description = "A hex map strategy game of cities and stacks, played in turns or in rounds, on Turbo Ferret and miniquad."
-version = "0.13.7"
+version = "0.13.8"
 edition = "2024"
 rust-version = "1.97"
 license = "Zlib"
@@ -36,8 +36,8 @@ members = ["tools/assetgen", "tools/mapeditor", "tools/mapgen", "tools/web"]
 # The version turbo-ferret-miniquad is built against. `log-impl`: miniquad's
 # way to the browser's console (`platform::complain`).
 miniquad = { version = "=0.4.11", features = ["log-impl"] }
-turbo-ferret = { git = "https://github.com/sstanfield/turbo-ferret", rev = "a37cb83" }
-turbo-ferret-miniquad = { git = "https://github.com/sstanfield/turbo-ferret", rev = "a37cb83" }
+turbo-ferret = { git = "https://github.com/sstanfield/turbo-ferret", rev = "4ea94b0" }
+turbo-ferret-miniquad = { git = "https://github.com/sstanfield/turbo-ferret", rev = "4ea94b0" }
 
 # The tests make many random maps (mapgen), all arithmetic: built a little
 # optimized, they run in seconds, not minutes. (Builds for running the game

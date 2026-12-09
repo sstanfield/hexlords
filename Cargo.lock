@@ -12,7 +12,7 @@ dependencies = [
 
 [[package]]
 name = "hexlords"
-version = "0.13.7"
+version = "0.13.8"
 dependencies = [
  "miniquad",
  "turbo-ferret",
@@ -79,12 +79,12 @@ dependencies = [
 [[package]]
 name = "turbo-ferret"
 version = "0.1.0"
-source = "git+https://github.com/sstanfield/turbo-ferret?rev=a37cb83#a37cb83b88be2fee54eb329ef24339d6a86463b0"
+source = "git+https://github.com/sstanfield/turbo-ferret?rev=4ea94b0#4ea94b028798406278c34f677b24c5d660cb13f1"
 
 [[package]]
 name = "turbo-ferret-miniquad"
 version = "0.1.0"
-source = "git+https://github.com/sstanfield/turbo-ferret?rev=a37cb83#a37cb83b88be2fee54eb329ef24339d6a86463b0"
+source = "git+https://github.com/sstanfield/turbo-ferret?rev=4ea94b0#4ea94b028798406278c34f677b24c5d660cb13f1"
 dependencies = [
  "miniquad",
  "turbo-ferret",
