@@ -61,7 +61,7 @@ fn put(game: &mut Game, side: Side, kind: &str, hex: Hex) -> UnitId {
 /// The next stack selected by itself (Options: the first), with moves not
 /// shown unless the test shows them.
 fn options() -> Options {
-    Options { show_moves: false, next_after_move: true, ..Options::default() }
+    Options { show_moves: false, show_own_moves: false, next_after_move: true, ..Options::default() }
 }
 
 /// A session on `game` with nothing selected yet (the screen selected the
@@ -326,7 +326,7 @@ fn a_stack_put_aside_then_moved_stays_selected_too() {
 #[test]
 fn a_stack_kept_selected_is_marked_once_it_is_shown_where_it_went() {
     let mut a = None;
-    let options = Options { show_moves: true, ..options() };
+    let options = Options { show_moves: true, show_own_moves: true, ..options() };
     let mut s = session(game(Fog::Off, |g| a = Some(put(g, Side::Red, "soldiers", A))), options);
     let a = a.unwrap();
     let (to, next) = (Hex::new(10, 8), Hex::new(10, 9));

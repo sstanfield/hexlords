@@ -152,6 +152,11 @@ fn the_options_window_ticks_and_unticks_them() {
     assert!(s.options().quick_battles);
     push_widget(&mut s, options_window::NEXT_AFTER_MOVE_ID);
     assert!(!s.options().next_after_move);
+    // Watching the others and seeing one's own moves, each its own box.
+    push_widget(&mut s, options_window::SHOW_MOVES_ID);
+    assert!(!s.options().show_moves && s.options().show_own_moves);
+    push_widget(&mut s, options_window::SHOW_OWN_MOVES_ID);
+    assert!(!s.options().show_moves && !s.options().show_own_moves);
     // Esc closes it; Cmd+, (Ctrl+,) opens it, and closes it.
     common::press(&mut s, SpecialKey::Esc);
     assert!(s.options_window().is_none());

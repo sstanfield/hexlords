@@ -270,7 +270,11 @@ fn f3_the_replay_shows_nothing_of_a_move_taken_back() {
     let mut setup = Setup::solo(&game.map, Some(Side::Red), "passive");
     setup.set_players("red=person,blue=person").unwrap();
     setup.fog = Fog::On;
-    let options = hexlords::options_window::Options { show_moves: true, ..hexlords::options_window::Options::manual() };
+    let options = hexlords::options_window::Options {
+        show_moves: true,
+        show_own_moves: true,
+        ..hexlords::options_window::Options::manual()
+    };
     let game = game.with_setup(setup);
     let mut s = Session::with_options(&common::assets(), Size::new(1024, 768), 96, game, options).unwrap();
     let levy = units_at(&s.screen.game, Hex::new(24, 24))[0];

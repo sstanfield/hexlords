@@ -50,7 +50,7 @@ fn put(game: &mut Game, side: Side, kind: &str, hex: Hex) -> UnitId {
 }
 
 fn session(game: Game) -> Session {
-    session_with(game, Options { show_moves: true, ..Options::manual() })
+    session_with(game, Options { show_moves: true, show_own_moves: true, ..Options::manual() })
 }
 
 fn session_with(game: Game, options: Options) -> Session {
@@ -150,9 +150,9 @@ fn maraud_all(s: &mut Session) {
 #[test]
 fn soak_solo_rounds_go_on_with_every_option() {
     for (i, options) in [
-        Options { show_moves: true, ..Options::manual() },
+        Options { show_moves: true, show_own_moves: true, ..Options::manual() },
         Options::manual(),
-        Options { show_moves: true, quick_battles: true, ..Options::manual() },
+        Options { show_moves: true, show_own_moves: true, quick_battles: true, ..Options::manual() },
         Options::default(),
         Options { next_after_move: true, always_bless: true, fast_battles: true, ..Options::default() },
     ]
@@ -193,8 +193,10 @@ fn soak_hotseat_rounds_go_on() {
         ("red=person,green=person,blue=person,yellow=person", TurnOrder::Drawn),
         ("green=person,yellow=person,red=simple", TurnOrder::Drawn),
     ] {
-        let mut s =
-            session_with(continent(people, Fog::On, order, 3), Options { show_moves: true, ..Options::manual() });
+        let mut s = session_with(
+            continent(people, Fog::On, order, 3),
+            Options { show_moves: true, show_own_moves: true, ..Options::manual() },
+        );
         let reached = play_along(&mut s, 10);
         let battles = s
             .screen
@@ -217,7 +219,7 @@ fn soak_hotseat_rounds_go_on() {
 fn soak_hotseat_rounds_with_battles_go_on() {
     let mut s = session_with(
         continent("red=person,green=person", Fog::On, TurnOrder::Fixed, 3),
-        Options { show_moves: true, ..Options::manual() },
+        Options { show_moves: true, show_own_moves: true, ..Options::manual() },
     );
     let mut t = 0;
     let mut last = (s.screen.game.turn(), 0u64);
@@ -510,7 +512,7 @@ fn the_rounds_labels_fit_the_end_turn_button() {
         let g = game("passive", |g| {
             put(g, Side::Red, "soldiers", Hex::new(10, 5));
         });
-        let options = Options { show_moves: true, ..Options::manual() };
+        let options = Options { show_moves: true, show_own_moves: true, ..Options::manual() };
         let mut s = Session::with_options(&assets(), Size::new(w, h), dpi, g, options).unwrap();
         // The turns' labels, to compare: they fit (the longest, "Waiting
         // for yellow", but for a pixel of Undo).
@@ -603,7 +605,10 @@ fn a_stack_that_comes_to_a_temple_is_offered_its_blessing_in_rounds_as_in_turns(
         let g = game_with_temple(mode, |g| a = Some(put(g, Side::Red, "soldiers", Hex::new(10, 5))));
         let a = a.unwrap();
         let temple = Hex::new(10, 8);
-        let mut s = session_with(g, Options { show_moves: true, always_bless: always, ..Options::manual() });
+        let mut s = session_with(
+            g,
+            Options { show_moves: true, show_own_moves: true, always_bless: always, ..Options::manual() },
+        );
         click_hex(&mut s, Hex::new(10, 5));
         click_hex(&mut s, temple);
         if mode == Mode::Rounds {

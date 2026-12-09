@@ -570,7 +570,7 @@ fn what_a_citys_new_unit_sees_goes_with_it_as_it_is_shown_going() {
     let rider = game.map.units_at(REDHOLD)[0];
     // (The rules' chance is the game's: its way is the same in a copy.)
     let way = way_of(&game.clone().apply(Order::EndTurn).unwrap(), rider);
-    let options = Options { show_moves: true, ..Options::manual() };
+    let options = Options { show_moves: true, show_own_moves: true, ..Options::manual() };
     let mut s = Session::with_options(&assets(), Size::new(1024, 768), 96, game, options).unwrap();
     s.end_turn();
     assert_eq!(s.screen.game.map.units().get(rider).map(|u| u.pos()), way.last().copied());

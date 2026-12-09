@@ -46,7 +46,7 @@ fn the_battles_window_never_covers_the_hex_fought_over() {
         for zoom in 0..4 {
             for at in fields.map(|(row, col)| Hex::new(row, col)) {
                 let from = if at.row == 39 { Hex::new(38, at.col) } else { Hex::new(at.row + 1, at.col) };
-                let options = Options { show_moves: true, ..Options::manual() };
+                let options = Options { show_moves: true, show_own_moves: true, ..Options::manual() };
                 let mut s = Session::with_options(&assets(), Size::new(w, h), dpi, game(from, at), options).unwrap();
                 for _ in 0..zoom {
                     s.screen.view.zoom_out();

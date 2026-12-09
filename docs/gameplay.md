@@ -1057,7 +1057,10 @@ thing to happen. Ideas to try, as the rules grow:
   changes at once, and the screen shows the stacks that went going from
   hex to hex (`showing`, a step in `showing::STEP_MS`, a way in
   `showing::WAY_MS` at most), the person's own and the others' where the
-  person sees them, the land opening up as the person's own go (a stack
+  person sees them, each its own option (`show_own_moves`, `show_moves`:
+  the owner's word 2026-12-09, "Not watching the computers move should
+  be seperate from not animating your moves"; both on at first), the
+  land opening up as the person's own go (a stack
   kept selected after its move has its reach marked once it is shown
   where it went, not before: nor into land it has yet to be shown to
   see); the computer plays a turn an order at a time

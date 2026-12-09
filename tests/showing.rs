@@ -52,7 +52,7 @@ fn put(game: &mut Game, side: Side, kind: &str, hex: Hex) -> UnitId {
 }
 
 fn session(game: Game) -> Session {
-    let options = Options { show_moves: true, ..Options::manual() };
+    let options = Options { show_moves: true, show_own_moves: true, ..Options::manual() };
     Session::with_options(&assets(), Size::new(1024, 768), 96, game, options).expect("the session starts")
 }
 
@@ -904,4 +904,41 @@ fn a_stack_that_took_an_empty_city_and_went_on_goes_up_to_it_first() {
     let shown = flashed.expect("Redfar flashes");
     let at = shown.iter().find(|(units, _)| units.contains(&takers[0])).map(|(_, hex)| *hex);
     assert!(at.is_some_and(|h| h != from && h.distance(redfar) == 1), "beside it: {shown:?}");
+}
+
+/// Who moves is shown by two options, apart (the owner, 2026-12-09: "Not
+/// watching the computers move should be seperate from not animating your
+/// moves ... by default they should see it even if they turn off watching
+/// the other players"): the person's own stacks going, and the others'.
+/// Both on at first.
+#[test]
+fn ones_own_moves_and_the_others_are_shown_by_options_apart() {
+    assert!(Options::default().show_own_moves && Options::default().show_moves, "both at first");
+    // Red's soldiers go; then blue's take Redfar.
+    let play = |options: Options| {
+        let (mut red, mut blue) = (None, None);
+        let game = game(Fog::Off, "simple", |g| {
+            red = Some(put(g, Side::Red, "soldiers", Hex::new(10, 10)));
+            blue = Some(put(g, Side::Blue, "soldiers", Hex::new(25, 21)));
+        });
+        let (red, blue) = (red.unwrap(), blue.unwrap());
+        let mut s = Session::with_options(&assets(), Size::new(1024, 768), 96, game, options).unwrap();
+        click_hex(&mut s, Hex::new(10, 10));
+        click_hex(&mut s, Hex::new(10, 13));
+        assert_eq!(s.screen.game.map.units().get(red).map(|u| u.pos()), Some(Hex::new(10, 13)));
+        let own = going(&s).iter().any(|(units, _)| units.contains(&red));
+        s.end_turn();
+        let (mut t, mut theirs) = (0, false);
+        while s.screen.game.player() != Side::Red && t < 60_000 {
+            t += 50;
+            s.frame(t);
+            theirs |= going(&s).iter().any(|(units, _)| units.contains(&blue));
+        }
+        assert_eq!(s.screen.game.map.city_at(Hex::new(25, 25)).map(|c| c.side), Some(Side::Blue), "blue went");
+        (own, theirs)
+    };
+    let both = Options::default();
+    assert_eq!(play(both), (true, true));
+    assert_eq!(play(Options { show_moves: false, ..both }), (true, false), "the others not watched");
+    assert_eq!(play(Options { show_own_moves: false, ..both }), (false, true), "one's own not shown");
 }

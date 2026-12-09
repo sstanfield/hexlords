@@ -2252,7 +2252,7 @@ impl Session {
         let mut takers: Vec<(usize, Vec<UnitId>)> = Vec::new();
         for (record, event) in happened {
             match event {
-                Event::Moved { unit, way, .. } if self.options.show_moves && way.len() > 1 => {
+                Event::Moved { unit, way, .. } if way.len() > 1 && self.shows_moves_of(unit.side) => {
                     // (Its side from its id: one that went and then died in
                     // the same order, a march into a battle it lost, is gone
                     // from the game's map, and was not seen going at all,
@@ -2291,7 +2291,7 @@ impl Session {
                 }
                 // A city taken: its holder's color once the stack that took
                 // it is shown there.
-                Event::Taken { city, from, by, walls } if self.options.show_moves => {
+                Event::Taken { city, from, by, walls } if self.shows_moves_of(by) => {
                     // An empty city another side took, its stack seen going
                     // in: shown as a battle its holder lost, the stack up
                     // beside it, its hex flashing, then in (the owner,
@@ -2325,10 +2325,10 @@ impl Session {
         // then the winners into it.
         let game = &self.screen.game;
         let maps = &self.battle_maps;
-        let show_moves = self.options.show_moves;
+        let shows = |side: Side| self.shows_moves_of(side);
         let up = |record: usize| -> Vec<Going> {
             // (Moves not shown: nobody is seen going up to it.)
-            let Some(fight) = game.fight(record).filter(|_| show_moves) else { return Vec::new() };
+            let Some(fight) = game.fight(record).filter(|f| shows(f.attacker)) else { return Vec::new() };
             let Some((_, before)) = maps.iter().find(|(r, _)| *r == record) else { return Vec::new() };
             let map = &before.map;
             // (Those who fell, and those who went in: not one that lived and
@@ -2391,6 +2391,16 @@ impl Session {
         if self.can_act() && !self.together && self.showing.battle_first() {
             let now = self.now;
             self.show(now);
+        }
+    }
+
+    /// Whether `side`'s stacks are shown going (Options): the person's own
+    /// (their moves shown), or the others' (watched).
+    fn shows_moves_of(&self, side: Side) -> bool {
+        let seer = self.seer();
+        match side == seer && seer != Side::Grey {
+            true => self.options.show_own_moves,
+            false => self.options.show_moves,
         }
     }
 

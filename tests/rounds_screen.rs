@@ -49,7 +49,7 @@ fn put(game: &mut Game, side: Side, kind: &str, hex: Hex) -> UnitId {
 }
 
 fn session(game: Game) -> Session {
-    let options = Options { show_moves: true, ..Options::manual() };
+    let options = Options { show_moves: true, show_own_moves: true, ..Options::manual() };
     Session::with_options(&assets(), Size::new(1024, 768), 96, game, options).expect("the session starts")
 }
 
@@ -419,7 +419,7 @@ fn a_battle_told_in_a_line_still_shows_where_it_was() {
         a = Some(put(g, Side::Red, "soldiers", Hex::new(10, 5)));
         put(g, Side::Blue, "levy", Hex::new(10, 7));
     });
-    let options = Options { show_moves: true, quick_battles: true, ..Options::manual() };
+    let options = Options { show_moves: true, show_own_moves: true, quick_battles: true, ..Options::manual() };
     let mut s = Session::with_options(&assets(), Size::new(1024, 768), 96, game, options).unwrap();
     let field = Hex::new(10, 7);
     click_hex(&mut s, Hex::new(10, 5));

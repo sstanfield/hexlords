@@ -46,7 +46,7 @@ fn put(game: &mut Game, side: Side, kind: &str, hex: Hex) -> UnitId {
 }
 
 fn session(game: Game) -> Session {
-    let options = Options { show_moves: true, ..Options::manual() };
+    let options = Options { show_moves: true, show_own_moves: true, ..Options::manual() };
     Session::with_options(&assets(), Size::new(1024, 768), 96, game, options).expect("the session starts")
 }
 

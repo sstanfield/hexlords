@@ -201,7 +201,7 @@ it was built from. The most used:
 | `-` / `=` (or `+`) | Zoom out / in, centered on the cursor |
 | `0` to `9` | Go to that rally point: the view and the cursor go to its flag (rally points also show on the minimap). R places them |
 | F1, or `?` | The help: every key and what the mouse does (Esc closes it). The Help menu also has the rules of the game in play: battles (the system and chance it was set up with), movement (what each of the map's kinds of unit pays), cities and gold, units and captains, orders and turns, what you see |
-| Ctrl+, (Cmd+,) | Options: what the screen does for you as a turn goes (selects the next stack, asks before a turn ends, plays battles out or tells them in a line, shows moves as they happen). They are yours, not rules. And the interface's size (100% to 200%): the screen is built again at it, the game as it was, and the size is kept for the next start |
+| Ctrl+, (Cmd+,) | Options: what the screen does for you as a turn goes (selects the next stack, asks before a turn ends, plays battles out or tells them in a line, shows your stacks moving hex by hex, and, apart, the other sides' moves as they happen). They are yours, not rules. And the interface's size (100% to 200%): the screen is built again at it, the game as it was, and the size is kept for the next start |
 | Ctrl+Cmd+F, or F11 | Fullscreen on and off (macOS keeps F11 for itself) |
 | Ctrl+N (or Cmd+N), or Game > New game... | Back to the new game screen: at once if the game is over, else after asking (a game that is not over is kept, and can be played on from there) |
 | Ctrl+Q (or Cmd+Q) | Quit |

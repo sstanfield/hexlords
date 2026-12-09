@@ -16,6 +16,7 @@ pub const NEXT_AFTER_MOVE_ID: &str = "option_next_after_move";
 pub const QUICK_BATTLES_ID: &str = "option_quick_battles";
 pub const FAST_BATTLES_ID: &str = "option_fast_battles";
 pub const SHOW_MOVES_ID: &str = "option_show_moves";
+pub const SHOW_OWN_MOVES_ID: &str = "option_show_own_moves";
 pub const ALWAYS_BLESS_ID: &str = "option_always_bless";
 pub const ASK_END_TURN_ID: &str = "option_ask_end_turn";
 pub const OWN_ORDERS_ID: &str = "option_own_orders";
@@ -50,12 +51,19 @@ pub struct Options {
     /// A battle played out goes at twice the pace (at first it goes at
     /// the slower: the owner's word, 2026-11-21, "more tension").
     pub fast_battles: bool,
-    /// Moves are shown as they happen: stacks go from hex to hex, the
-    /// person's own and the others' they can see, the land opens up as
-    /// theirs go, the others' battles they see flash on their hex (the
-    /// attackers seen going up to it first), and the computer plays an order
-    /// at a time with the map on what it does (the owner's word, 2026-11-21).
+    /// The others' moves are watched as they happen: their stacks the
+    /// person can see go from hex to hex, their battles flash on their hex
+    /// (the attackers seen going up to it first), an empty city they take
+    /// too, and the computer plays an order at a time with the map on what
+    /// it does (the owner's word, 2026-11-21).
     pub show_moves: bool,
+    /// The person's own moves are shown as they happen: their stacks go
+    /// from hex to hex, the land opening up as they go, an attack going up
+    /// to its battle. Apart from watching the others (the owner's word,
+    /// 2026-12-09: "Not watching the computers move should be seperate from
+    /// not animating your moves ... by default they should see it even if
+    /// they turn off watching the other players").
+    pub show_own_moves: bool,
     /// A stack moved onto a temple seeks its blessing without being asked.
     pub always_bless: bool,
     /// End turn asks first while stacks wait for orders or cities build
@@ -78,6 +86,7 @@ impl Default for Options {
             quick_battles: false,
             fast_battles: false,
             show_moves: true,
+            show_own_moves: true,
             always_bless: false,
             ask_end_turn: true,
             own_orders_only: false,
@@ -95,6 +104,7 @@ impl Options {
             quick_battles: false,
             fast_battles: false,
             show_moves: false,
+            show_own_moves: false,
             always_bless: false,
             ask_end_turn: false,
             own_orders_only: false,
@@ -103,7 +113,7 @@ impl Options {
     }
 
     /// Each option's box: its id, its words, and the option.
-    fn boxes() -> [OptionBox; 7] {
+    fn boxes() -> [OptionBox; 8] {
         [
             (
                 NEXT_AFTER_MOVE_ID,
@@ -114,7 +124,10 @@ impl Options {
                 &mut o.quick_battles
             }),
             (FAST_BATTLES_ID, "Play battles out fast (twice the pace)", |o| &mut o.fast_battles),
-            (SHOW_MOVES_ID, "Show moves as they happen, and the computer's an order at a time", |o| &mut o.show_moves),
+            (SHOW_OWN_MOVES_ID, "Show your stacks moving hex by hex", |o| &mut o.show_own_moves),
+            (SHOW_MOVES_ID, "Watch the other sides' moves, and the computer's an order at a time", |o| {
+                &mut o.show_moves
+            }),
             (ALWAYS_BLESS_ID, "On a temple, seek its blessing without asking", |o| &mut o.always_bless),
             (ASK_END_TURN_ID, "Ask before ending a turn with stacks or cities that need orders", |o| {
                 &mut o.ask_end_turn
