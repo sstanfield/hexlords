@@ -532,13 +532,20 @@ fn the_window_draws_the_map_before_the_battle_and_the_losers_going_up_to_it() {
 fn a_city_taken_keeps_its_color_until_the_stack_is_shown_in_it() {
     let bluemoor = Hex::new(5, 20);
     let mut red = None;
-    let mut s = session(game(Fog::Off, "passive", |g| red = Some(put(g, Side::Red, "soldiers", Hex::new(5, 15)))));
+    let mut s = session(game(Fog::Off, "passive", |g| {
+        red = Some(put(g, Side::Red, "soldiers", Hex::new(5, 15)));
+        let id = g.map.city_at(bluemoor).map(|c| c.id).unwrap();
+        g.map.city_mut(id).unwrap().walls = 2;
+    }));
     click_hex(&mut s, Hex::new(5, 15));
     click_hex(&mut s, bluemoor);
-    assert_eq!(s.screen.game.map.city_at(bluemoor).map(|c| c.side), Some(Side::Red), "taken at once in the game");
+    let city = s.screen.game.map.city_at(bluemoor).map(|c| (c.side, c.walls));
+    assert_eq!(city, Some((Side::Red, 1)), "taken at once in the game, its walls a level down");
     let holder = |s: &Session| s.shown_map().and_then(|m| m.city_at(bluemoor)).map(|c| c.side);
     s.frame(1000);
     assert_eq!(holder(&s), Some(Side::Blue), "blue's while they set off");
+    // (Its walls as they were too: the review, 2026-12-09.)
+    assert_eq!(s.shown_map().and_then(|m| m.city_at(bluemoor)).map(|c| c.walls), Some(2));
     s.frame(1000 + 2 * STEP_MS);
     assert!(going(&s).iter().any(|(units, _)| units.contains(&red.unwrap())));
     assert_eq!(holder(&s), Some(Side::Blue), "and on their way");

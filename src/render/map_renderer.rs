@@ -684,9 +684,12 @@ impl MapGeometry {
             // Another side's stack: its banner (a ship flying it, on the
             // water: where it is drawn, not where it went, or a stack going
             // aboard was a ship sailing over the land to it; and only with a
-            // ship among them: flyers alone over the water fly the banner,
-            // the owner, 2026-12-09), and how many there are.
-            let water = map.open_water(hex) && units.iter().any(|id| map.travel(*id) == Travel::Sea);
+            // ship among them, or of theirs standing there for them to board:
+            // flyers alone over the water fly the banner, the owner,
+            // 2026-12-09), and how many there are.
+            let side = unit.side();
+            let ship = |id: &UnitId| map.travel(*id) == Travel::Sea && id.side == side;
+            let water = map.open_water(hex) && (units.iter().any(ship) || map.units_at(hex).iter().any(ship));
             self.push_picture(view, (center, variant), &stack_image(unit.side(), water));
             push_size((&mut self.signs, &mut self.stack_plates), view, center, variant, units.len(), unit.side(), 1.0);
             return;
@@ -1785,6 +1788,17 @@ mod tests {
         let marks = Marks { viewer: Some(Side::Red), moving: &moving, ..Marks::plain(RANGE_OVERLAY, &|_| false, None) };
         g.build(&map, &view, &marks);
         assert_eq!((at_all(&g, "units/ship_blue.png"), at_all(&g, "units/banner_blue.png")), (1, 0), "on the water");
+        // A land unit going aboard the ship standing there: a ship on its
+        // hex (the review, 2026-12-09), the banner on the land.
+        let walker = map.new_unit_of(Side::Blue, a).unwrap();
+        map.place_unit(walker, Hex::new(10, 10)).unwrap();
+        for (hex, looks) in [(Hex::new(10, 10), (2, 0)), (Hex::new(10, 9), (1, 1))] {
+            let moving = [Moving { units: vec![walker], at: view.hex_center(hex), hex }];
+            let marks =
+                Marks { viewer: Some(Side::Red), moving: &moving, ..Marks::plain(RANGE_OVERLAY, &|_| false, None) };
+            g.build(&map, &view, &marks);
+            assert_eq!((at_all(&g, "units/ship_blue.png"), at_all(&g, "units/banner_blue.png")), looks, "{hex:?}");
+        }
     }
 
     #[test]

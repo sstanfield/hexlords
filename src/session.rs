@@ -250,7 +250,7 @@ type RoundTick = (Vec<(Option<usize>, Event)>, Vec<(Side, Sight)>);
 /// What the map shown with cities held as they were is made of: the battle
 /// whose map it is (none: the game's), the game map's revision, and the
 /// cities with who held them.
-type HeldKey = (Option<usize>, u64, Vec<(CityId, Side)>);
+type HeldKey = (Option<usize>, u64, Vec<crate::showing::Taking>);
 
 /// The game as it is, put by while the screen shows how it was
 /// (`Session::go_back`): whose record is shown (a person's since their
@@ -680,7 +680,7 @@ pub struct Session {
     /// record (`shown_map`); and the battle whose map the minimap was last
     /// drawn from, with the cities shown as they were held before.
     battle_maps: Vec<(usize, crate::game::BeforeBattle)>,
-    drawn_battle: Option<(usize, Vec<(CityId, Side)>)>,
+    drawn_battle: Option<(usize, Vec<crate::showing::Taking>)>,
     /// While cities taken are still to be shown taken (`Showing::taking`):
     /// the map shown (a battle's, or the game's), those cities in their
     /// holders' hands as they were; with what it was made of (the battle,
@@ -1328,6 +1328,7 @@ impl Session {
         self.round_seen.push(side);
         self.see();
         self.showing.finish_moves();
+        self.hold_cities();
         // Each tick as they saw it then: a stack of another side's shows
         // only where it was in their sight before the tick or after it
         // (not where they came to see later in the round).
@@ -1393,6 +1394,7 @@ impl Session {
     fn stop_showing(&mut self) {
         self.see();
         self.showing.clear();
+        self.hold_cities();
         if self.shown_sight.take().is_some() {
             self.screen.redraw_minimap();
         }
@@ -1495,6 +1497,7 @@ impl Session {
         // to one person went on under the next one's cover, its battles in
         // their window over it, its stacks going before the next's eyes).
         self.showing.clear();
+        self.hold_cities();
         self.shown_sight = None;
         self.screen.redraw_minimap();
         while self.close_top_window() {}
@@ -1893,6 +1896,7 @@ impl Session {
     /// the present again): what it worked out for the old one goes.
     fn another_state(&mut self) {
         self.showing.clear();
+        self.hold_cities();
         if let Some(battle) = self.battle.take() {
             battle.close(&mut self.screen.ui);
         }
@@ -2166,9 +2170,10 @@ impl Session {
             return;
         }
         let mut map = self.battle_map().unwrap_or(&self.screen.game.map).clone();
-        for (city, from) in &key.2 {
+        for (city, from, walls) in &key.2 {
             if let Some(city) = map.city_mut(*city) {
                 city.side = *from;
+                city.walls = walls.unwrap_or(city.walls);
             }
         }
         self.held_map = Some((key, map));
@@ -2231,17 +2236,9 @@ impl Session {
                     // from the game's map, and was not seen going at all,
                     // the owner, 2026-12-09.)
                     let side = unit.side;
-                    // The units of a stack went together, one event each
-                    // (those sent from several hexes in turn: each joins the
-                    // others that went its way).
+                    // The units of a stack went together, one event each.
                     let reach = self.screen.game.sight_of(&[unit]);
-                    let stack = shown.iter_mut().rev().map_while(|s| match s {
-                        Shown::Going(going) => Some(going),
-                        _ => None,
-                    });
-                    if let Some(going) = stack.into_iter().find(|g| g.way == way && g.side == side) {
-                        going.units.push(unit);
-                        going.reach = going.reach.max(reach);
+                    if crate::showing::join(&mut shown, unit, &way, reach) {
                         continue;
                     }
                     let own = side == seer;
@@ -2271,8 +2268,9 @@ impl Session {
                 }
                 // A city taken: its holder's color once the stack that took
                 // it is shown there.
-                Event::Taken { city, from, .. } if self.options.show_moves => {
-                    shown.push(Shown::Taken { city, from });
+                Event::Taken { city, from, walls, .. } if self.options.show_moves => {
+                    // (Its walls fell a level: as they were.)
+                    shown.push(Shown::Taken { city, from, walls: walls.map(|w| w + 1) });
                 }
                 _ => {}
             }
@@ -2319,7 +2317,9 @@ impl Session {
                 })
                 .collect()
         };
-        shown = crate::showing::approach(shown, &|record| game.fight(record).map(|f| f.at), &lost);
+        let at = |record: usize| game.fight(record).map(|f| (f.at, f.attackers.iter().map(|c| c.unit).collect()));
+        shown = crate::showing::approach(shown, &at, &lost);
+        shown = crate::showing::drawable(shown, &|id| game.map.units().get(id).is_some());
         // In rounds, a beat of the round that plays out: its stacks go at
         // the same time (those between two battles, together).
         if self.together {
@@ -2328,6 +2328,9 @@ impl Session {
         for shown in shown {
             self.showing.push(shown, before);
         }
+        // (The cities still to be shown taken, held from now: the panels
+        // are brought up to date in this frame.)
+        self.hold_cities();
         // An order of the person's own: its battle opens now, if nothing is
         // to be shown before it (the stack went up to the hex from beside
         // it, or moves are not shown).
@@ -2924,8 +2927,11 @@ impl Session {
         let given = self.orders_given;
         let short = self.upkeep_short(side).is_some();
         let key = (game.map.revision(), side, game.turn(), game.player(), game.playing_out(), (given, short), width);
-        // (Not while the map drawn is from before a battle still to be
-        // shown: the army would lose a stack that falls in it first.)
+        // (Not while the map drawn is from before a battle, or a city's
+        // taking, still to be shown: the army would lose a stack that falls
+        // in it, the list a city, before it is seen; a stack of the
+        // person's own going into a city they take is listed again once
+        // it is there.)
         let before_battle = self.orders_key.is_some() && Session::shown_map(self).is_some();
         if self.orders_key == Some(key) || before_battle {
             self.size_orders();
@@ -3919,6 +3925,7 @@ impl Session {
         // battles still play.
         if self.screen.game.rounds() {
             self.showing.finish_moves();
+            self.hold_cities();
         }
         // With a stack selected: a click on another of the person's stacks
         // it could join (in reach, or at a rally point) asks whether it
@@ -4464,6 +4471,7 @@ impl Session {
             return;
         }
         self.showing.finish_moves();
+        self.hold_cities();
         self.order_given();
         let game = &mut self.screen.game;
         if let Some(pos) = game.selected().and_then(|id| game.map.units().get(id)).map(|u| u.pos()) {
