@@ -1023,7 +1023,7 @@ impl CityWindow {
         let Some(city) = map.cities().get(self.view.city) else { return };
         let shown = city.side == player && city.side != Side::Grey && self.view.known == info::Known::All;
         let words = line.unwrap_or_else(|| "Never holds its units, as all your cities".to_string());
-        let state = Some((hold, words, acting)).filter(|_| shown);
+        let state = shown.then_some((hold, words, acting));
         if state == self.hold_state {
             return;
         }

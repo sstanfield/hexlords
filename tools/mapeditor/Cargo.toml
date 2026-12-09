@@ -1,9 +1,9 @@
 [package]
 name = "mapeditor"
 description = "The Hexlords map editor: paint the terrain, and edit the units and cities, of a map."
-version = "0.2.21"
+version = "0.2.22"
 edition = "2024"
-rust-version = "1.86"
+rust-version = "1.97"
 license = "Zlib"
 publish = false
 

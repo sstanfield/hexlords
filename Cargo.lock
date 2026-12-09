@@ -12,7 +12,7 @@ dependencies = [
 
 [[package]]
 name = "hexlords"
-version = "0.13.6"
+version = "0.13.7"
 dependencies = [
  "miniquad",
  "turbo-ferret",
@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "mapeditor"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "hexlords",
  "turbo-ferret",

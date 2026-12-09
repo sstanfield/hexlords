@@ -83,11 +83,12 @@ impl Planner {
             sunk.sort_by(|a, b| b.0.total_cmp(&a.0).then((a.1.row, a.1.col).cmp(&(b.1.row, b.1.col))));
             for (_, at) in sunk {
                 let odds = game.battle_forecast(&stack, at).map_or(100, |f| f.odds);
-                if odds >= dare && !self.is_blocked(at, game) {
-                    if let Some(units) = spare_leader(game, stack.clone(), at, dare) {
-                        self.done.extend(units.iter().copied());
-                        return Some(Order::Move { units, to: at });
-                    }
+                if odds >= dare
+                    && !self.is_blocked(at, game)
+                    && let Some(units) = spare_leader(game, stack.clone(), at, dare)
+                {
+                    self.done.extend(units.iter().copied());
+                    return Some(Order::Move { units, to: at });
                 }
             }
             // 2. With the nearest of its ships at sea with riders.

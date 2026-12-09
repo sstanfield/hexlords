@@ -247,11 +247,11 @@ fn main() {
             if headless {
                 setup.seats.iter_mut().for_each(|seat| seat.controller = Controller::Computer(COMPUTER.to_string()));
             }
-            if let Some(spec) = &players {
-                if let Err(e) = setup.set_players(spec) {
-                    eprintln!("hexlords: --players: {e}");
-                    std::process::exit(2);
-                }
+            if let Some(spec) = &players
+                && let Err(e) = setup.set_players(spec)
+            {
+                eprintln!("hexlords: --players: {e}");
+                std::process::exit(2);
             }
             setup.mode = mode.unwrap_or(setup.mode);
             setup.order = order.unwrap_or(setup.order);

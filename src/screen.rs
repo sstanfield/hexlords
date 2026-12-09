@@ -252,10 +252,10 @@ impl MapScreen {
 
     /// Close the help window, if it is open.
     pub fn close_help(&mut self) {
-        if let Some(id) = self.help.take() {
-            if self.ui.node(id).is_some() {
-                self.ui.close_window(id);
-            }
+        if let Some(id) = self.help.take()
+            && self.ui.node(id).is_some()
+        {
+            self.ui.close_window(id);
         }
     }
 
@@ -473,13 +473,13 @@ impl MapScreen {
                     self.panned = false;
                 }
                 MapCommand::Hover(p, _) => {
-                    if let Some(press) = self.press.as_mut() {
-                        if press.panning || (p.x - press.at.x).abs().max((p.y - press.at.y).abs()) > far {
-                            press.panning = true;
-                            out.push(MapCommand::Pan(p.x - press.last.x, p.y - press.last.y));
-                            press.last = p;
-                            continue;
-                        }
+                    if let Some(press) = self.press.as_mut()
+                        && (press.panning || (p.x - press.at.x).abs().max((p.y - press.at.y).abs()) > far)
+                    {
+                        press.panning = true;
+                        out.push(MapCommand::Pan(p.x - press.last.x, p.y - press.last.y));
+                        press.last = p;
+                        continue;
                     }
                 }
                 MapCommand::Release => self.panned = self.press.take().is_some_and(|p| p.panning),

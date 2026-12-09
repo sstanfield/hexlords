@@ -439,7 +439,7 @@ mod tests {
             let tile = load_image(&mut loader, &tile_image(kind)).unwrap();
             let pixels = (tile.rgba.len() / 4) as f32;
             let mean: [f32; 3] = std::array::from_fn(|k| {
-                tile.rgba.chunks_exact(4).map(|p| f32::from(p[k])).sum::<f32>() / pixels / 255.0
+                tile.rgba.as_chunks::<4>().0.iter().map(|p| f32::from(p[k])).sum::<f32>() / pixels / 255.0
             });
             let color = terrain_color(kind);
             let apart = (0..3).map(|k| (mean[k] - color[k]).abs()).fold(0.0, f32::max);

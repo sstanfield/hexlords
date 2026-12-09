@@ -165,15 +165,17 @@ fn tidy(g: &mut Gen, min_island: usize) {
         }
     }
     for h in t.hexes() {
-        if let Some(p) = *land.get(h) {
-            if sizes[p] < min_island && sizes[p] < biggest {
-                g.terrain.set(h, TileType::Water);
-            }
+        if let Some(p) = *land.get(h)
+            && sizes[p] < min_island
+            && sizes[p] < biggest
+        {
+            g.terrain.set(h, TileType::Water);
         }
-        if let Some(p) = *water.get(h) {
-            if wsizes[p] < 3 && !touches[p] {
-                g.terrain.set(h, TileType::Grass);
-            }
+        if let Some(p) = *water.get(h)
+            && wsizes[p] < 3
+            && !touches[p]
+        {
+            g.terrain.set(h, TileType::Grass);
         }
     }
     rebalance(g, before);
@@ -235,10 +237,10 @@ fn rebalance_shore(g: &mut Gen, want: usize) -> bool {
             sea[p] = true;
         }
     }
-    if !sea.contains(&true) {
-        if let Some((biggest, _)) = sizes.iter().enumerate().max_by_key(|(i, n)| (**n, std::cmp::Reverse(*i))) {
-            sea[biggest] = true;
-        }
+    if !sea.contains(&true)
+        && let Some((biggest, _)) = sizes.iter().enumerate().max_by_key(|(i, n)| (**n, std::cmp::Reverse(*i)))
+    {
+        sea[biggest] = true;
     }
     // (Not the rivers' and lakes' own water.)
     let is_sea = |h: Hex| piece.get(h).is_some_and(|p| sea[p]) && !*g.fresh.get(h);

@@ -774,7 +774,7 @@ pub fn parse_order(game: &Game, line: &str) -> Result<Option<Order>, String> {
     };
     // Stops: rows and columns in pairs, the last where they end.
     let route = |words: &[&str]| -> Result<(Hex, Vec<Hex>), String> {
-        if words.is_empty() || words.len() % 2 != 0 {
+        if words.is_empty() || !words.len().is_multiple_of(2) {
             return Err("a route is rows and columns in pairs".to_string());
         }
         let mut stops: Vec<Hex> = words.chunks(2).map(|w| hex(w[0], w[1])).collect::<Result<_, _>>()?;

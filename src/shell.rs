@@ -163,10 +163,10 @@ impl Shell {
                 fresh.carry(parts);
                 self.now = Now::Playing(Box::new(fresh));
                 (self.ui_scale, self.options) = (options.ui_scale, options);
-                if let Some(dir) = &self.saves {
-                    if let Err(e) = crate::settings::set_ui_scale(dir, options.ui_scale) {
-                        crate::platform::complain(&format!("hexlords: {e}"));
-                    }
+                if let Some(dir) = &self.saves
+                    && let Err(e) = crate::settings::set_ui_scale(dir, options.ui_scale)
+                {
+                    crate::platform::complain(&format!("hexlords: {e}"));
                 }
             }
             Err(e) => {
@@ -256,10 +256,10 @@ impl Shell {
                 let pictures = screen.pictures().cloned();
                 if let Some(name) = screen.chosen_pictures() {
                     self.pictures = Some(name.to_string());
-                    if let Some(dir) = &self.saves {
-                        if let Err(e) = crate::settings::set_pictures(dir, name) {
-                            crate::platform::complain(&format!("hexlords: {e}"));
-                        }
+                    if let Some(dir) = &self.saves
+                        && let Err(e) = crate::settings::set_pictures(dir, name)
+                    {
+                        crate::platform::complain(&format!("hexlords: {e}"));
                     }
                 }
                 let game = screen.take_game();

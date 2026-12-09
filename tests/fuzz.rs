@@ -93,7 +93,7 @@ fn start(mode: Mode, fog: Fog, seed: u64, random: bool) -> Game {
         .collect();
     setup.set_players(&sides.join(",")).unwrap();
     (setup.mode, setup.fog, setup.seed, setup.gold) = (mode, fog, seed, 400);
-    setup.combat.wounds = seed % 2 == 0;
+    setup.combat.wounds = seed.is_multiple_of(2);
     let mut game = game.with_setup(setup);
     game.record(true);
     game

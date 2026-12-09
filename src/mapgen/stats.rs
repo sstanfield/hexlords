@@ -406,10 +406,10 @@ pub fn pockets(rows: u16, cols: u16, kind: &dyn Fn(Hex) -> TileType) -> Vec<Vec<
     let all = Grid::new(rows, cols, ());
     let mut hexes: Vec<Vec<Hex>> = vec![Vec::new(); sizes.len()];
     for h in all.hexes() {
-        if let Some(p) = *piece.get(h) {
-            if kind(h) != TileType::Water {
-                hexes[p].push(h);
-            }
+        if let Some(p) = *piece.get(h)
+            && kind(h) != TileType::Water
+        {
+            hexes[p].push(h);
         }
     }
     hexes.into_iter().enumerate().filter(|(p, h)| *p != biggest && !h.is_empty()).map(|(_, h)| h).collect()

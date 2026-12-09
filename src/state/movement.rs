@@ -91,7 +91,7 @@ impl MoveRange {
     /// The box's last row (one past it), for going over it.
     fn rows_end(&self) -> usize {
         let width = usize::from(self.width);
-        if width == 0 { usize::from(self.row0) } else { usize::from(self.row0) + self.cost.len() / width }
+        usize::from(self.row0) + self.cost.len().checked_div(width).unwrap_or(0)
     }
 
     /// Where two units can both go (a stack): the hexes in both ranges, at the

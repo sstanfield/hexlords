@@ -747,10 +747,10 @@ fn to_the_water(g: &Gen, cfg: &Config, plan: &Plan, places: &mut Places) {
                 .filter(|h| wet(*h) && site(g, cfg, &reached, *h))
                 .filter(|h| others.iter().all(|c| c.distance(*h) >= gap))
                 .min_by_key(|h| (h.distance(*from), t.index(*h)));
-            if let Some(to) = step {
-                if best.is_none_or(|(d, _, _)| to.distance(*from) < d) {
-                    best = Some((to.distance(*from), i, to));
-                }
+            if let Some(to) = step
+                && best.is_none_or(|(d, _, _)| to.distance(*from) < d)
+            {
+                best = Some((to.distance(*from), i, to));
             }
         }
         let Some((_, i, to)) = best else { return };
@@ -995,10 +995,10 @@ fn fairness(
     if ports {
         let mut port = vec![0usize; sides];
         for c in places.neutrals.iter().chain(&places.capitals) {
-            if is_port(g, *c) {
-                if let Some(o) = owner(*c) {
-                    port[o] += 1;
-                }
+            if is_port(g, *c)
+                && let Some(o) = owner(*c)
+            {
+                port[o] += 1;
             }
         }
         out.push(Fair {
@@ -1087,10 +1087,10 @@ fn navigable(g: &Gen) -> Grid<bool> {
             sea[p] = true;
         }
     }
-    if !sea.contains(&true) {
-        if let Some((biggest, _)) = sizes.iter().enumerate().max_by_key(|(i, n)| (**n, std::cmp::Reverse(*i))) {
-            sea[biggest] = true;
-        }
+    if !sea.contains(&true)
+        && let Some((biggest, _)) = sizes.iter().enumerate().max_by_key(|(i, n)| (**n, std::cmp::Reverse(*i)))
+    {
+        sea[biggest] = true;
     }
     Grid::from_fn(rows, cols, |h| piece.get(h).is_some_and(|p| sea[p]))
 }
@@ -1321,10 +1321,10 @@ fn records(g: &Gen, cfg: &Config, (places, air): (&Places, &[Hex]), kinds: &[Uni
                 .max(1);
         let mut produce: Vec<(String, u32)> = Vec::new();
         let mut add = |k: Option<&&UnitKind>| {
-            if let Some(k) = k {
-                if !produce.iter().any(|(id, _)| *id == k.id) {
-                    produce.push((k.id.clone(), turns(k)));
-                }
+            if let Some(k) = k
+                && !produce.iter().any(|(id, _)| *id == k.id)
+            {
+                produce.push((k.id.clone(), turns(k)));
             }
         };
         if reach == ReachClass::Air {

@@ -135,7 +135,9 @@ pub fn complain(message: &str) {
 /// a panic already says so on the terminal.
 pub fn report_panics() {
     if WEB {
-        std::panic::set_hook(Box::new(|info| miniquad::error!("{}", info)));
+        std::panic::set_hook(Box::new(|info| {
+            miniquad::error!("{}", info);
+        }));
     }
 }
 

@@ -965,10 +965,10 @@ impl Session {
         let Some(path) = self.save_to.clone() else { return };
         let game = self.present();
         if game.winner().is_some() {
-            if crate::files::is_file(&path) {
-                if let Err(why) = crate::save::delete(&path) {
-                    crate::platform::complain(&format!("hexlords: {why}"));
-                }
+            if crate::files::is_file(&path)
+                && let Err(why) = crate::save::delete(&path)
+            {
+                crate::platform::complain(&format!("hexlords: {why}"));
             }
             self.save_to = None;
             return;
@@ -1424,10 +1424,10 @@ impl Session {
         if let Some(window) = self.patrol_window.take() {
             window.close(&mut self.screen.ui);
         }
-        if self.temple.as_ref().is_some_and(|t| t.asks()) {
-            if let Some(window) = self.temple.take() {
-                window.close(&mut self.screen.ui);
-            }
+        if self.temple.as_ref().is_some_and(|t| t.asks())
+            && let Some(window) = self.temple.take()
+        {
+            window.close(&mut self.screen.ui);
         }
         let game = &self.screen.game;
         let side = game.player();
@@ -1568,10 +1568,10 @@ impl Session {
         // Built, it covered the turn for the person it is (it did not know
         // they were here): theirs again, and the map where it was.
         let side = self.screen.game.player();
-        if self.last_person == Some(side) {
-            if let Some(cover) = self.cover.take() {
-                build::close(&mut self.screen.ui, cover.window);
-            }
+        if self.last_person == Some(side)
+            && let Some(cover) = self.cover.take()
+        {
+            build::close(&mut self.screen.ui, cover.window);
         }
         if let Some([x, y]) = carried.middle {
             self.screen.view.set_middle(x, y);
@@ -2188,12 +2188,13 @@ impl Session {
                     let Some(side) = self.screen.game.map.units().get(unit).map(|u| u.side()) else { continue };
                     // The units of a stack went together, one event each.
                     let reach = self.screen.game.sight_of(&[unit]);
-                    if let Some(Shown::Going(going)) = shown.last_mut() {
-                        if going.way == way && going.side == side {
-                            going.units.push(unit);
-                            going.reach = going.reach.max(reach);
-                            continue;
-                        }
+                    if let Some(Shown::Going(going)) = shown.last_mut()
+                        && going.way == way
+                        && going.side == side
+                    {
+                        going.units.push(unit);
+                        going.reach = going.reach.max(reach);
+                        continue;
                     }
                     let own = side == seer;
                     let after = self.replay_after.as_ref().unwrap_or(&self.sight);
@@ -2673,10 +2674,10 @@ impl Session {
             line.set(&mut self.screen, text);
         }
         // While a menu is open, the pointer on another title opens that one.
-        if let Some(title) = self.menus.hovered_title(&self.screen.ui) {
-            if self.menus.open_menu(&self.screen.ui).is_some_and(|open| open != title) {
-                self.open_menu(title);
-            }
+        if let Some(title) = self.menus.hovered_title(&self.screen.ui)
+            && self.menus.open_menu(&self.screen.ui).is_some_and(|open| open != title)
+        {
+            self.open_menu(title);
         }
         // Undo is there while there is something of the person's to take
         // back (in the computer's turn, the last order is the computer's).
@@ -2746,10 +2747,8 @@ impl Session {
             let game = &self.screen.game;
             w.units.iter().any(|id| game.map.units().get(*id).is_none_or(|u| u.side() != game.player()))
         });
-        if gone {
-            if let Some(window) = self.disband.take() {
-                window.close(&mut self.screen.ui);
-            }
+        if gone && let Some(window) = self.disband.take() {
+            window.close(&mut self.screen.ui);
         }
         // The patrol's window shut by its title bar's button: let go, as
         // Never mind does (the stack is selected again).
@@ -3865,11 +3864,11 @@ impl Session {
                 let mission = info::mission(game, &units);
                 self.ask_mission(hex, selection, (mission.as_deref(), Some((to_point, by_screen))));
                 return;
-            } else if !self.overriding {
-                if let Some(mission) = info::mission(game, &units) {
-                    self.ask_mission(hex, selection, (Some(&mission), None));
-                    return;
-                }
+            } else if !self.overriding
+                && let Some(mission) = info::mission(game, &units)
+            {
+                self.ask_mission(hex, selection, (Some(&mission), None));
+                return;
             }
         }
         self.close_mission_ask();
@@ -4244,11 +4243,11 @@ impl Session {
 
     /// Open the log (the Log button, L), or close it if it is open.
     pub fn toggle_log(&mut self) {
-        if let Some(log) = self.log.take() {
-            if log.is_open(&self.screen.ui) {
-                log.close(&mut self.screen.ui);
-                return;
-            }
+        if let Some(log) = self.log.take()
+            && log.is_open(&self.screen.ui)
+        {
+            log.close(&mut self.screen.ui);
+            return;
         }
         self.open_log();
     }
@@ -5119,11 +5118,11 @@ impl Session {
 
     /// Open the rally points' window (R, or the Units menu's), or close it.
     pub fn toggle_rally_window(&mut self) {
-        if let Some(window) = self.rally_window.take() {
-            if window.is_open(&self.screen.ui) {
-                window.close(&mut self.screen.ui);
-                return;
-            }
+        if let Some(window) = self.rally_window.take()
+            && window.is_open(&self.screen.ui)
+        {
+            window.close(&mut self.screen.ui);
+            return;
         }
         if self.covered() || !self.people_in_play() {
             return;
@@ -5180,11 +5179,11 @@ impl Session {
 
     /// Open the options' window (the Game menu's Options), or close it.
     pub fn toggle_options(&mut self) {
-        if let Some(window) = self.options_window.take() {
-            if window.is_open(&self.screen.ui) {
-                window.close(&mut self.screen.ui);
-                return;
-            }
+        if let Some(window) = self.options_window.take()
+            && window.is_open(&self.screen.ui)
+        {
+            window.close(&mut self.screen.ui);
+            return;
         }
         let (root, area) = (self.screen.root_window(), self.window_area());
         let window = OptionsWindow::open(&mut self.screen.ui, root, self.options, (area, (0.5, 0.3)));
@@ -5428,13 +5427,14 @@ impl Session {
                 || self.asks_mission()
                 || self.patrol_window().is_some()
                 || self.asks_question();
-            if producing && !held && !self.screen.help_open() {
-                if let MapCommand::Key(key) = command {
-                    if key != MapKey::Esc {
-                        self.production_key(key);
-                        continue;
-                    }
-                }
+            if producing
+                && !held
+                && !self.screen.help_open()
+                && let MapCommand::Key(key) = command
+                && key != MapKey::Esc
+            {
+                self.production_key(key);
+                continue;
             }
             // Esc closes the help if it is open, else the window on top, and
             // with none open it drops the selection.
@@ -5495,11 +5495,12 @@ impl Session {
                 continue;
             }
             // While the patrol's window asks, Enter is its Patrol.
-            if command == MapCommand::Key(MapKey::Enter) && self.picking.is_none() {
-                if let Some(odds) = self.patrol_window().map(|w| w.chosen()) {
-                    self.patrol_chosen(odds);
-                    continue;
-                }
+            if command == MapCommand::Key(MapKey::Enter)
+                && self.picking.is_none()
+                && let Some(odds) = self.patrol_window().map(|w| w.chosen())
+            {
+                self.patrol_chosen(odds);
+                continue;
             }
             // A click, or Enter at the cursor, chooses a hex (or picks it).
             // C++: MapWidget::OnEvent
@@ -5542,15 +5543,15 @@ impl Session {
             // A title opens its menu, or closes it if it is open; anything
             // else closes the menu open (a click on an item then does what
             // it says).
-            if let RootCommand::Click(id) = command {
-                if self.menus.is_title(id) {
-                    if self.menus.open_menu(&self.screen.ui) == Some(id) {
-                        self.menus.close(&mut self.screen.ui);
-                    } else {
-                        self.open_menu(id);
-                    }
-                    continue;
+            if let RootCommand::Click(id) = command
+                && self.menus.is_title(id)
+            {
+                if self.menus.open_menu(&self.screen.ui) == Some(id) {
+                    self.menus.close(&mut self.screen.ui);
+                } else {
+                    self.open_menu(id);
                 }
+                continue;
             }
             self.menus.close(&mut self.screen.ui);
             match command {

@@ -30,10 +30,10 @@ pub fn hard(made: &Generated) -> Vec<String> {
     out.extend(c.problems.iter().cloned());
     // Reached as planned.
     for (name, class) in &c.reach {
-        if let Some(city) = g.cities.iter().find(|x| x.name == *name) {
-            if *class != city.reach {
-                out.push(format!("{name} is reached by {}, planned by {}", class.word(), city.reach.word()));
-            }
+        if let Some(city) = g.cities.iter().find(|x| x.name == *name)
+            && *class != city.reach
+        {
+            out.push(format!("{name} is reached by {}, planned by {}", class.word(), city.reach.word()));
         }
     }
     let capitals: Vec<Hex> = map.cities().iter().filter(|x| x.side != Side::Grey).map(|x| x.pos).collect();

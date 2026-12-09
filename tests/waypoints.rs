@@ -66,10 +66,10 @@ fn round(game: &mut Game, id: UnitId) -> Vec<Hex> {
     }
     let mut went = Vec::new();
     for event in events {
-        if let Event::Moved { unit, way, .. } = event {
-            if unit == id {
-                went.extend(way.into_iter().skip(1));
-            }
+        if let Event::Moved { unit, way, .. } = event
+            && unit == id
+        {
+            went.extend(way.into_iter().skip(1));
         }
     }
     went

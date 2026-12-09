@@ -107,7 +107,7 @@ cargo run -p assetgen --release -- --previews target/previews    # and maps draw
 cargo run -p mapgen --release -- batch --seeds 1..16 --size medium --out target/maps --sheet   # random maps, a contact sheet
 cargo run -p mapgen --release -- stats assets/maps/continent     # what a map measures
 FUZZ_N=300 cargo test --release --test suite fuzz:: -- --nocapture   # games of random orders, many (the tests play a few): the rules' promises held to
-cargo +1.86 check --workspace --all-targets # MSRV
+cargo +1.97 check --workspace --all-targets # MSRV
 cargo run -p web -- --serve                 # the game in a browser: http://127.0.0.1:8080 (once: rustup target add wasm32-unknown-unknown)
 cargo clippy --target wasm32-unknown-unknown -p hexlords -- -D warnings   # the browser build, checked
 ```
@@ -127,7 +127,7 @@ steps are listed at the top of `src/script.rs`; `press:ID` clicks a button.
   small encoder in `src/render/png_out.rs`. A dev-dependency is allowed when a
   test really needs one. Turbo Ferret is pinned by `rev`; bump it on purpose. A
   `[patch]` to a local checkout is fine for local work, but don't commit it.
-- **Rust:** edition 2024, MSRV 1.86 (no let-chains), rustfmt width 120.
+- **Rust:** edition 2024, MSRV 1.97 (July 2026; let-chains are fine), rustfmt width 120.
 - **Unsafe:** `#![deny(unsafe_code)]`, and the one kind that is allowed (the
   owner's word, 2026-11-18): a block that calls C or Objective-C for
   something miniquad leaves out. Such a block lives in `src/platform.rs`

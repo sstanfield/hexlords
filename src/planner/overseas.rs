@@ -182,10 +182,10 @@ impl Planner {
     pub(super) fn across(&mut self, game: &Game, side: Side, sight: &Sight) -> Across {
         let map = &game.map;
         let now = (game.turn(), side);
-        if let Some((when, _, lands, main)) = &self.lands {
-            if *when == now {
-                return Across { lands: lands.clone(), main: *main };
-            }
+        if let Some((when, _, lands, main)) = &self.lands
+            && *when == now
+        {
+            return Across { lands: lands.clone(), main: *main };
         }
         // Its walkers' kinds: those it has, and those its cities build.
         let units = map.units();
@@ -285,10 +285,10 @@ impl Planner {
     /// power"). Worked out once a turn.
     pub(super) fn coastal(&mut self, game: &Game, side: Side, sight: &Sight) -> Vec<CityId> {
         let now = (game.turn(), side);
-        if let Some((when, cities)) = &self.coast {
-            if *when == now {
-                return cities.clone();
-            }
+        if let Some((when, cities)) = &self.coast
+            && *when == now
+        {
+            return cities.clone();
         }
         let across = self.across(game, side, sight);
         let map = &game.map;
@@ -578,12 +578,11 @@ impl Planner {
             let blocked = |h: Hex| self.is_blocked(h, game);
             // Too few by themselves: to the base, where the others come.
             let small = ids.len() < self.style.muster && all > ids.len();
-            if let Some(base) = base.filter(|b| small && *b != here) {
-                if let Some(order) =
+            if let Some(base) = base.filter(|b| small && *b != here)
+                && let Some(order) =
                     advance(game, (side, sight), (&ids, lead), base, &blocked).and_then(|o| heed(self, o))
-                {
-                    return Some(order);
-                }
+            {
+                return Some(order);
             }
             // (Not alone at the enemy, when the way to the base is shut.)
             if small && base.is_some() {
@@ -793,10 +792,11 @@ impl Planner {
             // ports is much nearer: there first, to load (one built in the
             // far south took forty rounds to reach the island with four
             // aboard, while a port beside it built none).
-            if loading.is_none() && riders.is_empty() {
-                if let Some(order) = self.stage(game, (side, sight), ship, &targets, &across) {
-                    return Some(order);
-                }
+            if loading.is_none()
+                && riders.is_empty()
+                && let Some(order) = self.stage(game, (side, sight), ship, &targets, &across)
+            {
+                return Some(order);
             }
             let since = match loading {
                 Some(since) => since,

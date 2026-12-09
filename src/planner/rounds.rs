@@ -869,10 +869,10 @@ mod tests {
         assert!(game.battle_odds(&army, BLUEMOOR).unwrap() >= 90, "the soldiers alone against the one there");
         let given = orders(&mut game, &mut Planner::new(LATER));
         for order in &given {
-            if let Order::Move { units, to } = order {
-                if *to == BLUEMOOR {
-                    assert!(units.contains(&captain), "without the captain: {given:?}");
-                }
+            if let Order::Move { units, to } = order
+                && *to == BLUEMOOR
+            {
+                assert!(units.contains(&captain), "without the captain: {given:?}");
             }
         }
     }

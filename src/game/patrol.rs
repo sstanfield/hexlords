@@ -204,10 +204,10 @@ impl Game {
     pub(super) fn alarm(&mut self, at: Hex) {
         let ids: Vec<UnitId> = self.map.units_at(at).to_vec();
         for id in ids {
-            if self.map.units().get(id).is_some_and(|u| u.on_duty()) {
-                if let Some(unit) = self.map.unit_mut(id) {
-                    unit.fought = true;
-                }
+            if self.map.units().get(id).is_some_and(|u| u.on_duty())
+                && let Some(unit) = self.map.unit_mut(id)
+            {
+                unit.fought = true;
             }
         }
     }
@@ -219,10 +219,10 @@ impl Game {
     /// turn says so first (`marauder::maraud`); the turn's end does too.
     pub fn stand_easy(&mut self, side: Side) {
         // (Outside an order: kept as a step of its own, `record`.)
-        if self.eased != Some((self.turn(), side)) {
-            if let Some(journal) = &mut self.journal {
-                journal.push(crate::orders::Step::Ease(side));
-            }
+        if self.eased != Some((self.turn(), side))
+            && let Some(journal) = &mut self.journal
+        {
+            journal.push(crate::orders::Step::Ease(side));
         }
         self.ease(side);
     }

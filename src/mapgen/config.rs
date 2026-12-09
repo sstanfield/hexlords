@@ -429,7 +429,7 @@ impl Config {
             "min_island" => self.min_island = whole(k, value)?,
             "mix" => {
                 let words: Vec<&str> = value.split_whitespace().collect();
-                if words.len() % 2 != 0 {
+                if !words.len().is_multiple_of(2) {
                     return Err("mix: terrain and share, in pairs".to_string());
                 }
                 let mut mix = [0.0; 6];

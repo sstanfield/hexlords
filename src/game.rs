@@ -1537,10 +1537,10 @@ impl Game {
                 Ok(Vec::new())
             }
             Order::Hold { city, hold } => {
-                if let Hold::At(percent) = hold {
-                    if !(1..=MAX_HOLD).contains(&percent) {
-                        return Err(format!("a share of the taxes from 1 to {MAX_HOLD} percent"));
-                    }
+                if let Hold::At(percent) = hold
+                    && !(1..=MAX_HOLD).contains(&percent)
+                {
+                    return Err(format!("a share of the taxes from 1 to {MAX_HOLD} percent"));
                 }
                 match city {
                     Some(city) => {
@@ -1879,13 +1879,13 @@ impl Game {
                         return Err("the units are not where the order left them".to_string());
                     }
                 }
-                if let Some(before) = taken {
-                    if let Some(c) = self.map.city_mut(before.id) {
-                        (c.side, c.building, c.progress, c.walls) =
-                            (before.side, before.building, before.progress, before.walls);
-                        (c.sends, c.queue, c.resting) = (before.sends, before.queue, before.resting);
-                        c.hold = before.hold;
-                    }
+                if let Some(before) = taken
+                    && let Some(c) = self.map.city_mut(before.id)
+                {
+                    (c.side, c.building, c.progress, c.walls) =
+                        (before.side, before.building, before.progress, before.walls);
+                    (c.sends, c.queue, c.resting) = (before.sends, before.queue, before.resting);
+                    c.hold = before.hold;
                 }
                 for (id, from, movement) in &units {
                     self.map.move_unit(*id, *from).map_err(|_| "there is no room where they were".to_string())?;
@@ -2380,10 +2380,10 @@ impl Game {
                 }
             }
         }
-        if let QueueEnd::Repeat { from, .. } = end {
-            if from >= items.len() {
-                return Err("it cannot repeat from an item it does not have".to_string());
-            }
+        if let QueueEnd::Repeat { from, .. } = end
+            && from >= items.len()
+        {
+            return Err("it cannot repeat from an item it does not have".to_string());
         }
         let Some(c) = self.map.city_mut(city) else { return Err("there is no such city".to_string()) };
         if items.is_empty() {
@@ -3219,10 +3219,10 @@ impl Game {
             // a full city has paid for its step out.
             self.send_new(side, unit, &sends);
             let out = self.map.units().get(unit).map(|u| u.pos()) != self.map.cities().get(city).map(|c| c.pos);
-            if let Some((_, _, cost)) = ways_out.iter().find(|(c, ..)| *c == city).filter(|_| out) {
-                if let Some(u) = self.map.unit_mut(unit) {
-                    u.movement = u.movement.saturating_sub(*cost);
-                }
+            if let Some((_, _, cost)) = ways_out.iter().find(|(c, ..)| *c == city).filter(|_| out)
+                && let Some(u) = self.map.unit_mut(unit)
+            {
+                u.movement = u.movement.saturating_sub(*cost);
             }
             if let Some(c) = self.map.city_mut(city) {
                 c.built_one();
@@ -3296,10 +3296,11 @@ impl Game {
         let mut memo = self.sight_memo.borrow_mut();
         let same = |m: &SightMemo| m.fog == self.setup.fog && m.trail == *trail && m.explored == *explored;
         // (Nothing on the map changed since it was worked out.)
-        if let Some(kept) = memo.get(side.index()).and_then(Option::as_ref) {
-            if kept.revision == revision && same(kept) {
-                return Some(kept.made.clone());
-            }
+        if let Some(kept) = memo.get(side.index()).and_then(Option::as_ref)
+            && kept.revision == revision
+            && same(kept)
+        {
+            return Some(kept.made.clone());
         }
         // (A stack's units all see the same: it is seen around once, for
         // the first of them on its hex.)
@@ -3322,11 +3323,12 @@ impl Game {
         let from: Vec<(Hex, u32)> = units.chain(cities).filter(|(at, _)| self.map.contains(*at)).collect();
         // (As it was last worked out, if nothing it comes from changed:
         // another side's moves change nothing of it.)
-        if let Some(kept) = memo.get_mut(side.index()).and_then(Option::as_mut) {
-            if kept.from == from && same(kept) {
-                kept.revision = revision;
-                return Some(kept.made.clone());
-            }
+        if let Some(kept) = memo.get_mut(side.index()).and_then(Option::as_mut)
+            && kept.from == from
+            && same(kept)
+        {
+            kept.revision = revision;
+            return Some(kept.made.clone());
         }
         let mut seen = vec![false; usize::from(rows) * usize::from(cols)];
         for (at, reach) in &from {
@@ -4362,11 +4364,11 @@ impl Game {
         // selected then any loaded units should also be selected").
         let mut units = units;
         let first = units.first().and_then(|id| map.units().get(*id)).map(|u| (u.side(), u.pos()));
-        if let Some((side, at)) = first.filter(|(_, at)| map.open_water(*at)) {
-            if units.iter().any(|id| map.travel(*id) == Travel::Sea) {
-                let left = self.there_after(side, at, &units, &[]);
-                units.extend(self.stranded(at, &left));
-            }
+        if let Some((side, at)) = first.filter(|(_, at)| map.open_water(*at))
+            && units.iter().any(|id| map.travel(*id) == Travel::Sea)
+        {
+            let left = self.there_after(side, at, &units, &[]);
+            units.extend(self.stranded(at, &left));
         }
         // (Units that cannot go together can go nowhere: `selection_problem`.)
         // In rounds, with those that come to join them (`rounds::plan`):

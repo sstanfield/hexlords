@@ -92,10 +92,10 @@ fn units_sent_from_another_hex_than_a_flyer_see_on_their_way_as_far_as_they_do()
     let events = game.apply(Order::Move { units: vec![h, s], to }).unwrap();
     assert_eq!((pos(&game, h), pos(&game, s)), (Some(to), Some(to)));
     for event in &events {
-        if let Event::Moved { unit, way, .. } = event {
-            if *unit == h {
-                assert!(way.iter().all(|hex| hex.distance(far) > 3), "the hawks' way: {way:?}");
-            }
+        if let Event::Moved { unit, way, .. } = event
+            && *unit == h
+        {
+            assert!(way.iter().all(|hex| hex.distance(far) > 3), "the hawks' way: {way:?}");
         }
     }
     let ghost = game.sight(Side::Red).ghosts().iter().any(|g| g.at == far);

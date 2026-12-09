@@ -2009,13 +2009,13 @@ fn write_fields(record: &mut Record, read: &[(String, Vec<String>)]) {
 /// The city builds and keeps the kind `to` where it had `from`.
 fn swap_unit(city: &mut Record, from: &str, to: &str) {
     for line in &mut city.lines {
-        if let Line::Field(key, value) = line {
-            if key == "produce" || key == "garrison" {
-                let mut words = value.split_whitespace();
-                if words.next() == Some(from) {
-                    let rest: Vec<&str> = words.collect();
-                    *value = std::iter::once(to).chain(rest).collect::<Vec<_>>().join(" ");
-                }
+        if let Line::Field(key, value) = line
+            && (key == "produce" || key == "garrison")
+        {
+            let mut words = value.split_whitespace();
+            if words.next() == Some(from) {
+                let rest: Vec<&str> = words.collect();
+                *value = std::iter::once(to).chain(rest).collect::<Vec<_>>().join(" ");
             }
         }
     }

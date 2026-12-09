@@ -324,11 +324,11 @@ fn clumps(g: &Gen, cfg: &Config, plan: &Plan, foot: &[(Hex, bool)]) -> Vec<Vec<u
     // A capital whose cell has no neutral city near (a small map, many
     // sides) takes the nearest that no core holds, wherever it stands.
     for (k, members) in out.iter_mut().enumerate() {
-        if members.len() == 1 {
-            if let Some((_, j)) = near(k, &clump_of, false).first() {
-                clump_of[*j] = Some(k);
-                members.push(*j);
-            }
+        if members.len() == 1
+            && let Some((_, j)) = near(k, &clump_of, false).first()
+        {
+            clump_of[*j] = Some(k);
+            members.push(*j);
         }
     }
     let rest: Vec<usize> = (0..foot.len()).filter(|j| clump_of[*j].is_none()).collect();
@@ -808,10 +808,11 @@ fn repair(ways: &Ways, cfg: &Config, road: &Grid<bool>, targets: &[Hex]) -> Fix 
     let reached = walked(g, road, &capitals);
     let reached = |h: Hex| *reached.get(h);
     let Some(lost) = targets.iter().copied().find(|h| !reached(*h)) else { return Fix::Done };
-    if cfg.roads == Roads::Clumps && cfg.bridges {
-        if let Some(hexes) = bridge_alone(ways, road, lost, &reached) {
-            return Fix::Road(hexes);
-        }
+    if cfg.roads == Roads::Clumps
+        && cfg.bridges
+        && let Some(hexes) = bridge_alone(ways, road, lost, &reached)
+    {
+        return Fix::Road(hexes);
     }
     if cfg.roads != Roads::None && cfg.bridges {
         let mut near: Vec<Hex> =

@@ -3,7 +3,7 @@ name = "web"
 description = "Builds Hexlords for a browser (WebAssembly) into a directory a web server can give out, and can be that server."
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.86"
+rust-version = "1.97"
 license = "Zlib"
 publish = false
 

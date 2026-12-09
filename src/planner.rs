@@ -2107,10 +2107,10 @@ impl Planner {
     /// coming, as far as it has seen them, and how many marches off.
     /// Worked out once a turn.
     pub(super) fn foreseen(&mut self, game: &Game, side: Side, sight: &Sight) -> Vec<Foreseen> {
-        if let Some((when, f)) = &self.foreseen {
-            if *when == (game.turn(), side) {
-                return f.clone();
-            }
+        if let Some((when, f)) = &self.foreseen
+            && *when == (game.turn(), side)
+        {
+            return f.clone();
         }
         let land = self.across(game, side, sight);
         let map = &game.map;
@@ -2557,12 +2557,13 @@ impl Planner {
                 .sum();
             let danger = danger * f64::from(daring(&style, game).2) / 100.0;
             // (Not an empty one: walls fight for nobody.)
-            if danger > 0.0 && held > 0.0 && held < danger {
-                if let Ok(price) = game.walls_price(side, city.id) {
-                    if game.gold(side) >= 2 * price {
-                        return Err(Order::Walls { city: city.id });
-                    }
-                }
+            if danger > 0.0
+                && held > 0.0
+                && held < danger
+                && let Ok(price) = game.walls_price(side, city.id)
+                && game.gold(side) >= 2 * price
+            {
+                return Err(Order::Walls { city: city.id });
             }
         }
         // Rich (a treasury of `RICH_WALLS` times the price), it raises the
@@ -2579,10 +2580,10 @@ impl Planner {
             .map(|(id, danger)| (*id, *danger))
             .collect();
         endangered.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.0.cmp(&b.0.0)));
-        if let Some((city, _)) = endangered.first() {
-            if game.walls_price(side, *city).is_ok_and(rich) {
-                return Err(Order::Walls { city: *city });
-            }
+        if let Some((city, _)) = endangered.first()
+            && game.walls_price(side, *city).is_ok_and(rich)
+        {
+            return Err(Order::Walls { city: *city });
         }
         let capital = self.seat;
         let fog = game.setup().fog.on();

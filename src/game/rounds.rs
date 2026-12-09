@@ -652,10 +652,10 @@ impl Game {
     /// much a screen is shown at a time.)
     pub fn play_out(&mut self) -> Vec<Event> {
         // (No order: kept as a step of its own, `record`.)
-        if self.playing.is_some() {
-            if let Some(journal) = &mut self.journal {
-                journal.push(crate::orders::Step::Beat);
-            }
+        if self.playing.is_some()
+            && let Some(journal) = &mut self.journal
+        {
+            journal.push(crate::orders::Step::Beat);
         }
         self.beat()
     }

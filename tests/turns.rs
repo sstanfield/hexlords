@@ -141,10 +141,10 @@ fn taking_the_last_city_puts_a_side_out_and_the_last_side_wins() {
     let bluemoor = game.map.city_at(BLUE_HOME).unwrap().id;
     let mut events = Vec::new();
     for _ in 0..20 {
-        if game.player() == Side::Red {
-            if let Ok(e) = game.apply(Order::Toward { units: vec![id], to: BLUE_HOME }) {
-                events.extend(e);
-            }
+        if game.player() == Side::Red
+            && let Ok(e) = game.apply(Order::Toward { units: vec![id], to: BLUE_HOME })
+        {
+            events.extend(e);
         }
         if game.map.city_at(BLUE_HOME).unwrap().side == Side::Red {
             break;
@@ -171,10 +171,10 @@ fn taking_the_last_city_puts_a_side_out_and_the_last_side_wins() {
     }
     let mut won = Vec::new();
     for _ in 0..20 {
-        if game.player() == Side::Red {
-            if let Ok(e) = game.apply(Order::Toward { units: vec![id], to: NOBODYS }) {
-                won.extend(e);
-            }
+        if game.player() == Side::Red
+            && let Ok(e) = game.apply(Order::Toward { units: vec![id], to: NOBODYS })
+        {
+            won.extend(e);
         }
         if game.winner().is_some() {
             break;

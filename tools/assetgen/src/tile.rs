@@ -197,7 +197,7 @@ mod tests {
             let cutout = render(terrain, size, Edge::Cutout, &features);
             let filled = render(terrain, size, Edge::Filled, &features);
             let mut inside = 0;
-            for (c, f) in cutout.chunks_exact(4).zip(filled.chunks_exact(4)) {
+            for (c, f) in cutout.as_chunks::<4>().0.iter().zip(filled.as_chunks::<4>().0) {
                 assert_eq!(f[3], 255, "a filled tile has no transparency");
                 if c[3] == 255 {
                     assert_eq!(c, f, "inside the hex the two are one picture");

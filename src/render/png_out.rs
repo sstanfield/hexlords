@@ -16,7 +16,7 @@ pub fn encode_rgb(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     let mut raw = Vec::with_capacity(h * (1 + w * 3));
     for row in rgba.chunks_exact(w * 4) {
         raw.push(0);
-        for px in row.chunks_exact(4) {
+        for px in row.as_chunks::<4>().0 {
             raw.extend_from_slice(&px[..3]);
         }
     }

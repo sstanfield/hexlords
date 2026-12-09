@@ -94,7 +94,7 @@ cargo run                                   # the new game screen
 cargo run -- --map assets/maps/continent    # a game on the continent at once, against the computer
 ```
 
-Rust 1.86 or newer. The only dependencies are miniquad and Turbo Ferret (fetched
+Rust 1.97 or newer. The only dependencies are miniquad and Turbo Ferret (fetched
 by Cargo from its repository).
 
 - **macOS:** nothing else is needed.

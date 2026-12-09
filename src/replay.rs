@@ -223,7 +223,7 @@ impl Timeline {
             return;
         }
         self.marks.push(mark);
-        if (self.marks.len() - 1) % self.every == 0 {
+        if (self.marks.len() - 1).is_multiple_of(self.every) {
             self.kept.push((self.marks.len() - 1, fresh_copy(game)));
         }
     }

@@ -934,10 +934,10 @@ impl Simulation {
         self.refresh_slider();
         self.refresh_events();
         // While a menu is open, the pointer on another title opens that one.
-        if let Some(title) = self.menus.hovered_title(&self.screen.ui) {
-            if self.menus.open_menu(&self.screen.ui).is_some_and(|open| open != title) {
-                self.open_menu(title);
-            }
+        if let Some(title) = self.menus.hovered_title(&self.screen.ui)
+            && self.menus.open_menu(&self.screen.ui).is_some_and(|open| open != title)
+        {
+            self.open_menu(title);
         }
     }
 
@@ -1165,15 +1165,15 @@ impl Simulation {
             }
         }
         for command in self.screen.pump_shared() {
-            if let RootCommand::Click(id) = command {
-                if self.menus.is_title(id) {
-                    if self.menus.open_menu(&self.screen.ui) == Some(id) {
-                        self.menus.close(&mut self.screen.ui);
-                    } else {
-                        self.open_menu(id);
-                    }
-                    continue;
+            if let RootCommand::Click(id) = command
+                && self.menus.is_title(id)
+            {
+                if self.menus.open_menu(&self.screen.ui) == Some(id) {
+                    self.menus.close(&mut self.screen.ui);
+                } else {
+                    self.open_menu(id);
                 }
+                continue;
             }
             self.menus.close(&mut self.screen.ui);
             let plain = |mods: Modifiers| !mods.intersects(Modifiers::CTRL | Modifiers::SUPER | Modifiers::ALT);
@@ -1198,11 +1198,11 @@ impl Simulation {
                 }
                 RootCommand::Click(id) => {
                     let row = (0..self.event_places.len()).find(|i| id == TbId::new(&event_id(*i)));
-                    if let Some(hex) = row.and_then(|i| self.event_places.get(i)).copied() {
-                        if self.screen.game.map.contains(hex) {
-                            self.look_at(hex);
-                            self.choose(hex);
-                        }
+                    if let Some(hex) = row.and_then(|i| self.event_places.get(i)).copied()
+                        && self.screen.game.map.contains(hex)
+                    {
+                        self.look_at(hex);
+                        self.choose(hex);
                     }
                 }
                 RootCommand::Key(ch, mods) if command_held(mods) && ch.eq_ignore_ascii_case(&'s') => self.keep(),
@@ -1322,10 +1322,10 @@ impl Scene for Simulation {
         let since = game.turn().saturating_sub(1);
         let mut battles: Vec<(Hex, f32)> = Vec::new();
         for record in game.history().iter().rev().take_while(|r| r.round >= since) {
-            if let Event::Battle { at, .. } = &record.event {
-                if !battles.iter().any(|(b, _)| b == at) {
-                    battles.push((*at, 0.0));
-                }
+            if let Event::Battle { at, .. } = &record.event
+                && !battles.iter().any(|(b, _)| b == at)
+            {
+                battles.push((*at, 0.0));
             }
         }
         battles

@@ -1,9 +1,9 @@
 [package]
 name = "hexlords"
 description = "A hex map strategy game of cities and stacks, played in turns or in rounds, on Turbo Ferret and miniquad."
-version = "0.13.6"
+version = "0.13.7"
 edition = "2024"
-rust-version = "1.86"
+rust-version = "1.97"
 license = "Zlib"
 publish = false
 # The tests are one program, `tests/main.rs`, each file of `tests/` a module
